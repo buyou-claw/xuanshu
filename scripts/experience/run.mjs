@@ -548,7 +548,9 @@ export async function main(argv = process.argv.slice(2), io = {}) {
       page,
       context,
       log,
-      env: { url: instance.url, port: instance.port, home: homeDisplay },
+      // `homeAbs` 只给场景做**只读**数据面核对（票 #79：旁挂清单文件数前后对比）；
+      // 它不进任何证据文件（证据里仍然只有 `homeDisplay`），也不用于读写业务数据。
+      env: { url: instance.url, port: instance.port, home: homeDisplay, homeAbs },
       settle: (ms) => sleep(ms),
       shot: async (name, options = {}) => {
         await page.screenshot({ path: join(scenarioDirAbs, name), ...options })
