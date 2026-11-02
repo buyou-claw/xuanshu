@@ -58,6 +58,12 @@ const REPO_ROOT = join(import.meta.dirname, '..', '..')
  */
 const REPO_UX_REPORTS_EXISTED = existsSync(join(REPO_ROOT, 'ux-reports'))
 
+/**
+ * 同上，取样 `.experience-home/`：票 #77 的实操 runner 按设计保留体验 home（ADR-0017 第 4 条），
+ * 所以「真跑过一次」之后这个目录在仓库里是正常状态。本文件能承诺的只是**自己不去造它**。
+ */
+const REPO_EXPERIENCE_HOME_EXISTED = existsSync(join(REPO_ROOT, '.experience-home'))
+
 /** 一条合法步骤行的基准输入（各条用例只改自己要钉的那一处）。 */
 function stepInput(overrides = {}) {
   return {
@@ -641,6 +647,9 @@ describe('票 #75 · AC9 全部用临时目录，零浏览器、零网络', () =
   it('这一票的用例没在仓库里造出证据目录，也没碰真实 home', () => {
     // REPO_UX_REPORTS_EXISTED 在本文件加载时取样：用例跑完，仓库里那个目录的有无不许变化。
     expect(existsSync(join(REPO_ROOT, EVIDENCE_ROOT))).toBe(REPO_UX_REPORTS_EXISTED)
-    expect(existsSync(join(REPO_ROOT, '.experience-home'))).toBe(false)
+    // `.experience-home/` 同理取样，不写死 `false`：票 #77 的 runner **按设计保留**体验 home
+    // （ADR-0017 第 4 条：「持久」= home 与数据跨轮复用），一次真跑之后它本来就在。
+    // 这里要钉的是「本文件的用例没自己造出它」，而不是「仓库里永远不许有它」。
+    expect(existsSync(join(REPO_ROOT, '.experience-home'))).toBe(REPO_EXPERIENCE_HOME_EXISTED)
   })
 })
