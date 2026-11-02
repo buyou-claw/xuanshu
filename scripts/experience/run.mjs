@@ -594,7 +594,9 @@ export async function main(argv = process.argv.slice(2), io = {}) {
     })
 
     // `env` 是**当前**实例的地址：重启之后由 `restartInstance()` 原地更新，场景读到的永远是最新一次 boot。
-    const env = { url: first.url, port: first.port, home: homeDisplay }
+    // `homeAbs` 只给场景做**只读**数据面核对（票 #79：旁挂清单文件数前后对比）；
+    // 它不进任何证据文件（证据里仍然只有 `homeDisplay`），也不用于读写业务数据。
+    const env = { url: first.url, port: first.port, home: homeDisplay, homeAbs }
     const ctx = {
       page,
       context,
