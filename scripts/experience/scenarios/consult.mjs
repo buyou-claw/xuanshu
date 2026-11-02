@@ -49,7 +49,7 @@ const ACTION_TIMEOUT_MS = 15_000
  * @param {import('playwright').Page} page
  * @returns {Promise<object>}
  */
-async function readConsultState(page) {
+export async function readConsultState(page) {
   return page.evaluate((selectors) => {
     const { consult, ask, field, start, settings } = selectors
     const panel = document.querySelector(consult)
@@ -128,7 +128,7 @@ function hasVisibleMask(page) {
  *
  * @returns {Promise<{labels: string[], blocked: boolean}>} `blocked` = 遮罩还在但认不出关闭按钮
  */
-async function dismissFirstRun(ctx) {
+export async function dismissFirstRun(ctx) {
   const labels = []
   let blocked = false
   for (let round = 0; round < 6; round += 1) {
@@ -155,7 +155,7 @@ async function dismissFirstRun(ctx) {
 }
 
 /** 侧栏的某一行（真实入口：玄枢主面板靠侧栏行切换）。 */
-function sidebarRow(page, name) {
+export function sidebarRow(page, name) {
   return page.getByRole('button', { name, exact: true }).first()
 }
 
@@ -163,7 +163,7 @@ function sidebarRow(page, name) {
  * 打开问事面板。失败就再来一次（首跑模态偶发只关掉一层），**每次都记尝试次数**——
  * 一次点不动和三次点不动是两件事：前者是「这次环境不顺」，后者是「入口真的打不开」。
  */
-async function openConsult(ctx) {
+export async function openConsult(ctx) {
   let attempts = 0
   for (attempts = 1; attempts <= 3; attempts += 1) {
     const row = sidebarRow(ctx.page, '问事')
@@ -384,7 +384,7 @@ function oneLine(text, limit = 200) {
  * @param {number} [limit]
  * @returns {string}
  */
-function stableText(text, limit = 500) {
+export function stableText(text, limit = 500) {
   return String(text ?? '')
     .replace(/consult-[0-9a-z]{4,}/giu, 'consult-<id>')
     .replace(/\s+/gu, ' ')
