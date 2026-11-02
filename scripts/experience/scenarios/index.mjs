@@ -9,6 +9,7 @@
  * 仅使用 Node 内置模块。ESM。
  */
 import { CONSULT_SCENARIOS } from './consult.mjs'
+import { RESTART_SCENARIOS } from './consult-restart.mjs'
 import { SAMPLE_SCENARIOS } from './consult-sample.mjs'
 import { CONSULT_VISUAL_SCENARIOS } from './consult-visual.mjs'
 
@@ -16,6 +17,7 @@ import { CONSULT_VISUAL_SCENARIOS } from './consult-visual.mjs'
 export const SCENARIOS = {
   ...CONSULT_SCENARIOS,
   ...SAMPLE_SCENARIOS,
+  ...RESTART_SCENARIOS,
   ...CONSULT_VISUAL_SCENARIOS,
 }
 
