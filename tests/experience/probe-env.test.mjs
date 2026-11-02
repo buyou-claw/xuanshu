@@ -21,7 +21,7 @@
  * 不测「内部怎么 require」这类实现细节。
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -38,6 +38,23 @@ import {
 
 const REPO_ROOT = join(import.meta.dirname, '..', '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'experience', 'probe-env.mjs')
+
+/**
+ * 覆盖环境变量后交给子进程。**必须先按大小写不敏感删掉同名键**：
+ * Windows 的环境变量名不分大小写，而 `{...process.env, 'ProgramFiles(x86)': dir}` 只在
+ * 键名逐字相同时才覆盖——父进程里躺着的是 `programfiles(x86)` 之类的变体时，环境块会
+ * 同时有两份，子进程读到的是**真目录**，用例就从「钉住了替身」悄悄变成「读了本机」。
+ * 实测踩过：假版号目录建好了，快照里仍是本机 156.x。
+ */
+function childEnv(overrides) {
+  const env = { ...process.env }
+  for (const key of Object.keys(overrides)) {
+    for (const existing of Object.keys(env)) {
+      if (existing.toLowerCase() === key.toLowerCase()) delete env[existing]
+    }
+  }
+  return { ...env, ...overrides }
+}
 
 /** 解析到句柄、但启动被拒的替身：正是「前者不许冒充后者」的那一组输入。 */
 const FAKES = {
@@ -183,21 +200,27 @@ describe('票据 #74 · 默认适配器（真解析 / 真版本 / 真启动）',
     expect(calls[0]).toEqual(['launch', '{"channel":"msedge","headless":true}'])
     expect(calls.map(([name]) => name)).toEqual(['launch', 'newPage', 'page.close', 'browser.close'])
   })
-  it('多个版号目录时取**数值最大**的那个，不是字典序最后（9.x 不许压过 156.x）', () => {
+  it('多个版号目录时取**数值最大**的那个，不是字典序最后（9.x 不许压过 150.x）', () => {
     // Edge 升级时 `Application/` 旁边会同时躺着新旧两个版号目录。字典序里 "9" > "1"，
     // 所以朴素的 sort().at(-1) 会把老版号报成本机版本——版本号一错，整轮评估的可比性就没了。
+    // 期望值故意用 `150.0.0.1`（本机真版号是 156.x）：环境变量没生效、读到真目录时这条照样红，
+    // 而不是拿本机版号把用例蒙过去（真机器只有一个版号目录，字典序在那儿根本分不出对错）。
     const dir = mkdtempSync(join(tmpdir(), 'probe-edge-'))
     try {
-      mkdirSync(join(dir, 'Microsoft', 'Edge', 'Application', '156.0.4314.58'), { recursive: true })
+      mkdirSync(join(dir, 'Microsoft', 'Edge', 'Application', '150.0.0.1'), { recursive: true })
       mkdirSync(join(dir, 'Microsoft', 'Edge', 'Application', '9.0.0.1'), { recursive: true })
       writeFileSync(join(dir, 'Microsoft', 'Edge', 'Application', 'msedge.exe'), '', 'utf8')
-      const result = spawnSync(
-        process.execPath,
-        [SCRIPT, '--json', '--no-launch'],
-        { encoding: 'utf8', cwd: REPO_ROOT, env: { ...process.env, 'ProgramFiles(x86)': dir, PROGRAMFILES: dir } },
-      )
+      const result = spawnSync(process.execPath, [SCRIPT, '--json', '--no-launch'], {
+        encoding: 'utf8',
+        cwd: REPO_ROOT,
+        env: childEnv({ 'ProgramFiles(x86)': dir, PROGRAMFILES: dir, LOCALAPPDATA: dir }),
+      })
       expect(result.status, result.stderr).toBe(EXIT.notAttempted)
-      expect(JSON.parse(result.stdout).edge.version).toBe('156.0.4314.58')
+      const snapshot = JSON.parse(result.stdout)
+      expect(snapshot.edge.source).toBe('ProgramFiles(x86)')
+      expect(snapshot.edge.version).toBe('150.0.0.1')
+      // 反证：读到的是假目录而不是本机真版号（否则这条用例什么都没钉住）。
+      expect(snapshot.edge.version).not.toBe(defaultReadEdge().version)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -207,7 +230,7 @@ describe('票据 #74 · 默认适配器（真解析 / 真版本 / 真启动）',
 describe('票据 #74 · CLI：一条命令给出可机读快照与分得开的退出码', () => {
   /** 跑真进程。`env` 用来造出「机器上没装 playwright」这一支——不靠替身也能钉住 CLI 的不可用路径。 */
   function runCli(args, { env = {}, cwd = REPO_ROOT } = {}) {
-    return spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', cwd, env: { ...process.env, ...env } })
+    return spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', cwd, env: childEnv(env) })
   }
 
   /**
