@@ -109,37 +109,6 @@ const ENVIRONMENT_SCHEMA = 'xuanshu/experience-environment@1'
 /** 每个错误类最多留多少行：证据要能看出「哪一类、哪一句」，不负责搬整份控制台。 */
 const MAX_ERROR_ROWS = 40
 
-/**
- * 场景在证据目录里落**副产物**时允许的文件名（如 E09 的 `visual-samples.json`）。
- *
- * 为什么名字要这么严：它是 `<out>/<phase>/<scenario>/` 下的一段，允许分隔符就等于允许
- * 「把证据写到别的地方去」；而 `evidence.mjs` 的步骤行只收文件名，所以副产物也必须先得是个文件名。
- */
-export const ARTIFACT_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/u
-
-/**
- * 把 `text` 写进场景证据目录（UTF-8 **无 BOM**），返回文件名与字节数。
- *
- * 这是 runner 交给场景的唯一写盘口：证据包的文件清单仍由 `writeEvidencePack` 说了算，
- * 副产物只能落在场景自己的子目录里（截图旁边），不会混进固定文件名的证据包。
- *
- * @param {string} dir 场景证据目录（绝对路径）
- * @param {string} name 文件名（安全短名，见 `ARTIFACT_NAME_PATTERN`）
- * @param {string} text 内容
- * @returns {{name: string, bytes: number}}
- * @throws {RunError}
- */
-export function writeScenarioArtifact(dir, name, text) {
-  if (typeof name !== 'string' || !ARTIFACT_NAME_PATTERN.test(name)) {
-    throw new RunError(`副产物名字不合法：${String(name)}（只允许小写字母数字与 . _ -，≤64 字符，且不能带路径）`)
-  }
-  if (typeof text !== 'string') throw new RunError('副产物内容必须是字符串（JSON 请先序列化）')
-  if (typeof dir !== 'string' || dir === '') throw new RunError('副产物落点目录为空')
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, name), text, 'utf8')
-  return { name, bytes: Buffer.byteLength(text, 'utf8') }
-}
-
 /** 可读的输入问题（调用方按它退 2，不当成断言红）。 */
 export class RunError extends Error {
   constructor(message) {
@@ -625,7 +594,9 @@ export async function main(argv = process.argv.slice(2), io = {}) {
     })
 
     // `env` 是**当前**实例的地址：重启之后由 `restartInstance()` 原地更新，场景读到的永远是最新一次 boot。
-    const env = { url: first.url, port: first.port, home: homeDisplay }
+    // `homeAbs` 只给场景做**只读**数据面核对（票 #79：旁挂清单文件数前后对比）；
+    // 它不进任何证据文件（证据里仍然只有 `homeDisplay`），也不用于读写业务数据。
+    const env = { url: first.url, port: first.port, home: homeDisplay, homeAbs }
     const ctx = {
       page,
       context,
@@ -656,8 +627,6 @@ export async function main(argv = process.argv.slice(2), io = {}) {
         return name
       },
       step: (input) => recorder.step(input),
-      // 副产物只能落在本场景的目录里：场景拿到的是「写哪一个文件名」，不是「写到哪里」。
-      artifact: (name, text) => writeScenarioArtifact(scenarioDirAbs, name, text),
       note: (text) => {
         notes.push(oneLine(text, 300))
         log(`注记：${oneLine(text, 200)}`)

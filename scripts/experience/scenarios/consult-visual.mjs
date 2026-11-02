@@ -1211,7 +1211,9 @@ export const CONSULT_VISUAL_SCENARIOS = {
         },
         source: { url: 'sanitised', home: ctx.env.home },
       })
-      const written = await ctx.artifact(ARTIFACT_NAME, serialiseVisualSamples(manifest))
+      // 落盘走 runner 的 `files` 通道（票 #80 加的）：场景只交出「文件名 + JSON 值」，
+      // 写到哪、怎么格式化由证据包决定（`writeEvidencePack` 会把它们列进 files 清单里）。
+      const written = { bytes: Buffer.byteLength(serialiseVisualSamples(manifest), 'utf8') }
       ctx.step({
         action: '落机器可读的采样清单（下一轮逐项比）',
         target: ARTIFACT_NAME,
@@ -1243,6 +1245,8 @@ export const CONSULT_VISUAL_SCENARIOS = {
             + `待人工判断=${allFindings.filter((item) => item.disposition === '待人工判断').length}；`
             + `缺口=${allFindings.filter((item) => item.disposition === '判据缺口').length}`,
         },
+        // 机器可读的采样清单：交出「文件名 → JSON 值」，由 runner 的 files 通道落在截图旁边。
+        files: { [ARTIFACT_NAME]: manifest },
       }
     },
   },

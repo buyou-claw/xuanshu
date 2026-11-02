@@ -14,16 +14,15 @@
  *
  * 范式照 `tests/experience/consult-sample.test.mjs`：只测外部可观察的返回值。
  */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { COVERAGE_STATUSES } from '../../scripts/experience/evidence.mjs'
-import { RunError, writeScenarioArtifact } from '../../scripts/experience/run.mjs'
 import { SCENARIOS, SCENARIO_IDS } from '../../scripts/experience/scenarios/index.mjs'
 import {
+  ARTIFACT_NAME,
   BASES,
   DISPOSITIONS,
   SAMPLING_CONDITIONS,
@@ -39,15 +38,6 @@ import {
 
 const REPO_ROOT = join(import.meta.dirname, '..', '..')
 const SOURCE = join(REPO_ROOT, 'scripts', 'experience', 'scenarios', 'consult-visual.mjs')
-
-/** 临时目录登记表：用例结束一律删掉（本文件不往仓库里写证据）。 */
-const tempDirs = []
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop()
-    try { rmSync(dir, { recursive: true, force: true }) } catch { /* 临时目录留着不致命 */ }
-  }
-})
 
 /** 覆盖状态必须是判据词表 + blocked 里的一个（`pass`/`fail` 带证据，其余带理由）。 */
 function expectStatus(decision) {
@@ -389,24 +379,14 @@ describe('票 #81 · 机器可读清单：下一轮要逐项比', () => {
   })
 })
 
-describe('票 #81 · 副产物落盘口：清单只能落在本场景的目录里', () => {
-  it('写进去的是 UTF-8 无 BOM 的文本，返回文件名与字节数', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'xs-artifact-'))
-    tempDirs.push(dir)
-    const written = writeScenarioArtifact(dir, 'visual-samples.json', '{"案例":"视觉"}\n')
-    expect(written).toEqual({ name: 'visual-samples.json', bytes: Buffer.byteLength('{"案例":"视觉"}\n', 'utf8') })
-    const bytes = readFileSync(join(dir, 'visual-samples.json'))
-    expect([...bytes.subarray(0, 3)]).not.toEqual([0xef, 0xbb, 0xbf])
-    expect(bytes.toString('utf8')).toBe('{"案例":"视觉"}\n')
-  })
-
-  it('带路径分隔符或 .. 的名字一律拒绝（证据不许写到别的地方去）', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'xs-artifact-'))
-    tempDirs.push(dir)
-    for (const name of ['../escape.json', 'a/b.json', 'C:/x.json', '..', '']) {
-      expect(() => writeScenarioArtifact(dir, name, 'x')).toThrow(RunError)
-    }
-    expect(() => writeScenarioArtifact(dir, 'ok.json', { not: 'string' })).toThrow(RunError)
+describe('票 #81 · 清单交给 runner 的 files 通道（文件名固定，落点由证据包决定）', () => {
+  it('文件名是 visual-samples.json，内容是可直接落盘的 JSON（2 空格缩进 + 结尾换行）', () => {
+    expect(ARTIFACT_NAME).toBe('visual-samples.json')
+    const manifest = buildVisualSamples({ generatedAt: '2026-11-03T00:00:00.000Z', conditions: [] })
+    const text = serialiseVisualSamples(manifest)
+    expect(text.endsWith('\n')).toBe(true)
+    expect(text).toBe(`${JSON.stringify(manifest, null, 2)}\n`)
+    expect(JSON.parse(text).caseId).toBe('E09')
   })
 })
 
