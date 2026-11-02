@@ -50,6 +50,7 @@ import {
   probeEnvironment,
 } from './probe-env.mjs'
 import { checkClientArtifact, resolvePlaywright, startIsolatedInstance } from '../ux/collect/browser.mjs'
+import { createBootSequence } from './instance-lifecycle.mjs'
 import { SCENARIOS, SCENARIO_IDS } from './scenarios/index.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -74,6 +75,33 @@ export const PHASE_PATTERN = /^[a-z0-9][a-z0-9._-]{0,23}$/u
  * 两份固定文件名（起 / 止）可以直接 diff，也能各自被报告引用。
  */
 export const ENVIRONMENT_END_FILE = 'environment-end.json'
+
+/**
+ * 场景附加证据文件的文件名形状（票 #80 新增）。
+ *
+ * 场景除了固定六件之外，偶尔要交一份自己的结构化记录（E07 的 `restart-boots.json`：
+ * 两次实例的 port / 起止时间 / 时长 / 是否同 home）。文件名由**场景**写死，runner 只负责
+ * 校验它是「一个文件」而不是一段路径——带分隔符的名字会把证据写到别的目录去。
+ */
+export const EVIDENCE_FILE_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}\.json$/u
+
+/**
+ * 校验场景附加证据文件的文件名。
+ * @param {string} name
+ * @returns {string} 原样返回
+ * @throws {EvidenceError}
+ */
+export function assertEvidenceFileName(name) {
+  if (typeof name !== 'string' || name.trim() === '') throw new EvidenceError('附加证据文件名必须是非空字符串')
+  const fileName = name.trim()
+  if (fileName.includes('/') || fileName.includes('\\') || fileName.includes('..')) {
+    throw new EvidenceError(`附加证据文件名只能是文件名（不含目录分隔符与 ..），收到「${fileName}」`)
+  }
+  if (!EVIDENCE_FILE_PATTERN.test(fileName)) {
+    throw new EvidenceError(`附加证据文件名必须是形如 restart-boots.json 的安全短名（小写字母数字与 . _ -，≤64 字符，以 .json 结尾），收到「${fileName}」`)
+  }
+  return fileName
+}
 
 /** 场景开始 / 结束两份环境快照的 schema 标签（与覆盖表 schema 同一族命名）。 */
 const ENVIRONMENT_SCHEMA = 'xuanshu/experience-environment@1'
@@ -334,6 +362,17 @@ export function writeEvidencePack({ dir, phase, environment, environmentEnd, run
     const scenarioErrors = errorsDocument(run.errors ?? {})
     writeFileSync(join(scenarioDir, EVIDENCE_FILES.errors), `${JSON.stringify(scenarioErrors, null, 2)}\n`, 'utf8')
 
+    // 场景附加证据（票 #80）：文件名由场景写死，这里只做「它必须是一个文件名」的校验。
+    // 只写调用方真的交上来的东西：没交就不落空文件（不许替谁补一份「看起来有」的记录）。
+    const extraFiles = run.files ?? {}
+    if (extraFiles === null || typeof extraFiles !== 'object' || Array.isArray(extraFiles)) {
+      throw new EvidenceError(`场景 ${run.scenarioId} 的 files 必须是 {文件名: JSON 值} 的对象`)
+    }
+    for (const [name, value] of Object.entries(extraFiles)) {
+      const fileName = assertEvidenceFileName(name)
+      writeFileSync(join(scenarioDir, fileName), `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+    }
+
     allLines.push(...lines)
     mergedErrors.consoleErrors.push(...(run.errors?.consoleErrors ?? []))
     mergedErrors.pageErrors.push(...(run.errors?.pageErrors ?? []))
@@ -366,7 +405,11 @@ export function writeEvidencePack({ dir, phase, environment, environmentEnd, run
       EVIDENCE_FILES.steps,
       EVIDENCE_FILES.errors,
       EVIDENCE_FILES.findings,
-      ...runs.flatMap((run) => [`${run.scenarioId}/${EVIDENCE_FILES.steps}`, `${run.scenarioId}/${EVIDENCE_FILES.errors}`]),
+      ...runs.flatMap((run) => [
+        `${run.scenarioId}/${EVIDENCE_FILES.steps}`,
+        `${run.scenarioId}/${EVIDENCE_FILES.errors}`,
+        ...Object.keys(run.files ?? {}).map((name) => `${run.scenarioId}/${name}`),
+      ]),
     ],
   }
 }
@@ -500,26 +543,32 @@ export async function main(argv = process.argv.slice(2), io = {}) {
 
   let browser = null
   let context = null
-  let instance = null
+  let sequence = null
   let portClosed = true
   let run = null
 
   try {
-    log(`起隔离实例：home=${homeDisplay}${opts.keepHome ? '（结束后保留）' : '（结束后清理，--drop-home）'}`)
-    instance = await startIsolatedInstance({
+    // 实例起停序列（票 #80）：拉起 / 停止 / 重启都走同一份生命周期，场景只通过 ctx 请求，
+    // 不自己 spawn、不按端口 kill（ADR-0017 第 4 条：持久 = home 跨轮复用，不是进程长驻）。
+    sequence = createBootSequence({
       repoRoot: REPO_ROOT,
       home: homeAbs,
+      homeLabel: homeDisplay,
       keepHome: opts.keepHome,
-      log: (line) => log(line),
+      log,
+      start: startIsolatedInstance,
+      checkClosed: checkPortClosed,
     })
+    log(`起隔离实例：home=${homeDisplay}${opts.keepHome ? '（结束后保留）' : '（结束后清理，--drop-home）'}`)
+    const first = await sequence.start()
     environment.instance = {
       ...instanceBase,
-      port: instance.port,
-      url: sanitizeUrl(instance.url),
+      port: first.port,
+      url: sanitizeUrl(first.url),
       viewport: { width: 1280, height: 900 },
       colorScheme: 'light',
     }
-    log(`实例就绪：port=${instance.port}`)
+    log(`实例就绪：port=${first.port}`)
 
     log('启动浏览器（channel=msedge, headless）')
     browser = await playwright.chromium.launch({ channel: 'msedge', headless: true })
@@ -544,11 +593,32 @@ export async function main(argv = process.argv.slice(2), io = {}) {
       pushSignal('httpErrors', { message: `HTTP ${response.status()} ${response.url()}`, step: recorder.current() })
     })
 
+    // `env` 是**当前**实例的地址：重启之后由 `restartInstance()` 原地更新，场景读到的永远是最新一次 boot。
+    const env = { url: first.url, port: first.port, home: homeDisplay }
     const ctx = {
       page,
       context,
       log,
-      env: { url: instance.url, port: instance.port, home: homeDisplay },
+      env,
+      /**
+       * 两次实例的 boot 记录（票 #80）：场景读它写 `restart-boots.json`，也是「这是新进程」的证据。
+       * 数组是活的：`restartInstance()` 会往里追加。
+       */
+      boots: sequence.boots,
+      /** 停旧进程（保 home）→ 起同一个 home 的新实例。场景不自己 spawn / kill。 */
+      restartInstance: async () => {
+        const next = await sequence.restart()
+        env.url = next.url
+        env.port = next.port
+        log(`重起实例：第 ${sequence.boots.length} 次 boot，port=${next.port}；旧 port=${next.previousPort} 已关=${next.previousPortClosed}`)
+        return next
+      },
+      /** 停当前实例（幂等；收尾时 runner 也会再调一次，不会重复停）。 */
+      stopInstance: async () => {
+        const stopped = await sequence.stopCurrent()
+        log(`实例已停止：port ${sequence.boot()?.port ?? '无'} ${stopped.portClosed ? '已不可连' : '仍可连（有进程还占着）'}`)
+        return stopped
+      },
       settle: (ms) => sleep(ms),
       shot: async (name, options = {}) => {
         await page.screenshot({ path: join(scenarioDirAbs, name), ...options })
@@ -570,6 +640,8 @@ export async function main(argv = process.argv.slice(2), io = {}) {
       steps: recorder.steps,
       errors: signals,
       summary: result.observations?.summary ?? flattenObservations(result.observations),
+      // 场景自己的结构化记录（文件名由场景写死；runner 只校验形状并落盘）。
+      ...(result.files === undefined ? {} : { files: result.files }),
     }
     log(`场景结束：${result.status.status}（${result.status.summary}）`)
   } catch (error) {
@@ -603,10 +675,12 @@ export async function main(argv = process.argv.slice(2), io = {}) {
       }
     }
     try { await browser?.close() } catch { /* 只关自己的浏览器；关不掉不覆盖主结论 */ }
-    if (instance !== null) {
-      try { await instance.stop() } catch { /* 清理失败不覆盖主结论 */ }
-      portClosed = await checkPortClosed(instance.port)
-      log(`实例已停止：port ${instance.port} ${portClosed ? '已不可连' : '仍可连（有进程还占着）'}`)
+    if (sequence !== null) {
+      // 场景可能已经自己停过（E07 要先停再写 `restart-boots.json` 的停止时间）；这里再调是幂等的。
+      const stopped = await sequence.stopCurrent()
+      portClosed = stopped.portClosed === true
+      const lastBoot = sequence.boot()
+      log(`实例已停止：port ${lastBoot?.port ?? '无'} ${portClosed ? '已不可连' : '仍可连（有进程还占着）'}`)
     }
     if (run === null) {
       run = {
@@ -620,14 +694,34 @@ export async function main(argv = process.argv.slice(2), io = {}) {
       }
     }
     // 停实例 / 关浏览器之后才探测结尾快照：它要说明的是「收尾之后机器回到什么样」。
+    // 结尾的 instance 段指的是**最后一次 boot**：E07 重启之后，起止两份环境快照因此端口不同，
+    // 读者一眼能看出「这不是同一个进程」（两次 boot 的完整记录在场景的 `restart-boots.json` 里）。
     log('正在等：场景结束的环境探测')
     const probeEnd = await probeOnce()
+    const finalInstance = sequence?.current() ?? null
     const environmentEnd = environmentSnapshot({
       stage: 'end',
       phase: opts.phase,
       scenario: scenario.id,
       probe: probeEnd.snapshot,
-      instance: { ...environment.instance, shutdown: { portClosed, keptHome: opts.keepHome } },
+      instance: {
+        ...environment.instance,
+        port: finalInstance?.port ?? environment.instance.port,
+        url: finalInstance === null ? environment.instance.url : sanitizeUrl(finalInstance.url),
+        shutdown: {
+          portClosed,
+          keptHome: opts.keepHome,
+          boots: (sequence?.boots ?? []).map((boot) => ({
+            boot: boot.boot,
+            port: boot.port,
+            startedAt: boot.startedAt,
+            stoppedAt: boot.stoppedAt,
+            durationMs: boot.durationMs,
+            portClosed: boot.portClosed,
+            keepHome: boot.keepHome,
+          })),
+        },
+      },
     })
     try {
       const { coverage } = writeEvidencePack({
