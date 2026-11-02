@@ -319,6 +319,31 @@ describe('票 #81 · 滚动与弹层：测量事实齐全，取舍留给人', ()
   })
 })
 
+describe('票 #81 · 间距：只对照阶梯，挤不挤留给人', () => {
+  it('间隙落在 4 / 8 / 12 / 16 / 20 / 24 之外 → 待人工判断，并把实测值记进 metrics', () => {
+    const result = analyseSurface(snapshot({ spacing: { panelPaddingTop: 24, panelPaddingBottom: 24, blockGaps: [12, 13, -4] } }), { shot: 'shot.png' })
+    const finding = result.findings.find((item) => item.basis.ref === 'token --xs-space-*')
+    expect(finding).toBeDefined()
+    expect(finding.disposition).toBe('待人工判断')
+    expect(finding.observed).toContain('13')
+    expect(finding.observed).toContain('面板内边距 24px')
+    expectFindingShape(finding)
+    expect(result.metrics.spacing.offLadder).toEqual([13, -4])
+  })
+
+  it('间隙都在阶梯上 → 不产生这条发现', () => {
+    const result = analyseSurface(snapshot({ spacing: { panelPaddingTop: 24, panelPaddingBottom: 24, blockGaps: [8, 12, 24] } }), { shot: 'shot.png' })
+    expect(result.findings.filter((item) => item.basis.ref === 'token --xs-space-*')).toEqual([])
+    expect(result.metrics.spacing.offLadder).toEqual([])
+  })
+
+  it('0px 不是一次间距取值（两块贴在一起），不判成阶梯外；负值（重叠）要留', () => {
+    const result = analyseSurface(snapshot({ spacing: { panelPaddingTop: 24, panelPaddingBottom: 24, blockGaps: [0, 12, -2] } }), { shot: 'shot.png' })
+    expect(result.metrics.spacing.offLadder).toEqual([-2])
+    expect(result.metrics.spacing.blockGaps).toEqual([0, 12, -2])
+  })
+})
+
 describe('票 #81 · 窄屏形态：工具条折行是可量的事实，算不算偏离留给人', () => {
   it('1024 下工具条折成两行 → 一条「待人工判断」（依据 S7 §2.4）', () => {
     const result = analyseSurface(snapshot({

@@ -103,6 +103,9 @@ const MAX_TEXT_RECORDS = 60
  */
 const ROW_CLUSTER_TOLERANCE_PX = 12
 
+/** 设计稿的间距阶梯（px）：`type-scale.md` §2 注 + `设计token字典.md` §5 的口径。 */
+const SPACING_LADDER_PX = Object.freeze([4, 8, 12, 16, 20, 24])
+
 /**
  * 截图文件名：`e09-<第几种条件>-<条件 id>-<面>.png`。
  * 条件 id 进文件名是**可比较性**的要求：换台机器重跑，同名文件一定还是同一种条件。
@@ -373,6 +376,25 @@ export function analyseSurface(snapshot = {}, options = {}) {
     }))
   }
 
+  // ⑪ 间距：设计稿只给了阶梯（4 / 8 / 12 / 16 / 20 / 24），没给「哪两块之间多远」的判据 ——
+  //    量出实测间隙，落在阶梯外的只记事实，挤不挤由人裁。
+  const spacing = snapshot.spacing ?? {}
+  const gaps = Array.isArray(spacing.blockGaps) ? spacing.blockGaps : []
+  // 间隙已取整：0.5px 的容差只吸收取整误差，13px 这种「差一像素」的间隙照样算阶梯外。
+  // 0px 不是一次间距取值（两块本来就贴着），不进判断；负值（重叠）要留，那是真的挤压。
+  const meaningfulGaps = gaps.filter((gap) => gap !== 0)
+  const offLadderGaps = meaningfulGaps.filter((gap) => !SPACING_LADDER_PX.some((step) => Math.abs(step - gap) <= 0.5))
+  if (offLadderGaps.length > 0) {
+    findings.push(finding({
+      shot,
+      area: `${surface} 面板内相邻区块之间（${gaps.length} 处间隙）`,
+      observed: `不在间距阶梯（${SPACING_LADDER_PX.join(' / ')}）上的间隙：${offLadderGaps.slice(0, 6).join(' / ')}px`
+        + `${offLadderGaps.length > 6 ? ` 等 ${offLadderGaps.length} 处` : ''}；面板内边距 ${spacing.panelPaddingTop ?? '?'}px`,
+      disposition: '待人工判断',
+      basis: { kind: 'design', ref: 'token --xs-space-*', text: '间距阶梯 4 / 8 / 12 / 16 / 20 / 24（`type-scale.md` §2 注 + `设计token字典.md` §5）；criteria 没有间距判据' },
+    }))
+  }
+
   // 现场观测（如「弹层点了没出现」）在 metrics 之前并进来：计数要与发现条数一致。
   findings.push(...(options.extraFindings ?? []))
 
@@ -393,6 +415,11 @@ export function analyseSurface(snapshot = {}, options = {}) {
       ? null
       : px(Math.min(...texts.filter((text) => typeof text.contrast === 'number').map((text) => text.contrast))),
     panel: snapshot.panelScroll ?? null,
+    spacing: {
+      panelPaddingTop: spacing.panelPaddingTop ?? null,
+      blockGaps: gaps,
+      offLadder: offLadderGaps,
+    },
     toolbarTop: typeof bar.top === 'number' ? bar.top : null,
     toolbarRows: typeof bar.rows === 'number' ? bar.rows : null,
     headerTop: typeof snapshot.header?.top === 'number' ? snapshot.header.top : null,
@@ -790,6 +817,31 @@ export async function readSurface(page, { surface }) {
     const toolbarNode = root.querySelector('.xs-consult__toolbar')
     const headerNode = root.querySelector('.xs-consult__head')
 
+    /**
+     * 间距：面板里相邻两块的**竖向间隙**（下一块的 top − 上一块的 bottom）。
+     *
+     * 为什么要量这个：设计稿只给了阶梯（4 / 8 / 12 / 16 / 20 / 24，见 `type-scale.md` §2 注与
+     * `设计token字典.md` §5），没有「第几块离第几块多远」的判据；量出来才能说
+     * 「这一屏的间距是不是都在阶梯上」，而不是凭感觉说挤或松。
+     */
+    const blockNodes = panel === null ? [] : [...panel.children]
+      .filter((child) => {
+        const rect = child.getBoundingClientRect()
+        return rect.width > 0 && rect.height > 0 && getComputedStyle(child).position !== 'fixed'
+      })
+    const spacingGaps = []
+    for (let index = 1; index < blockNodes.length; index += 1) {
+      const previous = blockNodes[index - 1].getBoundingClientRect()
+      const current = blockNodes[index].getBoundingClientRect()
+      spacingGaps.push(int(current.top - previous.bottom))
+    }
+    const panelStyle = panel === null ? null : getComputedStyle(panel)
+    const spacing = {
+      panelPaddingTop: panelStyle === null ? null : int(Number.parseFloat(panelStyle.paddingTop) || 0),
+      panelPaddingBottom: panelStyle === null ? null : int(Number.parseFloat(panelStyle.paddingBottom) || 0),
+      blockGaps: spacingGaps,
+    }
+
     return {
       surface,
       viewport: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio },
@@ -806,6 +858,7 @@ export async function readSurface(page, { surface }) {
       docScroll: { scrollWidth: int(document.documentElement.scrollWidth), innerWidth: window.innerWidth },
       toolbar: measureBar(toolbarNode),
       header: measureBar(headerNode),
+      spacing,
       texts: textRecords,
       buttons,
       overlays: overlayRecords,
