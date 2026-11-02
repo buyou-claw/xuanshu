@@ -10,7 +10,7 @@
 node scripts/worktree-create.mjs <name> --base feat/spec-002-integration
 ```
 
-- 一条命令完成：建树 + 建分支（默认 `fix/<name>`）+ 只链依赖（主仓根 `node_modules` 与主仓里**已存在**的 `packages/*/node_modules`；缺的会打印「跳过」）。末行会打印可直接复制的 `cd "<worktree 绝对路径>"`。
+- 一条命令完成：建树 + 建分支（默认 `fix/<name>`）+ 只链依赖（主仓根 `node_modules`、主仓里**已存在**的 `packages/*/node_modules` 与 `profile/node_modules` —— 后者是隔离实例的 DSH CLI 所在，缺了 worktree 里起不来实例；缺的会打印「跳过」）。末行会打印可直接复制的 `cd "<worktree 绝对路径>"`。
 - 先看计划：同一条命令加 `--dry-run`（不建目录、不改 git）。分支名用 `--branch <name>` 覆盖。
 - 不要手工 `git worktree add` + `mklink`：漏链跑不起来，链错就是下一节的跟穿事故。名字非法 / 目录或分支已存在时脚本会**拒绝且现场零改动**。
 
