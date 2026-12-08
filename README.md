@@ -86,3 +86,18 @@ node scripts/horosa/bazi-contract.mjs --json    # 直打回环，验信封结构
 ## 许可
 
 AGPL-3.0-only（与上游 horosa-skill 同许可；DSH 为 MIT）。玄学计算能力不自造——全部来自上游 horosa-skill，本仓库只做装配与「个人的完整系统」。
+
+<!-- recent:begin -->
+## 最近更新
+
+> 本块由 `home\tools\repo-front\repo_front.py` 生成：每次合并/推送前重跑一次，**别手改**（手改会被下次生成覆盖）。
+
+| 日期 | 提交 | 变化 |
+|---|---|---|
+| 2026-12-02 | `6bbec95` | fix(worktree): worktree-create 也链 profile/node_modules，否则隔离实例缺 DSH CLI |
+| 2026-11-19 | `2093f90` | chore(skill): verify-xuanshu-experience 作为项目级技能入仓，.codex/** 钉 LF |
+| 2026-11-19 | `8b5d73a` | feat(experience)+docs: ADR-0017 落地——证据记录器、环境边界与切走保留规则 |
+| 2026-11-19 | `f7f0739` | docs+test: 按 ADR-0016 删三个目录，引用改指 ADR/设计稿/代码，判据锚回设计稿并重签 |
+| 2026-11-19 | `c53c3ad` | docs(adr): 立 ADR-0016「代码即真源」与 ADR-0017「实操评估以用户任务为单位」 |
+| 2026-11-12 | `072af7b` | Merge pull request #84 from buyou-claw/codex/ux-experience-scout |
+<!-- recent:end -->
