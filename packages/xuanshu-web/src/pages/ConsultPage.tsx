@@ -258,6 +258,7 @@ export function ConsultPage() {
     createEmptySession,
     deleteSession,
     sendMessageInActive,
+    stopStreaming,
     streaming,
     resolveApproval,
     resolveBestOf,
@@ -271,6 +272,7 @@ export function ConsultPage() {
   const [historyQuery, setHistoryQuery] = useState('')
   const [puPopoverOpen, setPuPopoverOpen] = useState(false)
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
+  const [bestOfConfirmText, setBestOfConfirmText] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const activeSession = useMemo(
@@ -307,8 +309,13 @@ export function ConsultPage() {
   }
 
   const handleSend = () => {
-    if (!draft.draftText.trim()) return
-    sendMessageInActive(draft.draftText)
+    const text = draft.draftText.trim()
+    if (!text) return
+    if (draft.bestOfEnabled) {
+      setBestOfConfirmText(text)
+      return
+    }
+    sendMessageInActive(text)
     window.setTimeout(() => {
       if (scrollRef.current) {
         scrollRef.current.scrollTop = scrollRef.current.scrollHeight
@@ -567,7 +574,7 @@ export function ConsultPage() {
                                   size="xs"
                                   onClick={() => {
                                     resolveApproval(activeSession.id, msg.id, 'allowed_once')
-                                    pushToast({ tone: 'success', title: '已允许一次', description: '原型模式下已记录决策。' })
+                                    pushToast({ tone: 'success', title: '已允许一次', description: '已记录本次执行授权决策。' })
                                   }}
                                 >
                                   <Check className="h-3.5 w-3.5" />
@@ -758,21 +765,56 @@ export function ConsultPage() {
                 }
                 className="pr-24 min-h-[72px]"
               />
-              <div className="absolute bottom-2.5 right-2.5">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={!draft.draftText.trim() || streaming}
-                  onClick={handleSend}
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  {streaming ? '回复中…' : '发送'}
-                </Button>
+              <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5">
+                {streaming ? (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => {
+                      stopStreaming()
+                      pushToast({ tone: 'info', title: '已停止生成' })
+                    }}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    停止
+                  </Button>
+                ) : (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={!draft.draftText.trim()}
+                    onClick={handleSend}
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    {draft.bestOfEnabled ? `发起 ${draft.bestOfLanes} 路合参` : '发送'}
+                  </Button>
+                )}
               </div>
             </div>
           </div>
         </div>
       </section>
+
+      <ConfirmDialog
+        open={Boolean(bestOfConfirmText)}
+        onClose={() => setBestOfConfirmText(null)}
+        onConfirm={() => {
+          const text = bestOfConfirmText
+          setBestOfConfirmText(null)
+          if (!text) return
+          sendMessageInActive(text)
+          window.setTimeout(() => {
+            if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+          }, 30)
+        }}
+        title={`确认发起 ${draft.bestOfLanes} 路多 AI 合参？`}
+        description={
+          <>
+            本次将并发调用 <strong>{draft.bestOfLanes}</strong> 路独立视角 + <strong>1</strong> 次判官择优（判官不携带临时挂载数据），约产生 <strong>{draft.bestOfLanes + 1}</strong> 次模型调用开销。最终仍由你拍板「采用 / 合并 / 否决」。
+          </>
+        }
+        confirmLabel="确认发起合参"
+      />
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

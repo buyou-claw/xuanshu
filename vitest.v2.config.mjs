@@ -27,6 +27,7 @@ export default defineConfig({
     include: [
       'packages/xuanshu-core/test/**/*.test.mjs',
       'packages/xuanshu-server/test/**/*.test.mjs',
+      'packages/xuanshu-desktop/test/**/*.test.mjs',
       'packages/xuanshu-web/test/**/*.test.{mjs,ts,tsx}',
     ],
     exclude: ['**/node_modules/**', '.upstream/**', '.scratch/**'],

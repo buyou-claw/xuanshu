@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, Sparkles } from 'lucide-react'
 import { api } from '../../lib/api'
 import { usePrototype } from '../../store/prototype-store'
@@ -17,6 +17,7 @@ export function SedimentModal() {
   const { pushToast } = useToast()
   const [targetSlug, setTargetSlug] = useState('')
   const [planning, setPlanning] = useState(false)
+  const planAbortRef = useRef<AbortController | null>(null)
   const [plan, setPlan] = useState<{
     draftId: string
     beforeChars: number
@@ -34,6 +35,9 @@ export function SedimentModal() {
 
   useEffect(() => {
     if (!sessionId) {
+      planAbortRef.current?.abort()
+      planAbortRef.current = null
+      setPlanning(false)
       setPlan(null)
       setError(null)
       return
@@ -44,22 +48,39 @@ export function SedimentModal() {
   }, [sessionId, pus, targetSlug])
 
   const close = () => {
+    planAbortRef.current?.abort()
+    planAbortRef.current = null
+    setPlanning(false)
     setPlan(null)
     setError(null)
     setOverlays((prev) => ({ ...prev, sedimentSessionId: null }))
   }
 
+  const cancelPlanning = () => {
+    planAbortRef.current?.abort()
+    planAbortRef.current = null
+    setPlanning(false)
+    setError('已取消生成变更预览，未改动任何本地文件。')
+  }
+
   const generateDraft = async () => {
     if (!sessionId || !targetPu) return
+    planAbortRef.current?.abort()
+    const ctrl = new AbortController()
+    planAbortRef.current = ctrl
     setPlanning(true)
     setError(null)
     try {
-      const res: any = await api.planSediment(sessionId, targetPu.slug)
+      const res: any = await api.planSediment(sessionId, targetPu.slug, ctrl.signal)
       setPlan(res)
     } catch (err) {
+      if ((err as any)?.name === 'AbortError') return
       setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setPlanning(false)
+      if (planAbortRef.current === ctrl) {
+        planAbortRef.current = null
+        setPlanning(false)
+      }
     }
   }
 
@@ -76,8 +97,8 @@ export function SedimentModal() {
       }
       footer={
         <>
-          <Button variant="ghost" size="sm" onClick={close}>
-            取消，不写入
+          <Button variant="ghost" size="sm" onClick={planning ? cancelPlanning : close}>
+            {planning ? '停止生成' : '取消，不写入'}
           </Button>
           {!plan ? (
             <Button

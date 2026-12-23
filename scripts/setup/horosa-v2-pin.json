@@ -1,0 +1,26 @@
+{
+  "schema": "xuanshu/horosa-pin@2",
+  "version": "0.57.0",
+  "referenceDesktopSpec": "Horosa-Windows v3.17.0",
+  "releaseBase": "https://github.com/Horace-Maxwell/horosa-skill/releases/download/v0.57.0",
+  "releaseNotesCaveat": "GitHub isDraft=false, isPrerelease=false; release body starts with Draft wording, verified SHA256SUMS and win32-x64 runtime manifest match.",
+  "wheel": {
+    "name": "horosa_skill-0.57.0-py3-none-any.whl",
+    "sha256": "8ae3421a17382d54e4e3ec78da8827f62b6b0d68663d21d6f6884ee3854e87f9",
+    "size": 5302362
+  },
+  "runtime": {
+    "platforms": {
+      "win32-x64": {
+        "name": "horosa-runtime-win32-x64-v0.57.0.zip",
+        "sha256": "f6fde5b383b7e0c44751b9024d883d5152859e4a5e28a84948008fbe8ec4bddf",
+        "size": 563579231,
+        "archiveType": "zip"
+      }
+    }
+  },
+  "evidence": {
+    "sha256sums": "https://github.com/Horace-Maxwell/horosa-skill/releases/download/v0.57.0/SHA256SUMS.txt",
+    "runtimeManifest": "https://github.com/Horace-Maxwell/horosa-skill/releases/download/v0.57.0/runtime-manifest.json"
+  }
+}

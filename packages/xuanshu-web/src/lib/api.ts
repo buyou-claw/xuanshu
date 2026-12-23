@@ -48,6 +48,11 @@ export const api = {
 
   // T04 藏库
   listCang: () => requestJson<{ entries: any[] }>('/api/cang'),
+  validateCang: (path: string) =>
+    requestJson<{ valid: boolean; path: string; kind?: string; reason?: string }>('/api/cang/validate', {
+      method: 'POST',
+      body: JSON.stringify({ path }),
+    }),
   registerCang: (payload: any) =>
     requestJson<{ entry: any }>('/api/cang', { method: 'POST', body: JSON.stringify(payload) }),
   updateCang: (id: string, payload: any) =>
@@ -59,6 +64,12 @@ export const api = {
 
   // T05 谱
   listPus: () => requestJson<{ pus: any[]; base: any }>('/api/pu'),
+  generatePuPreview: (payload: { title: string; rawInput: string }, signal?: AbortSignal) =>
+    requestJson<{ title: string; summary: string; body: string; aiUsed: boolean }>('/api/pu/generate-preview', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal,
+    }),
   savePu: (payload: any) =>
     requestJson<{ pu: any }>('/api/pu', { method: 'POST', body: JSON.stringify({ ...payload, confirmed: true }) }),
   deletePu: (slug: string) =>
@@ -68,6 +79,9 @@ export const api = {
 
   // T07 扫描、事记与底稿
   listScanDirs: () => requestJson<{ dirs: any[] }>('/api/scan-dirs'),
+  getExcludeRules: () => requestJson<{ rules: string }>('/api/scan-dirs/exclude'),
+  saveExcludeRules: (rules: string) =>
+    requestJson<{ rules: string }>('/api/scan-dirs/exclude', { method: 'PUT', body: JSON.stringify({ rules }) }),
   addScanDir: (name: string, path: string) =>
     requestJson<{ dir: any }>('/api/scan-dirs', { method: 'POST', body: JSON.stringify({ name, path }) }),
   removeScanDir: (id: string) =>
@@ -145,10 +159,15 @@ export const api = {
       }
     }
   },
-  runBestOf: (sessionId: string, payload: { content: string; laneCount: number; checkedPus?: string[]; mountedIds?: string[] }) =>
+  runBestOf: (
+    sessionId: string,
+    payload: { content: string; laneCount: number; checkedPus?: string[]; mountedIds?: string[] },
+    signal?: AbortSignal,
+  ) =>
     requestJson(`/api/consult/sessions/${encodeURIComponent(sessionId)}/bestof`, {
       method: 'POST',
       body: JSON.stringify(payload),
+      signal,
     }),
   decideBestOf: (runId: string, payload: { action: 'adopt' | 'merge' | 'reject'; candidateId?: string }) =>
     requestJson(`/api/bestof/${encodeURIComponent(runId)}/decide`, {
@@ -160,10 +179,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ decision }),
     }),
-  planSediment: (sessionId: string, targetSlug: string) =>
+  planSediment: (sessionId: string, targetSlug: string, signal?: AbortSignal) =>
     requestJson(`/api/consult/sessions/${encodeURIComponent(sessionId)}/sediment/plan`, {
       method: 'POST',
       body: JSON.stringify({ targetSlug }),
+      signal,
     }),
   commitSediment: (draftId: string) =>
     requestJson(`/api/sediment/${encodeURIComponent(draftId)}/commit`, {
@@ -185,6 +205,11 @@ export const api = {
   listRecipes: () => requestJson<{ recipes: any[] }>('/api/recipes'),
   saveRecipe: (recipe: any) =>
     requestJson<{ recipe: any }>('/api/recipes', { method: 'POST', body: JSON.stringify(recipe) }),
+  chatRecipe: (id: string, content: string) =>
+    requestJson<{ recipe: any }>(`/api/recipes/${encodeURIComponent(id)}/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    }),
   exportRecipe: (id: string) =>
     requestJson<{ recipe: any }>(`/api/recipes/${encodeURIComponent(id)}/export`, { method: 'POST' }),
 

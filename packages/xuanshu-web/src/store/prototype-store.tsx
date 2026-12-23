@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { MOCK_BAZI } from '../data/mock-data'
 import type {
@@ -171,7 +171,7 @@ export interface PrototypeContextValue {
   refreshDataOverview: () => Promise<void>
 
   bazi: BaziSnapshot
-  setBaziEstablished: (next: Partial<BaziSnapshot>) => Promise<any>
+  setBaziEstablished: (next: Partial<BaziSnapshot> & { timeAlgCode?: number }) => Promise<any>
   recastBazi: () => Promise<any>
   coldStartSkipped: boolean
   skipColdStart: () => void
@@ -196,6 +196,7 @@ export interface PrototypeContextValue {
   restoreShiji: (id: string) => Promise<void>
 
   mounts: MountItem[]
+  mountBudget: number
   refreshMounts: () => Promise<void>
 
   sessions: ConsultSession[]
@@ -205,6 +206,7 @@ export interface PrototypeContextValue {
   createEmptySession: () => Promise<string>
   deleteSession: (id: string) => Promise<void>
   sendMessageInActive: (content: string) => Promise<void>
+  stopStreaming: () => void
   streaming: boolean
   resolveApproval: (sessionId: string, messageId: string, decision: 'allowed_once' | 'denied') => Promise<void>
   reopenApprovalDemo: () => void
@@ -242,6 +244,7 @@ export interface PrototypeContextValue {
   triggerScan: () => Promise<number>
   excludeRules: string
   setExcludeRules: (rules: string) => void
+  saveExcludeRules: (rules: string) => Promise<void>
 
   overlays: OverlayState
   setOverlays: React.Dispatch<React.SetStateAction<OverlayState>>
@@ -256,6 +259,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
   const [showSwitcher, setShowSwitcher] = useState<boolean>(false)
   const [liveConnected, setLiveConnected] = useState(false)
   const [streaming, setStreaming] = useState(false)
+  const streamAbortRef = useRef<AbortController | null>(null)
 
   const [horosaStatus, setHorosaStatus] = useState<HorosaStatusInfo | null>(null)
   const [dataOverview, setDataOverview] = useState<DataOverviewInfo | null>(null)
@@ -270,6 +274,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
   const [digaoUpdatedAt, setDigaoUpdatedAt] = useState('尚未生成')
   const [shiji, setShiji] = useState<ShijiEntry[]>([])
   const [mounts, setMounts] = useState<MountItem[]>([])
+  const [mountBudget, setMountBudget] = useState<number>(8000)
 
   const [sessions, setSessions] = useState<ConsultSession[]>([])
   const [activeSessionId, setActiveSessionIdState] = useState<string>('')
@@ -360,6 +365,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     try {
       const res = await api.listMounts()
       setMounts(res.mounts || [])
+      if (typeof res.budget === 'number' && res.budget > 0) setMountBudget(res.budget)
     } catch {
       /* ignore */
     }
@@ -376,6 +382,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
         digaoRes,
         shijiRes,
         scanRes,
+        excludeRes,
         mountRes,
         sessRes,
         touchRes,
@@ -391,6 +398,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
         api.getDigao(),
         api.listShiji(),
         api.listScanDirs(),
+        api.getExcludeRules(),
         api.listMounts(),
         api.listSessions(),
         api.listTouch(),
@@ -409,8 +417,10 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       setDigaoRawMd(digaoRes.rawMarkdown || '')
       setDigaoUpdatedAt(digaoRes.updatedAt ? String(digaoRes.updatedAt).slice(0, 16).replace('T', ' ') : '尚未生成')
       setShiji(shijiRes.entries || [])
-      setScanDirs((scanRes.dirs || []).map((d: any) => ({ ...d, projectCount: 0 })))
+      setScanDirs(scanRes.dirs || [])
+      if (excludeRes?.rules) setExcludeRules(excludeRes.rules)
       setMounts(mountRes.mounts || [])
+      if (typeof mountRes.budget === 'number' && mountRes.budget > 0) setMountBudget(mountRes.budget)
       setTouchEntries(touchRes.entries || [])
       setSchedules(schRes.schedules || [])
       setRecipes(recRes.recipes || [])
@@ -457,7 +467,15 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const setBaziEstablished = useCallback(
-    async (next: Partial<BaziSnapshot>) => {
+    async (next: Partial<BaziSnapshot> & { timeAlgCode?: number }) => {
+      const algCode =
+        typeof next.timeAlgCode === 'number'
+          ? next.timeAlgCode
+          : String(next.timeAlg || '').includes('直接')
+            ? 1
+            : String(next.timeAlg || '').includes('平太阳')
+              ? 3
+              : 0
       const res = await api.castBazi({
         date: next.birthDate,
         time: next.birthTime,
@@ -466,7 +484,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
         longitude: next.longitude,
         latitude: next.latitude,
         zone: next.timezone?.split(' ')[0] || 'Asia/Shanghai',
-        timeAlg: 0,
+        timeAlg: algCode,
       })
       if (res.ok) {
         const baziRes = await api.getBazi()
@@ -573,6 +591,18 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       [sessionId]: { ...(prev[sessionId] ?? DEFAULT_DRAFT), ...patch },
     }))
+    if (sessionId && (patch.checkedPus !== undefined || patch.mountedIds !== undefined)) {
+      api.updateSession(sessionId, {
+        ...(patch.checkedPus !== undefined ? { checkedPus: patch.checkedPus } : {}),
+        ...(patch.mountedIds !== undefined ? { mountedIds: patch.mountedIds } : {}),
+      }).catch(() => {})
+    }
+  }, [])
+
+  const stopStreaming = useCallback(() => {
+    streamAbortRef.current?.abort()
+    streamAbortRef.current = null
+    setStreaming(false)
   }, [])
 
   const createEmptySession = useCallback(async () => {
@@ -589,15 +619,22 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
   const runChatForSession = useCallback(
     async (sessionId: string, prompt: string, draft: SessionDraftState) => {
       if (draft.bestOfEnabled) {
+        const abortCtrl = new AbortController()
+        streamAbortRef.current = abortCtrl
         setStreaming(true)
         try {
-          await api.runBestOf(sessionId, {
-            content: prompt,
-            laneCount: draft.bestOfLanes,
-            checkedPus: draft.checkedPus,
-            mountedIds: draft.mountedIds,
-          })
+          await api.runBestOf(
+            sessionId,
+            {
+              content: prompt,
+              laneCount: draft.bestOfLanes,
+              checkedPus: draft.checkedPus,
+              mountedIds: draft.mountedIds,
+            },
+            abortCtrl.signal,
+          )
         } finally {
+          if (streamAbortRef.current === abortCtrl) streamAbortRef.current = null
           setStreaming(false)
           await loadSessionDetail(sessionId)
           const listRes = await api.listSessions()
@@ -626,6 +663,8 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       )
 
       setStreaming(true)
+      const abortCtrl = new AbortController()
+      streamAbortRef.current = abortCtrl
       try {
         await api.streamChat(
           sessionId,
@@ -670,8 +709,25 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
               )
             },
           },
+          abortCtrl.signal,
         )
+      } catch (err) {
+        if ((err as any)?.name !== 'AbortError') {
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id !== sessionId
+                ? s
+                : {
+                    ...s,
+                    messages: s.messages.map((m) =>
+                      m.id === tempAsstId ? { ...m, content: m.content || `生成失败：${err instanceof Error ? err.message : String(err)}` } : m,
+                    ),
+                  },
+            ),
+          )
+        }
       } finally {
+        streamAbortRef.current = null
         setStreaming(false)
         await loadSessionDetail(sessionId)
         const listRes = await api.listSessions()
@@ -791,24 +847,11 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     [refreshDataOverview, refreshMounts],
   )
 
-  const addRecipeMessage = useCallback(
-    async (id: string, text: string) => {
-      const r = recipes.find((x) => x.id === id)
-      if (!r) return
-      await api.saveRecipe({
-        ...r,
-        messages: [
-          ...r.messages,
-          { id: `ru-${Date.now()}`, role: 'user', text },
-          { id: `ra-${Date.now() + 1}`, role: 'assistant', text: `已将「${text}」追加到右侧配方文档。请你确认跑通后点击「我认为跑通了 → 导出配方」。` },
-        ],
-        skillMarkdown: `${r.skillMarkdown}\n- **补充要求**：${text}`,
-      })
-      const { recipes: next } = await api.listRecipes()
-      setRecipes(next || [])
-    },
-    [recipes],
-  )
+  const addRecipeMessage = useCallback(async (id: string, text: string) => {
+    await api.chatRecipe(id, text)
+    const { recipes: next } = await api.listRecipes()
+    setRecipes(next || [])
+  }, [])
 
   const createDraftRecipe = useCallback(async (name: string) => {
     const { recipe } = await api.saveRecipe({ name })
@@ -861,7 +904,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     async (name: string, path: string) => {
       await api.addScanDir(name, path)
       const { dirs } = await api.listScanDirs()
-      setScanDirs((dirs || []).map((d: any) => ({ ...d, projectCount: 0 })))
+      setScanDirs(dirs || [])
       await refreshMounts()
     },
     [refreshMounts],
@@ -871,7 +914,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     async (id: string) => {
       await api.removeScanDir(id)
       const { dirs } = await api.listScanDirs()
-      setScanDirs((dirs || []).map((d: any) => ({ ...d, projectCount: 0 })))
+      setScanDirs(dirs || [])
       await refreshMounts()
     },
     [refreshMounts],
@@ -881,10 +924,15 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     const res = await api.triggerScan()
     setShiji(res.entries || [])
     const { dirs } = await api.listScanDirs()
-    setScanDirs((dirs || []).map((d: any) => ({ ...d, projectCount: res.scannedCount || 0 })))
+    setScanDirs(dirs || [])
     await refreshMounts()
     return res.scannedCount || 0
   }, [refreshMounts])
+
+  const saveExcludeRules = useCallback(async (rules: string) => {
+    const res = await api.saveExcludeRules(rules)
+    setExcludeRules(res.rules)
+  }, [])
 
   const value = useMemo<PrototypeContextValue>(
     () => ({
@@ -920,6 +968,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       deleteShiji,
       restoreShiji,
       mounts,
+      mountBudget,
       refreshMounts,
       sessions,
       activeSessionId,
@@ -928,6 +977,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       createEmptySession,
       deleteSession,
       sendMessageInActive,
+      stopStreaming,
       streaming,
       resolveApproval,
       reopenApprovalDemo,
@@ -956,6 +1006,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       triggerScan,
       excludeRules,
       setExcludeRules,
+      saveExcludeRules,
       overlays,
       setOverlays,
       todayDraft,
@@ -993,6 +1044,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       deleteShiji,
       restoreShiji,
       mounts,
+      mountBudget,
       refreshMounts,
       sessions,
       activeSessionId,
@@ -1001,6 +1053,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       createEmptySession,
       deleteSession,
       sendMessageInActive,
+      stopStreaming,
       streaming,
       resolveApproval,
       reopenApprovalDemo,
@@ -1029,6 +1082,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       excludeRules,
       overlays,
       todayDraft,
+      saveExcludeRules,
     ],
   )
 

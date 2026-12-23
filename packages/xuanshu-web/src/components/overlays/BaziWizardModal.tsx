@@ -3,7 +3,20 @@ import { Check, MapPin, Minus, Plus, Search } from 'lucide-react'
 import { MOCK_CITIES } from '../../data/mock-data'
 import { usePrototype } from '../../store/prototype-store'
 import { useToast } from '../ui/ToastProvider'
-import { Badge, Banner, Button, Input, Modal, cn } from '../ui/primitives'
+import { Banner, Button, Input, Modal, cn } from '../ui/primitives'
+
+const TIME_ALG_OPTIONS: Array<{ code: number; label: string }> = [
+  { code: 0, label: '真太阳时（经度 + 均时差校正）' },
+  { code: 1, label: '直接时间（按当地钟表时刻）' },
+  { code: 3, label: '平太阳时（仅经度校正）' },
+]
+
+function timeAlgCodeFromLabel(label?: string): number {
+  const text = String(label || '')
+  if (text.includes('直接')) return 1
+  if (text.includes('平太阳')) return 3
+  return 0
+}
 
 /**
  * SLOT(T03): 冷启动八字录入向导（含城市检索 / 手动经纬度 / 4 分钟微调 / 上游澄清闸演示）。
@@ -21,13 +34,15 @@ export function BaziWizardModal() {
   const [manualCoord, setManualCoord] = useState(false)
   const [lon, setLon] = useState('120.1551')
   const [lat, setLat] = useState('30.2741')
-  const [timeAlg, setTimeAlg] = useState('平太阳 → 真太阳时（含均时差校正）')
-  const [simulateClarify, setSimulateClarify] = useState(false)
+  const [timeAlgCode, setTimeAlgCode] = useState<number>(0)
+  const [clarificationMessage, setClarificationMessage] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
     if (!overlays.baziWizardOpen) return
     setStep(1)
-    setSimulateClarify(false)
+    setClarificationMessage(null)
+    setSubmitting(false)
     if (overlays.baziWizardPrefill) {
       setGender(bazi.gender)
       setBirthDate(bazi.birthDate)
@@ -36,7 +51,7 @@ export function BaziWizardModal() {
       setSelectedCity(found)
       setLon(String(bazi.longitude))
       setLat(String(bazi.latitude))
-      setTimeAlg(bazi.timeAlg)
+      setTimeAlgCode(timeAlgCodeFromLabel(bazi.timeAlg))
     }
   }, [overlays.baziWizardOpen, overlays.baziWizardPrefill, bazi])
 
@@ -55,7 +70,11 @@ export function BaziWizardModal() {
     cityQuery.trim() === '' ? true : c.label.includes(cityQuery.trim()),
   )
 
+  const timeAlgLabel = TIME_ALG_OPTIONS.find((o) => o.code === timeAlgCode)?.label ?? TIME_ALG_OPTIONS[0].label
+
   const handleConfirm = async () => {
+    setSubmitting(true)
+    setClarificationMessage(null)
     try {
       const res: any = await setBaziEstablished({
         gender,
@@ -65,9 +84,11 @@ export function BaziWizardModal() {
         longitude: Number(lon) || selectedCity.longitude,
         latitude: Number(lat) || selectedCity.latitude,
         timezone: selectedCity.timezone,
-        timeAlg,
+        timeAlg: timeAlgLabel,
+        timeAlgCode,
       })
       if (res?.clarification) {
+        setClarificationMessage(res.message || '检测到时间或时区边界需要确认，本次未写入本地命盘文件。')
         pushToast({ tone: 'warning', title: '底座需要你确认口径', description: res.message })
         return
       }
@@ -79,6 +100,8 @@ export function BaziWizardModal() {
       close()
     } catch (err) {
       pushToast({ tone: 'danger', title: '保存失败', description: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -116,11 +139,11 @@ export function BaziWizardModal() {
               <Button
                 variant="primary"
                 size="sm"
-                disabled={simulateClarify}
+                disabled={submitting}
                 onClick={handleConfirm}
               >
                 <Check className="h-3.5 w-3.5" />
-                确认立盘
+                {submitting ? '正在出盘…' : '确认立盘'}
               </Button>
             )}
           </div>
@@ -292,32 +315,27 @@ export function BaziWizardModal() {
               <span className="text-[var(--xs-text-tertiary)]">出生地点</span>
               <span className="font-medium">{manualCoord ? `${lon}°E, ${lat}°N` : selectedCity.label}</span>
             </div>
-            <div className="flex justify-between gap-4">
-              <span className="text-[var(--xs-text-tertiary)] shrink-0">时间口径</span>
-              <span className="font-medium text-right">{timeAlg}</span>
+            <div className="flex items-center justify-between gap-4">
+              <label className="text-[var(--xs-text-tertiary)] shrink-0">时间口径</label>
+              <select
+                value={timeAlgCode}
+                onChange={(e) => setTimeAlgCode(Number(e.target.value))}
+                className="h-8 max-w-[280px] rounded-[9px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-2.5 text-[12.5px] text-[var(--xs-text-primary)] outline-none focus:border-[var(--xs-brand)]"
+              >
+                {TIME_ALG_OPTIONS.map((opt) => (
+                  <option key={opt.code} value={opt.code}>{opt.label}</option>
+                ))}
+              </select>
             </div>
           </div>
 
-          <div className="flex items-center justify-between rounded-[10px] border border-[var(--xs-border)] px-3 py-2">
-            <span className="text-[12.5px] text-[var(--xs-text-secondary)]">演示：模拟上游口径澄清提示（不落盘）</span>
-            <button
-              type="button"
-              onClick={() => setSimulateClarify((p) => !p)}
-              className="cursor-pointer"
-            >
-              <Badge tone={simulateClarify ? 'warning' : 'neutral'}>
-                {simulateClarify ? '已开启澄清态' : '切换预览'}
-              </Badge>
-            </button>
-          </div>
-
-          {simulateClarify ? (
+          {clarificationMessage ? (
             <Banner tone="warning" title="玄学底座需要你先确认一项口径">
-              检测到该日期所在时段可能跨越子时换日或夏令时边界。为避免误排盘，本次<strong>不会写入本地命盘文件</strong>。你可以返回上一步微调时刻，或取消澄清模拟后继续确认。
+              {clarificationMessage}
             </Banner>
           ) : (
             <Banner tone="info" title="准备就绪">
-              确认后将写入玄枢独立目录的八字快照，并同步点亮「今日」命盘条与「档案 → 命盘」。
+              确认后将写入玄枢独立目录的八字快照，并同步点亮「今日」命盘与「档案 → 命盘」。
             </Banner>
           )}
         </div>

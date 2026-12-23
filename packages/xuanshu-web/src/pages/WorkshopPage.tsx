@@ -19,13 +19,23 @@ export function WorkshopPage() {
   const [chatInput, setChatInput] = useState('')
   const [newName, setNewName] = useState('')
   const [adding, setAdding] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [exporting, setExporting] = useState(false)
 
   const active = recipes.find((r) => r.id === activeRecipeId) ?? recipes[0]
 
-  const sendRecipePrompt = () => {
-    if (!active || !chatInput.trim()) return
-    addRecipeMessage(active.id, chatInput.trim())
-    setChatInput('')
+  const sendRecipePrompt = async () => {
+    const clean = chatInput.trim()
+    if (!active || !clean || sending) return
+    setSending(true)
+    try {
+      await addRecipeMessage(active.id, clean)
+      setChatInput('')
+    } catch (err) {
+      pushToast({ tone: 'danger', title: '配方对话失败', description: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setSending(false)
+    }
   }
 
   return (
@@ -119,18 +129,26 @@ export function WorkshopPage() {
             <Button
               variant={active.status === 'exported' ? 'outline' : 'primary'}
               size="sm"
-              onClick={() => {
-                exportRecipe(active.id)
-                pushToast({
-                  tone: 'success',
-                  title: `已导出配方「${active.name}」`,
-                  description: '现在可以在「问事 → 临时挂载」中选择它了。',
-                  action: { label: '去问事挂载', onClick: () => navigate('/consult') },
-                })
+              disabled={exporting}
+              onClick={async () => {
+                setExporting(true)
+                try {
+                  await exportRecipe(active.id)
+                  pushToast({
+                    tone: 'success',
+                    title: `已导出配方「${active.name}」`,
+                    description: '现在可以在「问事 → 临时挂载」中选择它了。',
+                    action: { label: '去问事挂载', onClick: () => navigate('/consult') },
+                  })
+                } catch (err) {
+                  pushToast({ tone: 'danger', title: '导出失败', description: err instanceof Error ? err.message : String(err) })
+                } finally {
+                  setExporting(false)
+                }
               }}
             >
               <Check className="h-4 w-4" />
-              我认为跑通了 → 导出配方
+              {exporting ? '正在导出…' : '我认为跑通了 → 导出配方'}
             </Button>
           </header>
 
@@ -169,7 +187,7 @@ export function WorkshopPage() {
                   placeholder="继续调整步骤、约束或试跑样例…"
                   className="flex-1"
                 />
-                <Button variant="primary" size="md" disabled={!chatInput.trim()} onClick={sendRecipePrompt}>
+                <Button variant="primary" size="md" disabled={!chatInput.trim() || sending} onClick={sendRecipePrompt}>
                   <Send className="h-4 w-4" />
                 </Button>
               </div>

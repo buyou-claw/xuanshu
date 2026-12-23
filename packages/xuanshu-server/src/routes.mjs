@@ -7,6 +7,7 @@ import {
   appendMessage,
   BUILTIN_PROVIDER_TEMPLATES,
   backupDataDir,
+  buildLlmHistory,
   buildTurnContext,
   callProviderChat,
   castOrSaveBazi,
@@ -25,6 +26,7 @@ import {
   generateTouchEntry,
   getDataOverview,
   getDefaultProviderWithSecret,
+  getExcludeRules,
   getSessionDetail,
   listAvailableMounts,
   listProjects,
@@ -48,6 +50,7 @@ import {
   scanProjectsIntoShiji,
   searchCities,
   setDefaultProvider,
+  setExcludeRules,
   startHorosaServe,
   updateSchedule,
   updateSessionSelections,
@@ -127,6 +130,21 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
   const cangStore = createCangStore(dataDir)
   const puStore = createPuStore(dataDir)
   const recipeStore = createRecipeStore(dataDir)
+
+  const validateMountedIds = (mountedIds) => {
+    const availableMounts = listAvailableMounts({ db, recipeStore, cangStore })
+    const allowedMountIds = new Set(availableMounts.map((m) => m.id))
+    for (const id of mountedIds) {
+      const rawId = String(id).toLowerCase()
+      if (rawId.includes('cang') || rawId.includes('credential') || rawId.includes('.dsh')) {
+        return { ok: false, message: '藏库、凭据与外部宿主目录永不进入 AI 上下文。' }
+      }
+      if (!allowedMountIds.has(id)) {
+        return { ok: false, message: `拒绝挂载未登记项：${id}` }
+      }
+    }
+    return { ok: true }
+  }
 
   return async function handleApi(req, res, url) {
     const method = req.method || 'GET'
@@ -227,6 +245,37 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
         const pu = puStore.save(body, { confirmed: body?.confirmed === true, source: body?.source || 'manual' })
         return sendJson(res, 200, { ok: true, pu })
       }
+      if (pathname === '/api/pu/generate-preview' && method === 'POST') {
+        const body = await readJsonBody(req)
+        const title = String(body?.title || '新建个人专题谱').trim()
+        const rawInput = String(body?.rawInput || '').trim()
+        let summary = rawInput ? `提炼自你的素材：${rawInput.slice(0, 56)}${rawInput.length > 56 ? '…' : ''}` : '围绕该主题的关键偏好、约束与阶段观察。'
+        let markdown = `## 核心脉络\n\n${rawInput || '- 在此补充你长期稳定的偏好与事实依据。'}\n\n## 适用边界\n\n- 仅作为问事背景信息提供给 AI 参考，不含执行动作。`
+        let aiUsed = false
+        const provider = getDefaultProviderWithSecret(db, dataDir)
+        if (provider && rawInput) {
+          try {
+            const resChat = await callProviderChat({
+              provider,
+              systemPrompt: '你是个人谱整理助手。请把用户的原始自述整理为 JSON：{"summary":"不超过70字的一句概览","body":"简洁分节Markdown正文（不含一级标题、不含寒暄）"}。',
+              messages: [{ role: 'user', content: `谱名：${title}\n\n原始素材：\n${rawInput.slice(0, 4000)}` }],
+              stream: false,
+              jsonMode: provider.protocol !== 'Anthropic 原生',
+              timeoutMs: 20_000,
+              maxTokens: 1000,
+              sessionId: 'xuanshu-pu-create-preview',
+            })
+            const m = resChat.text.match(/\{[\s\S]*\}/)
+            if (m) {
+              const parsed = JSON.parse(m[0])
+              if (typeof parsed.summary === 'string' && parsed.summary.trim()) summary = parsed.summary.trim()
+              if (typeof parsed.body === 'string' && parsed.body.trim()) markdown = parsed.body.trim()
+              aiUsed = true
+            }
+          } catch { /* 回落确定性整理 */ }
+        }
+        return sendJson(res, 200, { ok: true, title, summary, body: markdown, aiUsed })
+      }
       if (pathname === '/api/pu/rebuild-summary' && method === 'POST') {
         const body = await readJsonBody(req)
         const current = String(body?.summary || '')
@@ -260,6 +309,13 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
       }
 
       // ─── T07: 扫描目录、事记与底稿 ───
+      if (pathname === '/api/scan-dirs/exclude' && method === 'GET') {
+        return sendJson(res, 200, { ok: true, rules: getExcludeRules(db) })
+      }
+      if (pathname === '/api/scan-dirs/exclude' && method === 'PUT') {
+        const body = await readJsonBody(req)
+        return sendJson(res, 200, { ok: true, rules: setExcludeRules(db, body?.rules) })
+      }
       if (pathname === '/api/scan-dirs' && method === 'GET') {
         return sendJson(res, 200, { ok: true, dirs: listProjects(db) })
       }
@@ -322,11 +378,10 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
         const nextTitle = session.messages.length === 0 ? (prompt.length > 22 ? `${prompt.slice(0, 22)}…` : prompt) : undefined
         updateSessionSelections(db, sessionId, { checkedPus, mountedIds, title: nextTitle })
 
-        // 校验物理边界：拒绝任何挂载指向藏库
-        for (const id of mountedIds) {
-          if (String(id).toLowerCase().includes('cang')) {
-            return sendJson(res, 403, { ok: false, message: '藏库永不进入 AI 上下文。' })
-          }
+        // 校验物理边界：拒绝任何挂载指向藏库、凭据或 ~/.dsh（只允许已登记工作区与已导出配方）
+        const mountCheck = validateMountedIds(mountedIds)
+        if (!mountCheck.ok) {
+          return sendJson(res, 403, { ok: false, message: mountCheck.message })
         }
 
         appendMessage(db, { sessionId, role: 'user', content: prompt })
@@ -363,9 +418,7 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
           return
         }
 
-        const history = getSessionDetail(db, sessionId)
-          .messages.slice(-10)
-          .map((m) => ({ role: m.role, content: m.content }))
+        const history = buildLlmHistory(getSessionDetail(db, sessionId), 12)
         const ctrl = new AbortController()
         req.on('close', () => ctrl.abort())
 
@@ -406,18 +459,31 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
       }
       const sessBestOfMatch = /^\/api\/consult\/sessions\/([^/]+)\/bestof$/.exec(pathname)
       if (sessBestOfMatch && method === 'POST') {
+        const sessionId = sessBestOfMatch[1]
+        const session = getSessionDetail(db, sessionId)
+        if (!session) return sendJson(res, 404, { ok: false, message: '会话不存在' })
         const body = await readJsonBody(req)
+        const prompt = String(body?.content || '').trim()
+        if (!prompt) return sendJson(res, 400, { ok: false, message: '请输入问题内容' })
+        const mountedIds = Array.isArray(body?.mountedIds) ? body.mountedIds : session.mountedIds
+        const mountCheck = validateMountedIds(mountedIds)
+        if (!mountCheck.ok) {
+          return sendJson(res, 403, { ok: false, message: mountCheck.message })
+        }
+        const ctrl = new AbortController()
+        req.on('close', () => ctrl.abort())
         const result = await runBestOfRound({
           db,
           dataDir,
           puStore,
           recipeStore,
           cangStore,
-          sessionId: sessBestOfMatch[1],
-          prompt: String(body?.content || '').trim(),
+          sessionId,
+          prompt,
           laneCount: body?.laneCount || 2,
-          checkedPus: body?.checkedPus || [],
-          mountedIds: body?.mountedIds || [],
+          checkedPus: Array.isArray(body?.checkedPus) ? body.checkedPus : session.checkedPus,
+          mountedIds,
+          signal: ctrl.signal,
         })
         return sendJson(res, 200, { ok: true, ...result })
       }
@@ -486,6 +552,49 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
       if (pathname === '/api/recipes' && method === 'POST') {
         const body = await readJsonBody(req)
         return sendJson(res, 200, { ok: true, recipe: recipeStore.saveDraft(body) })
+      }
+      const recChatMatch = /^\/api\/recipes\/([^/]+)\/chat$/.exec(pathname)
+      if (recChatMatch && method === 'POST') {
+        const body = await readJsonBody(req)
+        const prompt = String(body?.content || '').trim()
+        if (!prompt) return sendJson(res, 400, { ok: false, message: '请输入修改或试跑指令' })
+        const recipe = recipeStore.list().find((r) => r.id === recChatMatch[1])
+        if (!recipe) return sendJson(res, 404, { ok: false, message: '未找到配方草稿' })
+        const userMsg = { id: `ru-${Date.now()}`, role: 'user', text: prompt }
+        let replyText = `已将「${prompt}」追加到右侧配方文档。确认跑通后可点击右上角导出配方。`
+        let nextMd = `${recipe.skillMarkdown.trim()}\n- **补充要求**：${prompt}\n`
+        const provider = getDefaultProviderWithSecret(db, dataDir)
+        if (provider) {
+          try {
+            const resChat = await callProviderChat({
+              provider,
+              systemPrompt: '你是玄枢工作流配方助手。根据用户指令修订 SKILL.md 草稿并给出简短回应，只输出 JSON：{"reply":"不超过80字的回应或试跑说明","skillMarkdown":"修订后的完整 SKILL.md 文本"}。不要做通过/失败裁定，明确交由用户判定。',
+              messages: [{ role: 'user', content: `当前配方名：${recipe.name}\n\n当前 SKILL.md：\n${recipe.skillMarkdown}\n\n用户指令：${prompt}` }],
+              stream: false,
+              jsonMode: provider.protocol !== 'Anthropic 原生',
+              timeoutMs: 25_000,
+              maxTokens: 1500,
+              sessionId: `recipe-${recipe.id}`,
+            })
+            const m = resChat.text.match(/\{[\s\S]*\}/)
+            if (m) {
+              const parsed = JSON.parse(m[0])
+              if (typeof parsed.reply === 'string' && parsed.reply.trim()) replyText = parsed.reply.trim()
+              if (typeof parsed.skillMarkdown === 'string' && parsed.skillMarkdown.trim()) nextMd = parsed.skillMarkdown.trim()
+            } else if (resChat.text.trim()) {
+              replyText = resChat.text.trim().slice(0, 260)
+            }
+          } catch (err) {
+            replyText = `AI 暂未成功响应（${err instanceof Error ? err.message : String(err)}），已先把要求追加到配方草稿。`
+          }
+        }
+        const asstMsg = { id: `ra-${Date.now() + 1}`, role: 'assistant', text: replyText }
+        const updated = recipeStore.saveDraft({
+          ...recipe,
+          skillMarkdown: nextMd,
+          messages: [...(recipe.messages || []), userMsg, asstMsg],
+        })
+        return sendJson(res, 200, { ok: true, recipe: updated })
       }
       const recExportMatch = /^\/api\/recipes\/([^/]+)\/export$/.exec(pathname)
       if (recExportMatch && method === 'POST') {

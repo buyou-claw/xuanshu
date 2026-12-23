@@ -147,6 +147,29 @@ function ProviderCard({
           </div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          <label className="mr-1 inline-flex items-center gap-1.5 text-[12px] text-[var(--xs-text-secondary)] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={prov.enabled}
+              disabled={saving}
+              onChange={async (e) => {
+                setSaving(true)
+                try {
+                  await onSave({ id: prov.id, enabled: e.target.checked })
+                  pushToast({
+                    tone: 'info',
+                    title: e.target.checked ? `已启用「${prov.name}」` : `已停用「${prov.name}」`,
+                  })
+                } catch (err) {
+                  pushToast({ tone: 'danger', title: '切换状态失败', description: err instanceof Error ? err.message : String(err) })
+                } finally {
+                  setSaving(false)
+                }
+              }}
+              className="accent-[var(--xs-brand)]"
+            />
+            启用
+          </label>
           {ready && !prov.isDefault && (
             <Button
               variant="ghost"
@@ -355,6 +378,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
     refreshDataOverview,
     excludeRules,
     setExcludeRules,
+    saveExcludeRules,
     showSwitcher,
     setShowSwitcher,
   } = usePrototype()
@@ -372,6 +396,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
   const [backupModalOpen, setBackupModalOpen] = useState(false)
   const [backupDir, setBackupDir] = useState('E:\\Backups\\XuanShu')
   const [scanning, setScanning] = useState(false)
+  const [savingExclude, setSavingExclude] = useState(false)
   const [newScanPath, setNewScanPath] = useState('')
 
   return (
@@ -647,11 +672,19 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                 <Button
                   variant="outline"
                   size="md"
-                  onClick={() => {
-                    const p = newScanPath.trim() || 'E:\\workspace-demo'
-                    addScanDir(p.split(/[\\/]/).filter(Boolean).pop() || '新建目录', p)
-                    setNewScanPath('')
-                    pushToast({ tone: 'success', title: '已加入扫描目录' })
+                  onClick={async () => {
+                    const p = newScanPath.trim()
+                    if (!p) {
+                      pushToast({ tone: 'warning', title: '请输入有效的本地目录路径' })
+                      return
+                    }
+                    try {
+                      await addScanDir(p.split(/[\\/]/).filter(Boolean).pop() || '新建目录', p)
+                      setNewScanPath('')
+                      pushToast({ tone: 'success', title: '已加入扫描目录' })
+                    } catch (err) {
+                      pushToast({ tone: 'danger', title: '添加目录失败', description: err instanceof Error ? err.message : String(err) })
+                    }
                   }}
                 >
                   <Plus className="h-4 w-4" />
@@ -679,8 +712,29 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                 ))}
               </div>
 
-              <Card className="p-4 space-y-2">
-                <label className="text-[13px] font-medium">排除规则（每行一条）</label>
+              <Card className="p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[13px] font-medium">排除规则（每行一条）</label>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={savingExclude}
+                    onClick={async () => {
+                      setSavingExclude(true)
+                      try {
+                        await saveExcludeRules(excludeRules)
+                        pushToast({ tone: 'success', title: '已保存排除规则' })
+                      } catch (err) {
+                        pushToast({ tone: 'danger', title: '保存失败', description: err instanceof Error ? err.message : String(err) })
+                      } finally {
+                        setSavingExclude(false)
+                      }
+                    }}
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    {savingExclude ? '保存中…' : '保存排除规则'}
+                  </Button>
+                </div>
                 <Textarea
                   rows={4}
                   value={excludeRules}
@@ -906,7 +960,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
             <Input value={backupDir} onChange={(e) => setBackupDir(e.target.value)} className="font-mono text-[13px]" />
           </div>
           <Banner tone="success" title="本次备份包含">
-            谱、藏库登记表、底稿、事记、问事记录、索引库、已导出配方与八字快照（共约 3.6 MB），附带逐文件校验清单。
+            谱、藏库登记表、底稿、事记、问事记录、索引库、已导出配方与八字快照（当前合计 {dataOverview?.totalLabel ?? '计算中'}），附带逐文件校验清单；自动排除 API 密钥与底座缓存。
           </Banner>
         </div>
       </Modal>

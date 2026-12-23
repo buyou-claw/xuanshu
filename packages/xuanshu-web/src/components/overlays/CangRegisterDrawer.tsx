@@ -19,6 +19,8 @@ export function CangRegisterDrawer() {
   const [tagInput, setTagInput] = useState('')
   const [tags, setTags] = useState<string[]>([])
   const [note, setNote] = useState('')
+  const [serverError, setServerError] = useState<string | null>(null)
+  const [validating, setValidating] = useState(false)
 
   useEffect(() => {
     if (!overlays.cangDrawerOpen) return
@@ -36,19 +38,56 @@ export function CangRegisterDrawer() {
       setNote('')
     }
     setTagInput('')
+    setServerError(null)
+    setValidating(false)
   }, [overlays.cangDrawerOpen, editing])
 
   const close = () => setOverlays((prev) => ({ ...prev, cangDrawerOpen: false, cangEditId: null }))
 
   const pathTrimmed = pathValue.trim()
-  const pathError =
+  const formatError =
     pathTrimmed === ''
       ? null
       : !/^[A-Za-z]:\\/.test(pathTrimmed) && !pathTrimmed.startsWith('/') && !pathTrimmed.startsWith('~')
         ? '请填写完整的本地绝对路径（如 D:\\Books\\example.pdf 或 /Users/...）。'
         : null
 
-  const canSubmit = pathTrimmed !== '' && !pathError && name.trim() !== ''
+  useEffect(() => {
+    if (!overlays.cangDrawerOpen || !pathTrimmed || formatError) {
+      setServerError(null)
+      setValidating(false)
+      return
+    }
+    let cancelled = false
+    setValidating(true)
+    const timer = setTimeout(() => {
+      api
+        .validateCang(pathTrimmed)
+        .then((res) => {
+          if (cancelled) return
+          if (!res.valid) {
+            setServerError(res.reason || '该路径不可登记为藏库指针。')
+          } else {
+            setServerError(null)
+            if (res.kind === 'folder' || res.kind === 'file') setKind(res.kind)
+          }
+        })
+        .catch((err) => {
+          if (cancelled) return
+          setServerError(err instanceof Error ? err.message : String(err))
+        })
+        .finally(() => {
+          if (!cancelled) setValidating(false)
+        })
+    }, 280)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [overlays.cangDrawerOpen, pathTrimmed, formatError])
+
+  const pathError = formatError || serverError
+  const canSubmit = pathTrimmed !== '' && !pathError && !validating && name.trim() !== ''
 
   const addTag = () => {
     const clean = tagInput.trim()
@@ -170,6 +209,9 @@ export function CangRegisterDrawer() {
             placeholder="D:\Books\example.pdf"
             className="font-mono text-[13px]"
           />
+          {validating && !formatError && (
+            <p className="mt-1.5 text-[12px] text-[var(--xs-text-tertiary)]">正在校验本地路径与隔离边界…</p>
+          )}
           {pathError && (
             <p className="mt-1.5 text-[12px] text-[var(--xs-danger-fg)]">{pathError}</p>
           )}

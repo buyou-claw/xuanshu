@@ -3,23 +3,18 @@ import { usePrototype } from '../../store/prototype-store'
 import { useToast } from '../ui/ToastProvider'
 import { Badge, Banner, Button, Drawer, cn } from '../ui/primitives'
 
-const BUDGET_LIMIT = 8000
-
-/**
- * SLOT(T08): 临时挂载抽屉 —— 只列外部工作区与已导出配方（严禁混入「谱」）。
- * 含预算分层裁剪披露：保留 / 已裁剪 N→M 字 / 超预算未纳入 / 空层原因。
- */
 export function MountDrawer() {
-  const { mounts, activeSessionId, getDraft, updateDraft, overlays, setOverlays } = usePrototype()
+  const { mounts, mountBudget, activeSessionId, getDraft, updateDraft, overlays, setOverlays } = usePrototype()
   const { pushToast } = useToast()
 
+  const budgetLimit = mountBudget > 0 ? mountBudget : 8000
   const draft = getDraft(activeSessionId)
   const close = () => setOverlays((prev) => ({ ...prev, mountDrawerOpen: false }))
 
   const selectedMounts = mounts.filter((m) => draft.mountedIds.includes(m.id))
   const totalKept = selectedMounts.reduce((sum, m) => sum + m.keptChars, 0)
   const totalOriginal = selectedMounts.reduce((sum, m) => sum + m.totalChars, 0)
-  const ratio = Math.min(100, Math.round((totalKept / BUDGET_LIMIT) * 100))
+  const ratio = Math.min(100, Math.round((totalKept / budgetLimit) * 100))
 
   const toggleMount = (id: string) => {
     const exists = draft.mountedIds.includes(id)
@@ -38,7 +33,7 @@ export function MountDrawer() {
       footer={
         <>
           <div className="text-[12.5px] tabular-nums text-[var(--xs-text-secondary)]">
-            挂载 <strong>{totalKept}</strong> 字 / 预算 {BUDGET_LIMIT} 字
+            挂载 <strong>{totalKept}</strong> 字 / 预算 {budgetLimit} 字
           </div>
           <Button
             variant="primary"
@@ -67,7 +62,7 @@ export function MountDrawer() {
           <div className="flex items-center justify-between text-[12.5px]">
             <span className="font-medium text-[var(--xs-text-primary)]">本轮挂载预算占用</span>
             <span className="tabular-nums text-[var(--xs-text-secondary)]">
-              保留 {totalKept} 字（原始 {totalOriginal} 字） / 上限 {BUDGET_LIMIT} 字
+              保留 {totalKept} 字（原始 {totalOriginal} 字） / 上限 {budgetLimit} 字
             </span>
           </div>
           <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--xs-bg-inset)]">
@@ -83,7 +78,11 @@ export function MountDrawer() {
 
         {/* 挂载条目列表 + 分层裁剪预览 */}
         <div className="space-y-3">
-          {mounts.map((item) => {
+          {mounts.length === 0 ? (
+            <div className="rounded-[12px] border border-dashed border-[var(--xs-border-strong)] bg-[var(--xs-bg-subtle)] p-6 text-center text-[13px] text-[var(--xs-text-secondary)]">
+              暂无可挂载的外部工作区或已导出配方。先在「设置 → 扫描目录」添加项目目录，或在「工坊 · 配方」导出一条配方即可在此挂载。
+            </div>
+          ) : mounts.map((item) => {
             const active = draft.mountedIds.includes(item.id)
             return (
               <div

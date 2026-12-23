@@ -8,6 +8,8 @@ import {
   APP_ID,
   APP_NAME,
   APP_VERSION,
+  createPuStore,
+  createRecipeStore,
   DATA_SUBDIRS,
   DEFAULT_HOST,
   DEFAULT_SERVER_PORT,
@@ -15,6 +17,7 @@ import {
   openXuanshuDb,
   resolveDataDir,
   resolveXuanshuHome,
+  runSchedulerTick,
   runStartupCatchup,
   stopAllManagedHorosa,
 } from '@xuanshu/core'
@@ -87,9 +90,21 @@ export async function createXuanshuServer({
   const dbHandle = openXuanshuDb({ dbPath })
   const handleApi = createApiRouter({ db: dbHandle.db, dataDir, horosaPort, autoStartHorosa })
 
-  // 4. 启动补课（仅在生产/CLI 模式默认开启，避免测试意外触发外网调用）
+  // 4. 启动补课 + 60s 持久化定时调度器（仅在生产/CLI 模式开启）
+  let schedulerTimer = null
   if (enableScheduler) {
+    const puStoreForSch = createPuStore(dataDir)
+    const recipeStoreForSch = createRecipeStore(dataDir)
     runStartupCatchup({ db: dbHandle.db, dataDir }).catch(() => {})
+    schedulerTimer = setInterval(() => {
+      runSchedulerTick({
+        db: dbHandle.db,
+        dataDir,
+        puStore: puStoreForSch,
+        recipeStore: recipeStoreForSch,
+      }).catch(() => {})
+    }, 60_000)
+    schedulerTimer.unref?.()
   }
 
   const startedAt = new Date().toISOString()
@@ -187,6 +202,10 @@ export async function createXuanshuServer({
     async close() {
       if (closed) return
       closed = true
+      if (schedulerTimer) {
+        clearInterval(schedulerTimer)
+        schedulerTimer = null
+      }
       stopAllManagedHorosa()
       await new Promise((resolveClose) => server.close(() => resolveClose()))
       dbHandle.close()

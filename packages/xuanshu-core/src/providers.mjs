@@ -168,6 +168,15 @@ export function saveProvider(db, dataDir, input) {
   if (!name || !baseUrl || !model) {
     throw new Error('请填写名称、接口地址与模型名')
   }
+  let parsedUrl
+  try {
+    parsedUrl = new URL(baseUrl)
+  } catch {
+    throw new Error('接口地址格式无效，请以 http:// 或 https:// 开头')
+  }
+  if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+    throw new Error('接口地址仅支持 http:// 或 https:// 协议')
+  }
 
   const now = new Date().toISOString()
   const id = existing ? existing.id : (input.id || `prov-${randomUUID().slice(0, 8)}`)

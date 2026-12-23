@@ -58,11 +58,15 @@ export function PuEditDrawer() {
     }
   }
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!item) return
-    savePu({ ...item, title: title.trim() || item.title, level, description, summary, body })
-    pushToast({ tone: 'success', title: `已保存「${title.trim() || item.title}」`, description: '原型模式下已更新当前列表。' })
-    closeDirectly()
+    try {
+      await savePu({ ...item, title: title.trim() || item.title, level, description, summary, body })
+      pushToast({ tone: 'success', title: `已保存「${title.trim() || item.title}」`, description: '已原子写入本地谱文件。' })
+      closeDirectly()
+    } catch (err) {
+      pushToast({ tone: 'danger', title: '保存失败', description: err instanceof Error ? err.message : String(err) })
+    }
   }
 
   return (

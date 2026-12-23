@@ -1,34 +1,78 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Check, Mic, Paperclip, Sparkles } from 'lucide-react'
+import { api } from '../../lib/api'
 import { usePrototype } from '../../store/prototype-store'
 import { useToast } from '../ui/ToastProvider'
 import type { PuLevel } from '../../types/prototype'
 import { Badge, Banner, Button, Input, Modal, Textarea } from '../ui/primitives'
 
 /**
- * SLOT(T05): AI 辅助创建新谱分步向导（文字/附件输入 → 结构化预览 → 人确认后落盘）。
+ * T05: AI 辅助创建新谱分步向导（文字/文本附件输入 → AI 结构化预览 → 人确认后落盘）。
  */
 export function PuCreateWizardModal() {
   const { savePu, overlays, setOverlays } = usePrototype()
   const { pushToast } = useToast()
+  const fileRef = useRef<HTMLInputElement>(null)
 
   const [step, setStep] = useState<1 | 2>(1)
   const [title, setTitle] = useState('')
   const [level, setLevel] = useState<PuLevel>('optional')
   const [rawInput, setRawInput] = useState('')
+  const [generating, setGenerating] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [previewSummary, setPreviewSummary] = useState('')
+  const [previewBody, setPreviewBody] = useState('')
+  const [aiUsed, setAiUsed] = useState(false)
 
   const close = () => {
     setStep(1)
     setTitle('')
     setRawInput('')
+    setPreviewSummary('')
+    setPreviewBody('')
+    setAiUsed(false)
     setOverlays((prev) => ({ ...prev, puCreateOpen: false }))
   }
 
   const previewTitle = title.trim() || '新建个人专题谱'
-  const previewSummary = rawInput.trim()
-    ? `提炼自你的素材：${rawInput.trim().slice(0, 56)}${rawInput.trim().length > 56 ? '…' : ''}`
-    : '围绕该主题的关键偏好、约束与阶段观察。'
-  const previewBody = `## 核心脉络\n\n${rawInput.trim() || '- 在此补充你长期稳定的偏好与事实依据。'}\n\n## 适用边界\n\n- 仅作为问事背景信息提供给 AI 参考，不含执行动作。`
+
+  const handleGeneratePreview = async () => {
+    setGenerating(true)
+    try {
+      const res = await api.generatePuPreview({ title: previewTitle, rawInput: rawInput.trim() })
+      setPreviewSummary(res.summary)
+      setPreviewBody(res.body)
+      setAiUsed(res.aiUsed)
+      setStep(2)
+    } catch (err) {
+      pushToast({ tone: 'danger', title: '生成预览失败', description: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setGenerating(false)
+    }
+  }
+
+  const handleConfirm = async () => {
+    setSaving(true)
+    try {
+      await savePu({
+        slug: `pu-${Date.now()}`,
+        title: previewTitle,
+        level,
+        source: '用户维护',
+        description: previewSummary,
+        summary: previewSummary,
+        body: previewBody,
+        updatedAt: '刚刚',
+        charCount: previewBody.length + previewSummary.length,
+      })
+      pushToast({ tone: 'success', title: `已创建谱「${previewTitle}」` })
+      close()
+    } catch (err) {
+      pushToast({ tone: 'danger', title: '创建失败', description: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setSaving(false)
+    }
+  }
 
   return (
     <Modal
@@ -49,33 +93,14 @@ export function PuCreateWizardModal() {
               </Button>
             )}
             {step === 1 ? (
-              <Button variant="primary" size="sm" onClick={() => setStep(2)}>
+              <Button variant="primary" size="sm" disabled={generating} onClick={handleGeneratePreview}>
                 <Sparkles className="h-3.5 w-3.5" />
-                生成结构化预览
+                {generating ? '正在整理预览…' : '生成结构化预览'}
               </Button>
             ) : (
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => {
-                  const slug = `pu-${Date.now()}`
-                  savePu({
-                    slug,
-                    title: previewTitle,
-                    level,
-                    source: '用户维护',
-                    description: previewSummary,
-                    summary: previewSummary,
-                    body: previewBody,
-                    updatedAt: '刚刚',
-                    charCount: previewBody.length + previewSummary.length,
-                  })
-                  pushToast({ tone: 'success', title: `已创建谱「${previewTitle}」` })
-                  close()
-                }}
-              >
+              <Button variant="primary" size="sm" disabled={saving} onClick={handleConfirm}>
                 <Check className="h-3.5 w-3.5" />
-                确认创建并落盘
+                {saving ? '写入中…' : '确认创建并落盘'}
               </Button>
             )}
           </div>
@@ -117,13 +142,29 @@ export function PuCreateWizardModal() {
           </div>
 
           <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => pushToast({ tone: 'info', title: '附件选择（原型占位）', description: '后续将支持导入本地文本与文档。' })}
-            >
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".md,.txt,.json,.csv"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0]
+                if (!file) return
+                try {
+                  const text = await file.text()
+                  setRawInput((prev) => (prev ? `${prev}\n\n${text.slice(0, 4000)}` : text.slice(0, 4000)))
+                  if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, ''))
+                  pushToast({ tone: 'success', title: `已读入附件「${file.name}」` })
+                } catch {
+                  pushToast({ tone: 'danger', title: '读取附件失败' })
+                } finally {
+                  e.target.value = ''
+                }
+              }}
+            />
+            <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
               <Paperclip className="h-3.5 w-3.5" />
-              添加参考附件
+              导入文本附件
             </Button>
             <Button variant="ghost" size="sm" disabled title="语音输入将在后续版本开放">
               <Mic className="h-3.5 w-3.5" />
@@ -133,8 +174,8 @@ export function PuCreateWizardModal() {
         </div>
       ) : (
         <div className="space-y-4">
-          <Banner tone="info" title="以下为拟写入预览（尚未落盘）">
-            确认无误后再点击「确认创建并落盘」。
+          <Banner tone="info" title={`以下为拟写入预览（尚未落盘${aiUsed ? ' · 已由 AI 整理' : ' · 规则整理'}）`}>
+            确认无误后再点击「确认创建并落盘」，取消或关闭不会创建任何文件。
           </Banner>
           <div className="rounded-[12px] border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] p-4 space-y-3">
             <div className="flex items-center gap-2">

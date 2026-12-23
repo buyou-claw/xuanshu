@@ -12,7 +12,7 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-function walkSafe(dir, maxFiles = 2000) {
+function walkSafe(dir, maxFiles = 2000, skipDirs = new Set(['credentials'])) {
   const files = []
   let totalBytes = 0
   if (!existsSync(dir)) return { files, totalBytes }
@@ -27,8 +27,7 @@ function walkSafe(dir, maxFiles = 2000) {
         const st = lstatSync(full)
         if (st.isSymbolicLink()) continue // 不跟随符号链接
         if (st.isDirectory()) {
-          // 硬排除凭据目录
-          if (entry.name === 'credentials') continue
+          if (skipDirs.has(entry.name)) continue
           stack.push(full)
         } else if (st.isFile()) {
           files.push({ path: full, size: st.size })
@@ -62,8 +61,10 @@ export function getDataOverview(dataDir) {
       note: b.note,
     }
   })
+  const horosaWalk = walkSafe(join(dataDir, 'horosa'))
   categories.push(
     { name: '本地索引库', bytes: dbBytes, sizeLabel: formatBytes(dbBytes), countLabel: existsSync(dbPath) ? '1 份' : '0 份', note: '会话、事记、定时与全文检索' },
+    { name: '底座日志与缓存', bytes: horosaWalk.totalBytes, sizeLabel: formatBytes(horosaWalk.totalBytes), countLabel: '可重建', note: '不入核心备份包' },
     { name: '凭据与密钥', bytes: 0, sizeLabel: '已排除', countLabel: '不入备份', note: '独立存放于隔离凭据区' },
   )
   const totalBytes = categories.reduce((sum, c) => sum + c.bytes, 0)
@@ -77,14 +78,14 @@ export function backupDataDir({ dataDir, targetDir }) {
   const backupRoot = join(cleanTarget, `xuanshu-backup-${stamp}`)
   mkdirSync(backupRoot, { recursive: true })
 
-  const walked = walkSafe(dataDir, 5000)
+  const walked = walkSafe(dataDir, 5000, new Set(['credentials', 'horosa']))
   const manifestLines = []
   let copiedCount = 0
 
   for (const file of walked.files) {
     const rel = relative(dataDir, file.path)
     // 二次硬守：绝不备份 credentials 目录下的任何文件
-    if (rel.split(/[\\/]/).includes('credentials')) continue
+    if (rel.split(/[\\/]/).some((seg) => seg === 'credentials' || seg === 'horosa')) continue
     const dest = join(backupRoot, rel)
     mkdirSync(join(dest, '..'), { recursive: true })
     copyFileSync(file.path, dest)

@@ -7,19 +7,56 @@ import { basename, join } from 'node:path'
 import { writeFileAtomic } from './atomic.mjs'
 import { callProviderChat, getDefaultProviderWithSecret } from './providers.mjs'
 
+export function getExcludeRules(db) {
+  try {
+    const row = db.prepare('SELECT value FROM kv_settings WHERE key = ?').get('scan_exclude_rules')
+    if (row?.value) return String(row.value)
+  } catch { /* fallback */ }
+  return 'node_modules\n.git\ndist\n.scratch\n*.log'
+}
+
+export function setExcludeRules(db, rules) {
+  const val = String(rules ?? '').trim()
+  const now = new Date().toISOString()
+  db.prepare(`
+    INSERT INTO kv_settings (key, value, updated_at) VALUES ('scan_exclude_rules', ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+  `).run(val, now)
+  return val
+}
+
+function matchesExclude(name, patterns) {
+  for (const raw of patterns) {
+    const pat = raw.trim()
+    if (!pat) continue
+    if (pat.startsWith('*.')) {
+      if (name.toLowerCase().endsWith(pat.slice(1).toLowerCase())) return true
+    } else if (name.toLowerCase() === pat.toLowerCase()) {
+      return true
+    }
+  }
+  return false
+}
+
 export function listProjects(db) {
   return db
     .prepare('SELECT * FROM projects ORDER BY excluded ASC, created_at DESC')
     .all()
-    .map((r) => ({
-      id: r.id,
-      name: r.name,
-      path: r.path,
-      kind: r.kind,
-      excluded: r.excluded === 1,
-      lastScannedAt: r.last_scanned_at || '待扫描',
-      status: existsSync(r.path) ? 'ready' : 'missing',
-    }))
+    .map((r) => {
+      const count = db
+        .prepare('SELECT COUNT(*) AS c FROM shiji_entries WHERE project_id = ? AND deleted_at IS NULL')
+        .get(r.id).c
+      return {
+        id: r.id,
+        name: r.name,
+        path: r.path,
+        kind: r.kind,
+        excluded: r.excluded === 1,
+        projectCount: count,
+        lastScannedAt: r.last_scanned_at || '待扫描',
+        status: existsSync(r.path) ? 'ready' : 'missing',
+      }
+    })
 }
 
 export function addProject(db, { name, path: projectPath, kind = 'workspace' }) {
@@ -68,6 +105,7 @@ function readShortProjectNote(projectDir) {
 
 export function scanProjectsIntoShiji(db) {
   const projects = listProjects(db).filter((p) => !p.excluded)
+  const excludePatterns = getExcludeRules(db).split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
   const today = new Date().toISOString().slice(0, 10)
   const now = new Date().toISOString()
 
@@ -93,7 +131,7 @@ export function scanProjectsIntoShiji(db) {
     const discovered = looksLikeProject
       ? [{ name: proj.name, path: proj.path }]
       : readdirSync(proj.path, { withFileTypes: true })
-          .filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules')
+          .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !matchesExclude(e.name, excludePatterns))
           .slice(0, 20)
           .map((e) => ({ name: e.name, path: join(proj.path, e.name) }))
 

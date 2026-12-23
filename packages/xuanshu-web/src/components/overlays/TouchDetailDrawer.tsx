@@ -130,10 +130,14 @@ export function TouchDetailDrawer() {
       <ConfirmDialog
         open={confirmRegen}
         onClose={() => setConfirmRegen(false)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!entry) return
-          regenerateTouch(entry.id)
-          pushToast({ tone: 'success', title: '已重新生成（原型占位）', description: entry.title })
+          try {
+            await regenerateTouch(entry.id)
+            pushToast({ tone: 'success', title: '已重新生成', description: entry.title })
+          } catch (err) {
+            pushToast({ tone: 'danger', title: '重新生成失败', description: err instanceof Error ? err.message : String(err) })
+          }
         }}
         title="确认重新生成这条记录？"
         description="重新生成会用最新时间基准与当前档案内容覆盖本条记录的展示文本。"

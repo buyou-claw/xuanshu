@@ -1,0 +1,161 @@
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { createCangStore } from '../src/cang.mjs'
+import { buildLlmHistory, createSession, appendMessage } from '../src/consult.mjs'
+import { backupDataDir, getDataOverview } from '../src/data.mjs'
+import { openXuanshuDb } from '../src/db.mjs'
+import { createPuStore } from '../src/pu.mjs'
+import { commitSediment } from '../src/sediment.mjs'
+import { addProject, scanProjectsIntoShiji, setExcludeRules } from '../src/shiji-digao.mjs'
+
+const cleanups = []
+afterEach(() => {
+  while (cleanups.length) {
+    const fn = cleanups.pop()
+    try { fn() } catch { /* ignore */ }
+  }
+})
+
+describe('v2 安全边界与隔离不变量', () => {
+  it('藏库拒收谱目录内路径，并阻止 AI 接触藏库文件', () => {
+    const root = mkdtempSync(join(tmpdir(), 'xs-sec-cang-'))
+    const dataDir = join(root, 'data')
+    const outsideDir = join(root, 'private')
+    mkdirSync(join(dataDir, 'pus', 'work'), { recursive: true })
+    mkdirSync(outsideDir, { recursive: true })
+    const puFile = join(dataDir, 'pus', 'work', 'body.md')
+    const secretFile = join(outsideDir, 'diary.txt')
+    writeFileSync(puFile, 'pu body')
+    writeFileSync(secretFile, 'PRIVATE_MARKER')
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+
+    const cang = createCangStore(dataDir)
+    expect(cang.validatePath(puFile).valid).toBe(false)
+    expect(cang.validatePath('relative/path.txt').valid).toBe(false)
+    expect(cang.register({ path: secretFile, name: '私密日记', tags: ['私'] }).valid).toBe(true)
+    expect(cang.isBlockedForAi(secretFile)).toBe(true)
+    expect(cang.isBlockedForAi(join(dataDir, 'cang', 'registry.jsonl'))).toBe(true)
+    expect(cang.isBlockedForAi(puFile)).toBe(false)
+  })
+
+  it('备份返回 8 品类、排除 credentials/ 与 horosa/、不跟随符号链接并生成准确 SHA256SUMS', () => {
+    const root = mkdtempSync(join(tmpdir(), 'xs-sec-backup-'))
+    const dataDir = join(root, 'data')
+    const backupTarget = join(root, 'backups')
+    const outsideFile = join(root, 'outside.txt')
+    mkdirSync(join(dataDir, 'pus', 'demo'), { recursive: true })
+    mkdirSync(join(dataDir, 'credentials'), { recursive: true })
+    mkdirSync(join(dataDir, 'horosa'), { recursive: true })
+    writeFileSync(join(dataDir, 'pus', 'demo', 'body.md'), '# hello\n')
+    writeFileSync(join(dataDir, 'credentials', 'providers.json'), '{"secret":"DO_NOT_COPY"}')
+    writeFileSync(join(dataDir, 'credentials', 'horosa-mcp.token'), 'TOKEN_DO_NOT_COPY')
+    writeFileSync(join(dataDir, 'horosa', 'serve.log'), 'log line')
+    writeFileSync(outsideFile, 'EXTERNAL_LINK_TARGET')
+    let symlinkCreated = false
+    try {
+      symlinkSync(outsideFile, join(dataDir, 'pus', 'demo', 'linked.txt'), 'file')
+      symlinkCreated = true
+    } catch { /* 无权限创建文件符号链接时跳过该断言 */ }
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+
+    const overview = getDataOverview(dataDir)
+    expect(overview.categories).toHaveLength(8)
+    expect(overview.categories.some((c) => c.name === '凭据与密钥' && c.sizeLabel === '已排除')).toBe(true)
+    expect(overview.categories.some((c) => c.name === '底座日志与缓存')).toBe(true)
+
+    const result = backupDataDir({ dataDir, targetDir: backupTarget })
+    expect(existsSync(join(result.backupRoot, 'credentials', 'providers.json'))).toBe(false)
+    expect(existsSync(join(result.backupRoot, 'credentials', 'horosa-mcp.token'))).toBe(false)
+    expect(existsSync(join(result.backupRoot, 'horosa', 'serve.log'))).toBe(false)
+    if (symlinkCreated) {
+      expect(existsSync(join(result.backupRoot, 'pus', 'demo', 'linked.txt'))).toBe(false)
+    }
+
+    const sums = readFileSync(result.shaFile, 'utf8').trim().split('\n')
+    expect(sums.length).toBe(result.copiedCount)
+    for (const line of sums) {
+      const [hash, rel] = line.split('  ')
+      expect(rel).not.toMatch(/credentials|horosa/)
+      const actual = createHash('sha256').update(readFileSync(join(result.backupRoot, rel))).digest('hex')
+      expect(actual).toBe(hash)
+    }
+  })
+
+  it('谱写入与沉淀写入硬拒未确认请求', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'xs-sec-pu-'))
+    const handle = openXuanshuDb(join(dataDir, 'xuanshu.db'))
+    cleanups.push(() => handle.close())
+    cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
+
+    const puStore = createPuStore(dataDir)
+    expect(() => puStore.save({ title: '测试谱', body: '内容' }, { confirmed: false })).toThrow(/确认/)
+    expect(() => commitSediment({ db: handle.db, puStore, draftId: 'sed-missing', confirmed: false })).toThrow(/确认/)
+  })
+
+  it('buildLlmHistory 只透传已采用或已合并的合参稿，丢弃否决与待定候选', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'xs-sec-bo-'))
+    const handle = openXuanshuDb(join(dataDir, 'xuanshu.db'))
+    cleanups.push(() => handle.close())
+    cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
+
+    const sess = createSession(handle.db, { title: '合参历史测试' })
+    const now = new Date().toISOString()
+
+    // 轮 1：已否决
+    appendMessage(handle.db, { sessionId: sess.id, role: 'user', content: '问题一' })
+    const m1 = appendMessage(handle.db, { sessionId: sess.id, role: 'assistant', content: '合参占位一' })
+    handle.db.prepare('INSERT INTO bestof_runs (id, session_id, user_message_id, lanes_json, status, rejected, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('bo-1', sess.id, m1, '{}', 'done', 1, now, now)
+    handle.db.prepare('INSERT INTO bestof_candidates (id, run_id, lane_index, provider_label, model_label, content, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('c-1', 'bo-1', 0, 'P1', 'M1', 'REJECTED_SECRET_DRAFT', 'done', now)
+
+    // 轮 2：已采用 c-2b
+    appendMessage(handle.db, { sessionId: sess.id, role: 'user', content: '问题二' })
+    const m2 = appendMessage(handle.db, { sessionId: sess.id, role: 'assistant', content: '合参占位二' })
+    handle.db.prepare('INSERT INTO bestof_runs (id, session_id, user_message_id, lanes_json, status, adopted_candidate_id, rejected, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('bo-2', sess.id, m2, '{}', 'done', 'c-2b', 0, now, now)
+    handle.db.prepare('INSERT INTO bestof_candidates (id, run_id, lane_index, provider_label, model_label, content, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('c-2a', 'bo-2', 0, 'P1', 'M1', 'UNADOPTED_LANE_A', 'done', now)
+    handle.db.prepare('INSERT INTO bestof_candidates (id, run_id, lane_index, provider_label, model_label, content, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('c-2b', 'bo-2', 1, 'P2', 'M2', 'ADOPTED_WINNER_B', 'done', now)
+
+    // 读取详情结构喂给 buildLlmHistory
+    const fakeSession = {
+      messages: [
+        { role: 'user', content: '问题一' },
+        { role: 'assistant', content: '合参占位一', bestOf: { id: 'bo-1', rejected: true, candidates: [{ id: 'c-1', content: 'REJECTED_SECRET_DRAFT' }] } },
+        { role: 'user', content: '问题二' },
+        { role: 'assistant', content: '合参占位二', bestOf: { id: 'bo-2', rejected: false, adoptedId: 'c-2b', candidates: [{ id: 'c-2a', content: 'UNADOPTED_LANE_A' }, { id: 'c-2b', content: 'ADOPTED_WINNER_B' }] } },
+      ],
+    }
+    const history = buildLlmHistory(fakeSession)
+    const joined = history.map((h) => h.content).join('\n')
+    expect(joined).toContain('ADOPTED_WINNER_B')
+    expect(joined).not.toContain('UNADOPTED_LANE_A')
+    expect(joined).not.toContain('REJECTED_SECRET_DRAFT')
+    expect(joined).not.toContain('合参占位一')
+  })
+
+  it('扫描排除规则会真实跳过命中项目', () => {
+    const root = mkdtempSync(join(tmpdir(), 'xs-sec-scan-'))
+    const dbPath = join(root, 'xuanshu.db')
+    const workspace = join(root, 'ws')
+    mkdirSync(join(workspace, 'keep-app'), { recursive: true })
+    mkdirSync(join(workspace, 'ignored-tmp'), { recursive: true })
+    writeFileSync(join(workspace, 'keep-app', 'README.md'), '# keep')
+    writeFileSync(join(workspace, 'ignored-tmp', 'README.md'), '# ignore')
+    const handle = openXuanshuDb(dbPath)
+    cleanups.push(() => handle.close())
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+
+    setExcludeRules(handle.db, 'ignored-tmp\n*.log')
+    addProject(handle.db, { name: 'ws', path: workspace })
+    const res = scanProjectsIntoShiji(handle.db)
+    const names = res.entries.map((e) => e.projectName)
+    expect(names).toContain('keep-app')
+    expect(names).not.toContain('ignored-tmp')
+  })
+})

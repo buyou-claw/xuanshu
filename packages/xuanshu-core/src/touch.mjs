@@ -1,10 +1,10 @@
 /**
- * T11 · 主动触达（日课 / 晚省 / 持久化调度 / 启动错过补课标「补」）。
+ * T11 · 主动触达（日课两段式含真实 horosa_cn_huangli v0.57.0 解析 / 晚省纯事实 / 持久化定时调度 / 错过补课标「补」）。
  */
 import { randomUUID } from 'node:crypto'
 import { callHorosaMcpTool, checkHorosaEndpoint, HOROSA_HUANGLI_TOOL } from './horosa.mjs'
 import { callProviderChat, getDefaultProviderWithSecret } from './providers.mjs'
-import { listShiji } from './shiji-digao.mjs'
+import { listShiji, refreshDigao } from './shiji-digao.mjs'
 
 const STEMS = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '癸']
 const BRANCHES = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥']
@@ -15,8 +15,8 @@ function dayGanZhi(dateStr) {
   // 2026-12-23 对应壬午日（基准校验）
   const refDays = Math.floor(Date.UTC(2026, 11, 23) / 86_400_000)
   const delta = epochDays - refDays
-  const stemIdx = ((8 + delta) % 10 + 10) % 10 // 壬=8
-  const branchIdx = ((6 + delta) % 12 + 12) % 12 // 午=6
+  const stemIdx = ((8 + delta) % 10 + 10) % 10
+  const branchIdx = ((6 + delta) % 12 + 12) % 12
   return `${STEMS[stemIdx]}${BRANCHES[branchIdx]}日`
 }
 
@@ -36,6 +36,37 @@ function nowInZone(timezone = 'Asia/Shanghai') {
   } catch {
     const d = new Date()
     return { date: d.toISOString().slice(0, 10), hhmm: d.toTimeString().slice(0, 5) }
+  }
+}
+
+export function parseHuangliExportText(exportText, fallbackDate) {
+  if (typeof exportText !== 'string' || !exportText.trim()) return null
+  const lines = exportText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  const findVal = (prefix) => {
+    const line = lines.find((l) => l.startsWith(`${prefix}：`) || l.startsWith(`${prefix}:`))
+    return line ? line.slice(prefix.length + 1).trim() : ''
+  }
+  const lunar = findVal('农历')
+  const ganzhi = findVal('干支')
+  const yiRaw = findVal('宜')
+  const jiRaw = findVal('忌')
+  const jianchu = findVal('建除十二神')
+  const zhishen = findVal('黄黑道值神')
+  const chongsha = findVal('冲煞')
+  if (!lunar && !yiRaw && !jiRaw) return null
+  const splitList = (s) => s.split(/[、,，\s]+/).map((x) => x.trim()).filter((x) => x && x !== '无')
+  const summaryParts = [
+    ganzhi ? `${ganzhi}` : `${fallbackDate}`,
+    jianchu ? `建除：${jianchu}` : '',
+    zhishen ? `值神：${zhishen}` : '',
+    chongsha ? `${chongsha}` : '',
+  ].filter(Boolean)
+  return {
+    lunar: lunar ? `${fallbackDate} · ${lunar}` : fallbackDate,
+    ganzhi,
+    liuri: summaryParts.join(' · '),
+    yi: splitList(yiRaw).slice(0, 8),
+    ji: splitList(jiRaw).slice(0, 8),
   }
 }
 
@@ -72,7 +103,7 @@ export function listSchedules(db) {
     aiToggleLabel: meta[r.kind]?.aiToggleLabel,
     notifyEnabled: r.notify_enabled === 1,
     enabled: r.enabled === 1,
-    lastRunLabel: r.last_run_at ? `${r.last_run_at.slice(0, 16).replace('T', ' ')}（${r.last_status || '完成'}）` : '尚未运行',
+    lastRunLabel: r.last_run_at ? `${r.last_run_at.slice(0, 16).replace('T', ' ')}（${r.last_status === 'catchup' ? '补课' : r.last_status === 'error' ? '异常' : '完成'}）` : '尚未运行',
     lastStatus: r.last_status === 'catchup' ? 'catchup' : r.last_status === 'error' ? 'error' : 'ok',
   }))
 }
@@ -98,6 +129,10 @@ export function updateSchedule(db, id, patch) {
 }
 
 export function listTouchEntries(db) {
+  ensureDefaultSchedules(db)
+  const schTimes = new Map(
+    db.prepare('SELECT kind, time_hhmm FROM schedules').all().map((r) => [r.kind, r.time_hhmm]),
+  )
   return db
     .prepare('SELECT * FROM touch_ledger ORDER BY target_date DESC, created_at DESC LIMIT 30')
     .all()
@@ -105,7 +140,7 @@ export function listTouchEntries(db) {
       id: r.id,
       kind: r.kind,
       date: r.target_date,
-      timeLabel: r.kind === 'rikke' ? '07:30' : '21:30',
+      timeLabel: schTimes.get(r.kind) || (r.kind === 'rikke' ? '07:30' : '21:30'),
       title: r.title,
       isCatchup: r.is_catchup === 1,
       unread: r.unread === 1,
@@ -114,6 +149,7 @@ export function listTouchEntries(db) {
       skeleton: JSON.parse(r.skeleton_json || '{}'),
       aiNote: r.ai_note || undefined,
       aiStatus: r.ai_status || 'off',
+      aiFallbackReason: r.ai_status !== 'ok' ? (r.delivery_error || undefined) : undefined,
     }))
 }
 
@@ -128,6 +164,8 @@ export async function generateTouchEntry({ db, dataDir, kind, targetDate, isCatc
   let skeleton
   let aiNote = null
   let aiStatus = 'off'
+  let deliveryError = null
+  let deliveryStatus = 'recorded'
 
   if (kind === 'rikke') {
     const gz = dayGanZhi(targetDate)
@@ -141,63 +179,95 @@ export async function generateTouchEntry({ db, dataDir, kind, targetDate, isCatc
     const probe = await checkHorosaEndpoint({ dataDir })
     if (probe.verdict === 'horosa-ready') {
       const hl = await callHorosaMcpTool({ name: HOROSA_HUANGLI_TOOL, args: { date: targetDate }, dataDir })
-      if (hl.ok && hl.envelope?.ok && hl.envelope?.data) {
-        const d = hl.envelope.data
-        skeleton = {
-          lunar: d.lunar || skeleton.lunar,
-          liuri: d.summary || skeleton.liuri,
-          yi: Array.isArray(d.yi) ? d.yi : skeleton.yi,
-          ji: Array.isArray(d.ji) ? d.ji : skeleton.ji,
+      if (hl.ok && hl.envelope?.ok) {
+        const parsedHl = parseHuangliExportText(hl.envelope.data?.export_snapshot?.export_text, targetDate)
+        if (parsedHl) {
+          skeleton = parsedHl
+          title = `早间日课 · ${parsedHl.ganzhi ? parsedHl.ganzhi.split(/\s+/).pop() : gz}`
+        } else if (hl.envelope?.data?.yi) {
+          const d = hl.envelope.data
+          skeleton = {
+            lunar: d.lunar || skeleton.lunar,
+            liuri: d.summary || skeleton.liuri,
+            yi: Array.isArray(d.yi) ? d.yi : skeleton.yi,
+            ji: Array.isArray(d.ji) ? d.ji : skeleton.ji,
+          }
         }
       }
     }
+
     if (aiEnabled) {
       const provider = getDefaultProviderWithSecret(db, dataDir)
       if (provider) {
         try {
           const res = await callProviderChat({
             provider,
-            systemPrompt: '基于今日流日骨架写一段 60 字以内的「今天注意什么」克制提示，不夸大、不吓人。',
+            systemPrompt: '基于今日黄历流日骨架，写一段 60 字以内的「今天注意什么」克制实用提示，不夸大、不吓人、直接给建议。',
             messages: [{ role: 'user', content: JSON.stringify(skeleton) }],
             stream: false,
-            timeoutMs: 12_000,
-            maxTokens: 160,
+            timeoutMs: 15_000,
+            maxTokens: 180,
             sessionId: `touch-${kind}-${targetDate}`,
           })
           aiNote = res.text.trim()
-          aiStatus = aiNote ? 'ok' : 'failed'
-        } catch {
+          if (aiNote) {
+            aiStatus = 'ok'
+            deliveryStatus = 'delivered'
+          } else {
+            aiStatus = 'failed'
+            deliveryError = '模型未返回正文，仅保留确定性黄历骨架。'
+          }
+        } catch (err) {
           aiStatus = 'failed'
+          deliveryError = `AI 提示未成功（${err instanceof Error ? err.message : String(err)}），已保留确定性骨架。`
         }
       } else {
         aiStatus = 'off'
+        deliveryError = '尚未配置可用 AI 模型，仅保留确定性骨架。'
       }
+    } else {
+      aiStatus = 'off'
+      deliveryError = '已在「定时与通知」中关闭日课 AI 提示段。'
     }
   } else {
     title = `晚省 · ${targetDate} 事实回看`
     const consultCount = db.prepare('SELECT COUNT(*) AS c FROM sessions WHERE substr(updated_at, 1, 10) = ?').get(targetDate).c
     const activeProjects = listShiji(db).filter((e) => !e.deleted && !e.frozen).length
     const pendingSediments = db.prepare("SELECT COUNT(*) AS c FROM sediment_drafts WHERE status = 'pending'").get().c
+    const dayConsults = db.prepare('SELECT title FROM sessions WHERE substr(updated_at, 1, 10) = ? ORDER BY updated_at DESC LIMIT 3').all(targetDate)
     skeleton = {
       facts: [
-        { label: '当日问事', value: `${consultCount} 场` },
+        { label: '当日问事', value: `${consultCount} 场`, hint: dayConsults.map((s) => s.title).join('；') || '今日暂无问事' },
         { label: '活跃项目', value: `${activeProjects} 个` },
         { label: '待审沉淀', value: `${pendingSediments} 条` },
       ],
     }
+    deliveryStatus = 'recorded'
   }
 
   const id = `touch-${kind}-${targetDate}`
   db.prepare('DELETE FROM touch_ledger WHERE id = ?').run(id)
   db.prepare(`
     INSERT INTO touch_ledger
-      (id, kind, target_date, title, skeleton_json, ai_note, ai_status, is_catchup, delivery_status, unread, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'recorded', 1, ?)
-  `).run(id, kind, targetDate, title, JSON.stringify(skeleton), aiNote, aiStatus, isCatchup ? 1 : 0, now)
+      (id, kind, target_date, title, skeleton_json, ai_note, ai_status, is_catchup, delivery_status, delivery_error, unread, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+  `).run(
+    id,
+    kind,
+    targetDate,
+    title,
+    JSON.stringify(skeleton),
+    aiNote,
+    aiStatus,
+    isCatchup ? 1 : 0,
+    deliveryStatus,
+    deliveryError,
+    now,
+  )
 
   db.prepare('UPDATE schedules SET last_run_at = ?, last_status = ?, updated_at = ? WHERE kind = ?').run(
     now,
-    isCatchup ? 'catchup' : 'ok',
+    isCatchup ? 'catchup' : (aiStatus === 'failed' ? 'error' : 'ok'),
     now,
     kind,
   )
@@ -206,9 +276,11 @@ export async function generateTouchEntry({ db, dataDir, kind, targetDate, isCatc
 }
 
 /**
- * 启动错过补课：如果今天已过计划时刻但尚未生成今日条目，立即补发并标「补」。
+ * 启动错过补课 & 周期调度检查：
+ *   - 幂等：同一日期已有记录不会重复生成；
+ *   - 超过计划时刻且今天未生成时触发（启动补课标 isCatchup=true）。
  */
-export async function runStartupCatchup({ db, dataDir }) {
+export async function runStartupCatchup({ db, dataDir, isCatchup = true }) {
   ensureDefaultSchedules(db)
   const schedules = db.prepare('SELECT * FROM schedules WHERE enabled = 1 AND kind IN (?, ?)').all('rikke', 'wansheng')
   const created = []
@@ -222,11 +294,43 @@ export async function runStartupCatchup({ db, dataDir }) {
         dataDir,
         kind: sch.kind,
         targetDate: date,
-        isCatchup: true,
+        isCatchup,
         aiEnabled: sch.ai_enabled === 1,
       })
       created.push(entry)
     }
   }
   return created
+}
+
+export async function runSchedulerTick({ db, dataDir, puStore, recipeStore }) {
+  const created = await runStartupCatchup({ db, dataDir, isCatchup: false })
+  const digaoSch = db.prepare('SELECT * FROM schedules WHERE enabled = 1 AND kind = ?').get('digao')
+  if (digaoSch && puStore) {
+    const { date, hhmm } = nowInZone(digaoSch.timezone)
+    let lastDate = ''
+    if (digaoSch.last_run_at) {
+      try {
+        lastDate = new Intl.DateTimeFormat('en-CA', {
+          timeZone: digaoSch.timezone || 'Asia/Shanghai',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(new Date(digaoSch.last_run_at))
+      } catch {
+        lastDate = String(digaoSch.last_run_at).slice(0, 10)
+      }
+    }
+    if (hhmm >= digaoSch.time_hhmm && lastDate !== date) {
+      try {
+        await refreshDigao({ db, dataDir, puStore, recipeList: recipeStore?.list?.() || [], useAi: digaoSch.ai_enabled === 1 })
+        const now = new Date().toISOString()
+        db.prepare('UPDATE schedules SET last_run_at = ?, last_status = ?, updated_at = ? WHERE kind = ?').run(now, 'ok', now, 'digao')
+      } catch {
+        const now = new Date().toISOString()
+        db.prepare('UPDATE schedules SET last_run_at = ?, last_status = ?, updated_at = ? WHERE kind = ?').run(now, 'error', now, 'digao')
+      }
+    }
+  }
+  return { created }
 }

@@ -39,8 +39,19 @@ export function listSessions(db, query = '') {
     rows = db.prepare('SELECT * FROM sessions ORDER BY updated_at DESC').all()
   } else {
     const like = `%${q}%`
-    // 同时匹配标题、首句与正文（兼顾中文子串与 FTS）
-    rows = db
+    const ftsIds = new Set()
+    // 尝试 FTS5 检索正文（对英文/空格分词极快），再与 LIKE 合并兼容中文子串
+    try {
+      const ftsQuery = q.replace(/["'*]/g, ' ').trim()
+      if (ftsQuery.length >= 2) {
+        const matched = db
+          .prepare('SELECT DISTINCT m.session_id FROM messages_fts f JOIN messages m ON m.rowid = f.rowid WHERE messages_fts MATCH ?')
+          .all(`"${ftsQuery}"`)
+        for (const r of matched) ftsIds.add(r.session_id)
+      }
+    } catch { /* fallback to LIKE */ }
+
+    const likeRows = db
       .prepare(`
         SELECT DISTINCT s.*
         FROM sessions s
@@ -49,6 +60,13 @@ export function listSessions(db, query = '') {
         ORDER BY s.updated_at DESC
       `)
       .all(like, like)
+    const seen = new Set(likeRows.map((r) => r.id))
+    for (const id of ftsIds) {
+      if (seen.has(id)) continue
+      const row = db.prepare('SELECT * FROM sessions WHERE id = ?').get(id)
+      if (row) likeRows.push(row)
+    }
+    rows = likeRows.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''))
   }
 
   return rows.map((row) => {
@@ -219,6 +237,34 @@ export function appendMessage(db, { sessionId, role, content, toolCalls, approva
 }
 
 /**
+ * 构造发给 LLM 的历史消息（铁律 T09：多 AI 合参轮次只带采用稿或合并稿，已否决轮次不入上下文）。
+ */
+export function buildLlmHistory(session, limit = 10) {
+  const out = []
+  for (const m of session?.messages || []) {
+    if (m.bestOf) {
+      if (m.bestOf.rejected) continue
+      if (m.bestOf.adoptedId) {
+        const adopted = m.bestOf.candidates?.find((c) => c.id === m.bestOf.adoptedId)
+        if (adopted?.content) out.push({ role: 'assistant', content: adopted.content })
+        continue
+      }
+      if (m.bestOf.mergedContent) {
+        out.push({ role: 'assistant', content: m.bestOf.mergedContent })
+        continue
+      }
+      // 尚未拍板的合参轮次不把占位提示或全部候选塞给下一轮
+      continue
+    }
+    if (m.status === 'error') continue
+    if (m.role === 'user' || m.role === 'assistant') {
+      out.push({ role: m.role, content: m.content })
+    }
+  }
+  return out.slice(-limit)
+}
+
+/**
  * 请求期显式装配系统上下文（绝不混入用户历史消息）。
  * 物理守卫：永不读取藏库与凭据目录。
  */
@@ -231,7 +277,18 @@ export function buildTurnContext({ db, dataDir, puStore, recipeStore, cangStore,
     const pillarLine = s.pillars
       ? `年${s.pillars.year} 月${s.pillars.month} 日${s.pillars.day} 时${s.pillars.hour}`
       : '待玄学底座计算四柱'
-    parts.push(`## 先天底座（八字）\n出生：${s.birth.date} ${s.birth.time}（${s.birth.place || s.birth.zone}）\n四柱：${pillarLine}${s.basis?.trueSolar ? `\n真太阳时：${s.basis.trueSolar}` : ''}`)
+    const nowYear = new Date().getFullYear()
+    const curStep = s.detail?.dayun?.steps?.find((st) => nowYear >= st.startYear && nowYear <= st.endYear)
+    const curYearObj = curStep?.years?.find((y) => y.year === nowYear)
+    const extraLines = [
+      s.pattern ? `格局：${s.pattern}` : '',
+      s.dayMasterDesc || '',
+      s.detail?.meta?.tiaohou ? `调候：${s.detail.meta.tiaohou}` : '',
+      s.detail?.elements?.strongest ? `五行：最旺${s.detail.elements.strongest} / 最弱${s.detail.elements.weakest}` : '',
+      curStep ? `当前大运：${curStep.gz}（${curStep.startYear}–${curStep.endYear}，${curStep.startAge}岁起）` : '',
+      curYearObj ? `当前流年：${nowYear} ${curYearObj.gz}（虚岁${curYearObj.age}，小运${curYearObj.xiaoyun || '无'}）` : '',
+    ].filter(Boolean)
+    parts.push(`## 先天底座（八字）\n出生：${s.birth.date} ${s.birth.time}（${s.birth.place || s.birth.zone}）\n四柱：${pillarLine}${s.basis?.trueSolar ? `\n真太阳时：${s.basis.trueSolar}` : ''}${extraLines.length ? `\n${extraLines.join('\n')}` : ''}`)
   }
 
   const digao = readDigao(dataDir)
@@ -254,6 +311,7 @@ export function buildTurnContext({ db, dataDir, puStore, recipeStore, cangStore,
     for (const id of mountedIds) {
       const m = available.find((item) => item.id === id)
       if (!m) continue
+      if (cangStore?.isBlockedForAi?.(m.path)) continue
       mountsMeta.push({ name: m.name, kind: m.kind, keptChars: m.keptChars, originalChars: m.totalChars })
       if (m.assembledText) {
         parts.push(`## 临时挂载：${m.name}（${m.kind}）\n${m.assembledText}`)
