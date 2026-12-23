@@ -3,6 +3,7 @@ import {
   ChevronRight,
   Compass,
   MoonStar,
+  RefreshCw,
   Send,
   Sparkles,
   SunMedium,
@@ -47,7 +48,7 @@ export function TodayPage() {
 
   return (
     <div className="flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-[920px] px-6 py-8 lg:px-10 space-y-7">
+      <div className="mx-auto max-w-[920px] px-6 py-6 lg:px-10 space-y-5">
         {/* 页头：日期与问候 */}
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -177,31 +178,90 @@ export function TodayPage() {
             </div>
           </Card>
         ) : (
-          <button
-            type="button"
-            onClick={() => setOverlays((p) => ({ ...p, mingpanOpen: true }))}
-            className="w-full text-left group rounded-[14px] border border-[var(--xs-baseplate-border)] bg-[var(--xs-bg-surface)] hover:border-[var(--xs-baseplate-fg)]/45 hover:shadow-[var(--xs-shadow-sm)] transition-all px-4 lg:px-5 py-3.5 flex items-center justify-between gap-3 cursor-pointer"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <Badge tone="baseplate" className="shrink-0">命盘 · 只读</Badge>
-              <div className="flex items-center gap-2 font-serif-xs text-[16.5px] font-semibold tracking-wider text-[var(--xs-text-primary)] shrink-0">
-                {bazi.pillars.map((p) => (
-                  <span key={p.label} className="inline-flex items-baseline gap-0.5">
-                    <span>{p.stem}</span>
-                    <span>{p.branch}</span>
-                  </span>
-                ))}
+          <Card className="border-[var(--xs-baseplate-border)] bg-[var(--xs-bg-surface)] p-5 space-y-4 shadow-[var(--xs-shadow-sm)]">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Badge tone="baseplate">先天命盘 · 只读</Badge>
+                <span className="text-[14px] font-semibold text-[var(--xs-text-primary)]">
+                  日主 {bazi.dayMaster}
+                </span>
+                <span className="text-[var(--xs-border-strong)]">·</span>
+                <span className="text-[13.5px] font-medium text-[var(--xs-baseplate-fg)]">
+                  {bazi.pattern}
+                </span>
+                {bazi.horosaVersion && (
+                  <Badge tone="neutral">底座 v{bazi.horosaVersion}</Badge>
+                )}
               </div>
-              <span className="h-4 w-px bg-[var(--xs-border)] hidden sm:inline-block shrink-0" />
-              <span className="text-[13px] text-[var(--xs-text-secondary)] truncate min-w-0">
-                日主 <strong className="text-[var(--xs-text-primary)] font-medium">{bazi.dayMaster}</strong> · {bazi.currentDayun} · {bazi.currentLiunian}
-              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={async () => {
+                    pushToast({ tone: 'info', title: '正在重新出盘…' })
+                    try {
+                      const res: any = await recastBazi()
+                      pushToast({
+                        tone: res?.horosaUsed ? 'success' : 'warning',
+                        title: res?.horosaUsed ? '已更新命盘' : '未完成出盘',
+                        description: res?.message,
+                      })
+                    } catch (err) {
+                      pushToast({ tone: 'danger', title: '出盘失败', description: err instanceof Error ? err.message : String(err) })
+                    }
+                  }}
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  重新出盘
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => navigate('/archive/mingpan')}
+                >
+                  完整档案
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
             </div>
-            <span className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--xs-baseplate-fg)] group-hover:translate-x-0.5 transition-transform shrink-0 whitespace-nowrap">
-              展开命盘
-              <ChevronRight className="h-4 w-4" />
-            </span>
-          </button>
+
+            {/* 四柱直显（不再折叠隐藏） */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {bazi.pillars.map((pillar) => (
+                <div
+                  key={pillar.label}
+                  className="rounded-[12px] border border-[var(--xs-baseplate-border)] bg-[var(--xs-baseplate-bg)]/55 px-3 py-3.5 text-center space-y-1"
+                >
+                  <div className="text-[11.5px] font-medium text-[var(--xs-text-tertiary)]">{pillar.label}</div>
+                  <div className="font-serif-xs text-[28px] font-semibold leading-tight tracking-wider text-[var(--xs-text-primary)]">
+                    <div>{pillar.stem}</div>
+                    <div>{pillar.branch}</div>
+                  </div>
+                  <div className="pt-0.5 text-[12px] font-medium text-[var(--xs-baseplate-fg)]">{pillar.tenGod}</div>
+                  {pillar.hiddenStems && (
+                    <div className="text-[11px] text-[var(--xs-text-secondary)]">{pillar.hiddenStems}</div>
+                  )}
+                  {pillar.nayin && (
+                    <div className="text-[10.5px] text-[var(--xs-text-muted)]">{pillar.nayin}</div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {/* 核心口径与强弱摘要 */}
+            <div className="rounded-[10px] border border-[var(--xs-border)] bg-[var(--xs-bg-readonly)] px-4 py-2.5 flex flex-col gap-1.5 text-[12.5px]">
+              <div className="text-[var(--xs-text-primary)] font-medium">{bazi.dayMasterDesc}</div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[var(--xs-text-secondary)] tabular-nums">
+                <span>{bazi.gender}命 · {bazi.city}（{bazi.longitude.toFixed(2)}°E, {bazi.latitude.toFixed(2)}°N）</span>
+                <span>钟表时：{bazi.birthDate} {bazi.birthTime}</span>
+                <span>
+                  真太阳时：<strong className="font-medium text-[var(--xs-text-primary)]">{bazi.trueSolarTime}</strong>
+                  （差 {bazi.clockDeltaMinutes >= 0 ? `+${bazi.clockDeltaMinutes}` : bazi.clockDeltaMinutes} 分钟）
+                </span>
+                <span>{bazi.timeAlg}</span>
+              </div>
+            </div>
+          </Card>
         )}
 
         {/* 一句开问 */}
