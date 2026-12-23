@@ -37,6 +37,7 @@ import {
   planSediment,
   probeProvider,
   readBaziSnapshot,
+  recastSavedBazi,
   readDigao,
   refreshDigao,
   removeProject,
@@ -47,6 +48,7 @@ import {
   scanProjectsIntoShiji,
   searchCities,
   setDefaultProvider,
+  startHorosaServe,
   updateSchedule,
   updateSessionSelections,
 } from '@xuanshu/core'
@@ -119,7 +121,7 @@ function openWithOs(targetPath, reveal = false) {
   }
 }
 
-export function createApiRouter({ db, dataDir, horosaPort }) {
+export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = false }) {
   ensureBuiltinProviders(db)
   ensureDefaultSchedules(db)
   const cangStore = createCangStore(dataDir)
@@ -167,6 +169,9 @@ export function createApiRouter({ db, dataDir, horosaPort }) {
       if (pathname === '/api/horosa/status' && method === 'GET') {
         return sendJson(res, 200, await checkHorosaEndpoint({ port: horosaPort }))
       }
+      if (pathname === '/api/horosa/start' && method === 'POST') {
+        return sendJson(res, 200, await startHorosaServe({ dataDir, port: horosaPort }))
+      }
       if (pathname === '/api/bazi' && method === 'GET') {
         return sendJson(res, 200, { ok: true, ...readBaziSnapshot(dataDir) })
       }
@@ -176,7 +181,10 @@ export function createApiRouter({ db, dataDir, horosaPort }) {
       }
       if (pathname === '/api/bazi/cast' && method === 'POST') {
         const body = await readJsonBody(req)
-        return sendJson(res, 200, await castOrSaveBazi(dataDir, body, { horosaPort }))
+        return sendJson(res, 200, await castOrSaveBazi(dataDir, body, { horosaPort, autoStart: autoStartHorosa }))
+      }
+      if (pathname === '/api/bazi/recast' && method === 'POST') {
+        return sendJson(res, 200, await recastSavedBazi(dataDir, { horosaPort, autoStart: true }))
       }
 
       // ─── T04: 藏库（永不上 AI） ───

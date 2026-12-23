@@ -41,6 +41,14 @@ export interface HorosaStatusInfo {
   targetVersion: string
   referenceSpec: string
   detail: string
+  installed?: {
+    ready: boolean
+    version: string | null
+    runtimeRoot: string
+    wheelFound: boolean
+    uvxFound: boolean
+    detail: string
+  }
 }
 
 export interface DataOverviewInfo {
@@ -61,6 +69,7 @@ const DEFAULT_DRAFT: SessionDraftState = {
 const EMPTY_BAZI: BaziSnapshot = {
   ...MOCK_BAZI,
   established: false,
+  pillarsReady: false,
   pillars: [
     { label: '年柱', stem: '—', branch: '—', tenGod: '待出盘', hiddenStems: '', nayin: '' },
     { label: '月柱', stem: '—', branch: '—', tenGod: '待出盘', hiddenStems: '', nayin: '' },
@@ -79,20 +88,25 @@ function mapBaziFromApi(res: any): BaziSnapshot {
   if (!res || res.state !== 'ready' || !res.snapshot) return EMPTY_BAZI
   const s = res.snapshot
   const p = s.pillars
+  const meta = s.pillarMeta || {}
+  const pillarsReady = Boolean(p?.year && p?.month && p?.day && p?.hour)
   const established = true
-  const toPillar = (label: string, text?: string) => {
+  const toPillar = (label: string, text?: string, m?: any) => {
     const t = String(text || '')
     return {
       label,
       stem: t[0] || '—',
       branch: t[1] || '—',
-      tenGod: p ? '已出盘' : '待底座出盘',
-      hiddenStems: '',
-      nayin: '',
+      tenGod: pillarsReady ? (m?.tenGod || '已出盘') : '待出盘',
+      hiddenStems: m?.hiddenStems || '',
+      nayin: m?.nayin || '',
     }
   }
   return {
     established,
+    pillarsReady,
+    horosaVersion: s.horosa?.version || undefined,
+    horosaNote: s.horosa?.note || undefined,
     nameLabel: '本人命盘',
     gender: s.birth?.gender === '女' ? '女' : '男',
     birthDate: s.birth?.date || '',
@@ -103,21 +117,23 @@ function mapBaziFromApi(res: any): BaziSnapshot {
     timezone: s.birth?.zone || 'Asia/Shanghai',
     dstApplied: false,
     timeAlg: s.basis?.timeAlgLabel || '真太阳时（经度 + 均时差校正）',
-    trueSolarTime: s.basis?.trueSolar || '尚未由底座计算',
+    trueSolarTime: s.basis?.trueSolar || '尚未计算',
     clockDeltaMinutes: 0,
-    dayMaster: p?.day ? `${p.day[0]}（日柱 ${p.day}）` : '待出盘',
-    dayMasterDesc: p
-      ? '四柱已由玄学底座计算并落盘保存（只读）。'
-      : '出生信息已保存；启动本机玄学底座后可点击「重新录制出生信息」补算四柱与真太阳时。',
-    pattern: p ? '玄学底座已出盘' : '出生档案已存',
+    dayMaster: pillarsReady ? `${p.day[0]}（日柱 ${p.day}）` : '待出盘',
+    dayMasterDesc: pillarsReady
+      ? `四柱已由玄学底座${s.horosa?.version ? ` v${s.horosa.version}` : ''}计算并落盘保存（只读）。`
+      : (s.horosa?.note
+          ? `出生信息已保存，但尚未完成出盘：${s.horosa.note}`
+          : '出生信息已保存；点击「立即出盘」即可自动启动玄学底座并算出四柱与真太阳时。'),
+    pattern: pillarsReady ? '玄学底座已出盘' : '待启动底座出盘',
     currentDayun: s.birth?.place || s.birth?.zone || '—',
     currentLiunian: s.basis?.trueSolar ? `真太阳时 ${s.basis.trueSolar}` : `钟表时 ${s.birth?.time || ''}`,
     updatedAt: (s.generatedAt || '').slice(0, 16).replace('T', ' '),
     pillars: [
-      toPillar('年柱', p?.year),
-      toPillar('月柱', p?.month),
-      toPillar('日柱', p?.day),
-      toPillar('时柱', p?.hour),
+      toPillar('年柱', p?.year, meta.year),
+      toPillar('月柱', p?.month, meta.month),
+      toPillar('日柱', p?.day, meta.day),
+      toPillar('时柱', p?.hour, meta.hour),
     ],
   }
 }
@@ -132,11 +148,13 @@ export interface PrototypeContextValue {
 
   horosaStatus: HorosaStatusInfo | null
   refreshHorosaStatus: () => Promise<void>
+  startHorosa: () => Promise<any>
   dataOverview: DataOverviewInfo | null
   refreshDataOverview: () => Promise<void>
 
   bazi: BaziSnapshot
   setBaziEstablished: (next: Partial<BaziSnapshot>) => Promise<any>
+  recastBazi: () => Promise<any>
   coldStartSkipped: boolean
   skipColdStart: () => void
 
@@ -305,6 +323,12 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [])
 
+  const startHorosa = useCallback(async () => {
+    const res = await api.startHorosa()
+    await refreshHorosaStatus()
+    return res
+  }, [refreshHorosaStatus])
+
   const refreshDataOverview = useCallback(async () => {
     try {
       const ov = await api.dataOverview()
@@ -431,12 +455,22 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
         setBazi(mapBaziFromApi(baziRes))
         setColdStartSkipped(false)
         setModeState((prev) => (prev === 'coldStart' ? 'normal' : prev))
+        await refreshHorosaStatus()
         await refreshDataOverview()
       }
       return res
     },
-    [refreshDataOverview],
+    [refreshDataOverview, refreshHorosaStatus],
   )
+
+  const recastBazi = useCallback(async () => {
+    const res = await api.recastBazi()
+    const baziRes = await api.getBazi()
+    setBazi(mapBaziFromApi(baziRes))
+    await refreshHorosaStatus()
+    await refreshDataOverview()
+    return res
+  }, [refreshDataOverview, refreshHorosaStatus])
 
   const skipColdStart = useCallback(() => setColdStartSkipped(true), [])
 
@@ -844,10 +878,12 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       refreshAll,
       horosaStatus,
       refreshHorosaStatus,
+      startHorosa,
       dataOverview,
       refreshDataOverview,
       bazi,
       setBaziEstablished,
+      recastBazi,
       coldStartSkipped,
       skipColdStart,
       touchEntries,
@@ -915,10 +951,12 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       refreshAll,
       horosaStatus,
       refreshHorosaStatus,
+      startHorosa,
       dataOverview,
       refreshDataOverview,
       bazi,
       setBaziEstablished,
+      recastBazi,
       coldStartSkipped,
       skipColdStart,
       touchEntries,

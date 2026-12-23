@@ -40,9 +40,11 @@ export const api = {
 
   // T03 底座与八字
   horosaStatus: () => requestJson('/api/horosa/status'),
+  startHorosa: () => requestJson('/api/horosa/start', { method: 'POST' }),
   getBazi: () => requestJson('/api/bazi'),
   castBazi: (payload: any) =>
     requestJson('/api/bazi/cast', { method: 'POST', body: JSON.stringify(payload) }),
+  recastBazi: () => requestJson('/api/bazi/recast', { method: 'POST' }),
 
   // T04 藏库
   listCang: () => requestJson<{ entries: any[] }>('/api/cang'),

@@ -21,6 +21,9 @@ export interface BaziPillar {
 
 export interface BaziSnapshot {
   established: boolean
+  pillarsReady?: boolean
+  horosaVersion?: string
+  horosaNote?: string
   nameLabel: string
   gender: '男' | '女'
   birthDate: string

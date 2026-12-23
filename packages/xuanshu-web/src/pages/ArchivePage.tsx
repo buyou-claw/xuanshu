@@ -44,6 +44,7 @@ export function ArchivePage() {
   const {
     mode,
     bazi,
+    recastBazi,
     pus,
     digaoSegments,
     digaoRawMd,
@@ -428,10 +429,34 @@ export function ArchivePage() {
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <Badge tone="readonly"><Lock className="h-3 w-3" />只读 · 由出生信息与玄学底座生成</Badge>
-              <Button variant="outline" size="sm" onClick={() => setConfirmRelogOpen(true)}>
-                <RefreshCw className="h-3.5 w-3.5" />
-                重新录制出生信息
-              </Button>
+              <div className="flex items-center gap-2">
+                {bazi.established && (
+                  <Button
+                    variant={bazi.pillarsReady === false ? 'primary' : 'outline'}
+                    size="sm"
+                    onClick={async () => {
+                      pushToast({ tone: 'info', title: '正在启动玄学底座并出盘…', description: '首次启动可能需要 10–30 秒。' })
+                      try {
+                        const res: any = await recastBazi()
+                        pushToast({
+                          tone: res?.horosaUsed ? 'success' : 'warning',
+                          title: res?.horosaUsed ? '命盘已生成' : '仍未完成出盘',
+                          description: res?.message || '已更新四柱与真太阳时。',
+                        })
+                      } catch (err) {
+                        pushToast({ tone: 'danger', title: '出盘失败', description: err instanceof Error ? err.message : String(err) })
+                      }
+                    }}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {bazi.pillarsReady === false ? '立即出盘' : '重新出盘'}
+                  </Button>
+                )}
+                <Button variant="outline" size="sm" onClick={() => setConfirmRelogOpen(true)}>
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  重新录制出生信息
+                </Button>
+              </div>
             </div>
 
             {mode === 'coldStart' ? (

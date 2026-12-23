@@ -2,13 +2,21 @@ import { useState } from 'react'
 import { Lock, RefreshCw } from 'lucide-react'
 import { Badge, Banner, Button, ConfirmDialog, Drawer } from '../ui/primitives'
 import { usePrototype } from '../../store/prototype-store'
+import { useToast } from '../ui/ToastProvider'
 
 /**
  * SLOT(T03): 命盘只读详情抽屉（唯一写操作为「重新录制出生信息」，须二次确认）。
  */
 export function MingpanDrawer() {
-  const { bazi, overlays, setOverlays } = usePrototype()
+  const { pushToast } = useToast()
+  const {
+    bazi,
+    recastBazi,
+    overlays,
+    setOverlays,
+  } = usePrototype()
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [recasting, setRecasting] = useState(false)
 
   const close = () => setOverlays((prev) => ({ ...prev, mingpanOpen: false }))
 
@@ -22,11 +30,39 @@ export function MingpanDrawer() {
         subtitle={`${bazi.city} · 真太阳时 ${bazi.trueSolarTime} · 更新于 ${bazi.updatedAt}`}
         footer={
           <>
-            <span className="text-[12px] text-[var(--xs-text-tertiary)]">命盘不可手改，仅可重录出生信息</span>
-            <Button variant="outline" size="sm" onClick={() => setConfirmOpen(true)}>
-              <RefreshCw className="h-3.5 w-3.5" />
-              重新录制出生信息
-            </Button>
+            <span className="text-[12px] text-[var(--xs-text-tertiary)]">命盘不可手改，仅可重算或重录出生信息</span>
+            <div className="flex items-center gap-2">
+              {bazi.established && (
+                <Button
+                  variant={bazi.pillarsReady === false ? 'primary' : 'outline'}
+                  size="sm"
+                  disabled={recasting}
+                  onClick={async () => {
+                    setRecasting(true)
+                    pushToast({ tone: 'info', title: '正在启动玄学底座并出盘…', description: '首次启动可能需要 10–30 秒。' })
+                    try {
+                      const res: any = await recastBazi()
+                      pushToast({
+                        tone: res?.horosaUsed ? 'success' : 'warning',
+                        title: res?.horosaUsed ? '命盘已生成' : '仍未完成出盘',
+                        description: res?.message || '已更新四柱与真太阳时。',
+                      })
+                    } catch (err) {
+                      pushToast({ tone: 'danger', title: '出盘失败', description: err instanceof Error ? err.message : String(err) })
+                    } finally {
+                      setRecasting(false)
+                    }
+                  }}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${recasting ? 'animate-spin' : ''}`} />
+                  {recasting ? '出盘中…' : bazi.pillarsReady === false ? '立即出盘' : '重新出盘'}
+                </Button>
+              )}
+              <Button variant="outline" size="sm" onClick={() => setConfirmOpen(true)}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                重新录制出生信息
+              </Button>
+            </div>
           </>
         }
       >

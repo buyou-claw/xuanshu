@@ -350,6 +350,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
     triggerScan,
     horosaStatus,
     refreshHorosaStatus,
+    startHorosa,
     dataOverview,
     refreshDataOverview,
     excludeRules,
@@ -529,8 +530,11 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
               <Card className="p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-[16px] font-semibold">horosa-skill</span>
+                      {horosaStatus?.installed?.version && (
+                        <Badge tone="success">本机已装 v{horosaStatus.installed.version}</Badge>
+                      )}
                       <Badge tone="baseplate">目标版本 {horosaStatus?.targetVersion ?? 'v0.57.0'}</Badge>
                       <Badge tone={horosaStatus?.verdict === 'horosa-ready' ? 'success' : 'warning'}>
                         {horosaStatus?.verdict === 'horosa-ready'
@@ -544,17 +548,41 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                       {horosaStatus?.url ?? 'http://127.0.0.1:8765/mcp'} · {horosaStatus?.detail ?? '点击右侧探测'}
                     </div>
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={async () => {
-                      await refreshHorosaStatus()
-                      pushToast({ tone: 'info', title: '已重新探测玄学底座' })
-                    }}
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    重新探测
-                  </Button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {horosaStatus?.verdict !== 'horosa-ready' && (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={async () => {
+                          pushToast({ tone: 'info', title: '正在启动玄学底座…', description: '首次启动可能需要 10–30 秒。' })
+                          try {
+                            const res = await startHorosa()
+                            pushToast({
+                              tone: res?.ok ? 'success' : 'danger',
+                              title: res?.ok ? '玄学底座已就绪' : '启动底座失败',
+                              description: res?.detail,
+                            })
+                          } catch (err) {
+                            pushToast({ tone: 'danger', title: '启动底座出错', description: err instanceof Error ? err.message : String(err) })
+                          }
+                        }}
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        启动底座
+                      </Button>
+                    )}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={async () => {
+                        await refreshHorosaStatus()
+                        pushToast({ tone: 'info', title: '已重新探测玄学底座' })
+                      }}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      重新探测
+                    </Button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-[var(--xs-border)] text-[13px]">

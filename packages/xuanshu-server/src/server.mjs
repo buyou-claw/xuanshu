@@ -16,6 +16,7 @@ import {
   resolveDataDir,
   resolveXuanshuHome,
   runStartupCatchup,
+  stopAllManagedHorosa,
 } from '@xuanshu/core'
 import { createApiRouter } from './routes.mjs'
 
@@ -66,6 +67,7 @@ export async function createXuanshuServer({
   dev = false,
   webDistDir,
   enableScheduler = false,
+  autoStartHorosa = enableScheduler,
   env = process.env,
   homedirPath,
   realHome,
@@ -83,7 +85,7 @@ export async function createXuanshuServer({
   // 3. 幂等初始化 SQLite
   const dbPath = join(dataDir, 'xuanshu.db')
   const dbHandle = openXuanshuDb({ dbPath })
-  const handleApi = createApiRouter({ db: dbHandle.db, dataDir, horosaPort })
+  const handleApi = createApiRouter({ db: dbHandle.db, dataDir, horosaPort, autoStartHorosa })
 
   // 4. 启动补课（仅在生产/CLI 模式默认开启，避免测试意外触发外网调用）
   if (enableScheduler) {
@@ -185,6 +187,7 @@ export async function createXuanshuServer({
     async close() {
       if (closed) return
       closed = true
+      stopAllManagedHorosa()
       await new Promise((resolveClose) => server.close(() => resolveClose()))
       dbHandle.close()
     },

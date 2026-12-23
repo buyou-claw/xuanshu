@@ -21,6 +21,7 @@ export function TodayPage() {
     mode,
     setMode,
     bazi,
+    recastBazi,
     coldStartSkipped,
     skipColdStart,
     touchEntries,
@@ -134,6 +135,45 @@ export function TodayPage() {
                   先跳过，直接去问事
                 </Button>
               </div>
+            </div>
+          </Card>
+        ) : bazi.established && bazi.pillarsReady === false ? (
+          <Card className="border-[var(--xs-warning-border)] bg-[var(--xs-warning-bg)]/45 p-4 lg:p-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1 min-w-0 max-w-[600px]">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Badge tone="warning">出生信息已存 · 待出盘</Badge>
+                <span className="text-[13px] font-medium text-[var(--xs-text-primary)]">
+                  {bazi.gender} · {bazi.birthDate} {bazi.birthTime}（{bazi.city}）
+                </span>
+              </div>
+              <p className="text-[12.5px] text-[var(--xs-text-secondary)]">
+                {bazi.horosaNote || '玄学底座尚未启动，所以还没算出四柱与真太阳时。点击右侧即可自动启动本地底座并完成出盘。'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={async () => {
+                  pushToast({ tone: 'info', title: '正在启动玄学底座并出盘…', description: '首次启动可能需要 10–30 秒，请稍候。' })
+                  try {
+                    const res: any = await recastBazi()
+                    pushToast({
+                      tone: res?.horosaUsed ? 'success' : 'warning',
+                      title: res?.horosaUsed ? '命盘已生成' : '仍未完成出盘',
+                      description: res?.message || '已更新四柱与真太阳时。',
+                    })
+                  } catch (err) {
+                    pushToast({ tone: 'danger', title: '出盘失败', description: err instanceof Error ? err.message : String(err) })
+                  }
+                }}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                立即出盘
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setOverlays((p) => ({ ...p, mingpanOpen: true }))}>
+                查看详情
+              </Button>
             </div>
           </Card>
         ) : (
