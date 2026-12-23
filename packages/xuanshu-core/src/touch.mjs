@@ -206,8 +206,8 @@ export async function generateTouchEntry({ db, dataDir, kind, targetDate, isCatc
             systemPrompt: '基于今日黄历流日骨架，写一段 60 字以内的「今天注意什么」克制实用提示，不夸大、不吓人、直接给建议。',
             messages: [{ role: 'user', content: JSON.stringify(skeleton) }],
             stream: false,
-            timeoutMs: 15_000,
-            maxTokens: 180,
+            timeoutMs: 25_000,
+            maxTokens: 1024,
             sessionId: `touch-${kind}-${targetDate}`,
           })
           aiNote = res.text.trim()

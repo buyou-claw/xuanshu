@@ -299,8 +299,8 @@ export async function refreshDigao({ db, dataDir, puStore, recipeList = [], useA
           systemPrompt: '你是个人底稿提炼助手。请基于提供的事实材料，输出一段 80 字以内、朴实客观的「最近在做什么」总结，不编造、不加套话。',
           messages: [{ role: 'user', content: segments.map((s) => `[${s.source}] ${s.text}`).join('\n') }],
           stream: false,
-          timeoutMs: 12_000,
-          maxTokens: 200,
+          timeoutMs: 25_000,
+          maxTokens: 1024,
           sessionId: `digao-${updatedAt.slice(0, 10)}`,
         })
         if (res.text.trim()) {

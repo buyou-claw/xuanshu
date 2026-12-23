@@ -27,8 +27,8 @@ export async function planSediment({ db, dataDir, puStore, sessionId, targetSlug
         systemPrompt: '请从以下问事记录中提炼 2-4 条适合长期沉淀到个人谱的简洁 Markdown 要点（只输出新增段落本身，不加寒暄）。',
         messages: [{ role: 'user', content: `目标谱：${pu.title}\n\n${transcript}` }],
         stream: false,
-        timeoutMs: 15_000,
-        maxTokens: 400,
+        timeoutMs: 25_000,
+        maxTokens: 1200,
         sessionId: `sediment-${sessionId}`,
       })
       if (res.text.trim()) {

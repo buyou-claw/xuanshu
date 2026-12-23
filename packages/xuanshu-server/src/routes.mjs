@@ -289,8 +289,8 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
               systemPrompt: '用 1-2 句朴实中文概括这段个人谱的核心事实（不超过 90 字）。',
               messages: [{ role: 'user', content: rawBody.slice(0, 2500) }],
               stream: false,
-              timeoutMs: 12_000,
-              maxTokens: 160,
+              timeoutMs: 25_000,
+              maxTokens: 1024,
               sessionId: 'xuanshu-pu-summary',
             })
             if (resChat.text.trim()) candidate = resChat.text.trim()
