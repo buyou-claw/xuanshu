@@ -9,3 +9,6 @@ packages:
 allowBuilds:
   esbuild: true
   electron: true
+
+minimumReleaseAgeExclude:
+  - lucide-react@1.96.0

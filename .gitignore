@@ -31,3 +31,5 @@ Thumbs.db
 ux-reports/
 # 实操体验评估的独立 home（ADR-0017：虚构测试数据，不入库）
 .experience-home/
+# 玄枢 v2 开发期隔离 home（不入库）
+.xuanshu-dev/

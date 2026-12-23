@@ -31,7 +31,11 @@
     "test:watch": "vitest",
     "cleanup:worktrees": "node scripts/cleanup-worktrees.mjs",
     "verify:all": "node ./node_modules/typescript/bin/tsc --noEmit -p packages/xuanshu-client/tsconfig.json && node scripts/build-client.mjs --check && node scripts/check-test-inventory.mjs && node scripts/check-doc-numbers.mjs",
-    "verify:live": "node scripts/verify-live.mjs"
+    "verify:live": "node scripts/verify-live.mjs",
+    "dev:v2": "node scripts/dev-v2.mjs",
+    "build:v2": "pnpm --filter @xuanshu/web run build",
+    "typecheck:v2": "pnpm --filter @xuanshu/web run typecheck",
+    "test:v2": "vitest run --config vitest.v2.config.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-native-command": "0.2.0-rc.2",

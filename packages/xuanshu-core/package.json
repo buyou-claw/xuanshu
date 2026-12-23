@@ -1,0 +1,20 @@
+{
+  "name": "@xuanshu/core",
+  "version": "2.0.0-alpha.1",
+  "private": true,
+  "description": "玄枢 v2 纯领域核（home 隔离、node:sqlite 存储、原子写与共享常量）",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./home": "./src/home.mjs",
+    "./db": "./src/db.mjs",
+    "./atomic": "./src/atomic.mjs",
+    "./constants": "./src/constants.mjs"
+  },
+  "scripts": {
+    "test": "vitest run"
+  }
+}
