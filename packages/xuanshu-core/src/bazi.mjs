@@ -117,29 +117,282 @@ function extractTrueSolarFromText(text) {
   return match ? `${match[1]} ${match[2]}` : null
 }
 
-function parseExportTablePillars(exportText) {
-  if (typeof exportText !== 'string' || !exportText) return null
-  const rows = {}
-  for (const line of exportText.split(/\r?\n/)) {
-    const m = /^\|\s*(年柱|月柱|日柱|时柱)\s*\|\s*([甲乙丙丁戊己庚辛壬癸][子丑寅卯辰巳午未申酉戌亥])\s*\|\s*([^|]*)\|\s*([^|]*)\|\s*([^|]*)/.exec(line.trim())
-    if (!m) continue
-    const slot = { 年柱: 'year', 月柱: 'month', 日柱: 'day', 时柱: 'hour' }[m[1]]
-    rows[slot] = {
-      ganzi: m[2].trim(),
-      hiddenStems: m[3].trim(),
-      tenGod: m[4].trim(),
-      nayin: m[5].trim(),
+function splitSections(exportText) {
+  const sections = {}
+  let current = '_head'
+  sections[current] = []
+  for (const line of String(exportText || '').split(/\r?\n/)) {
+    const m = /^\[([^\]]+)\]\s*$/.exec(line.trim())
+    if (m) {
+      current = m[1].trim()
+      if (!sections[current]) sections[current] = []
+      continue
+    }
+    sections[current].push(line)
+  }
+  return sections
+}
+
+function parseMarkdownTable(lines) {
+  const rows = []
+  for (const raw of lines || []) {
+    const line = raw.trim()
+    if (!line.startsWith('|')) continue
+    const cells = line.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim())
+    if (cells.length === 0) continue
+    if (cells.every((c) => /^[-:\s]+$/.test(c))) continue
+    rows.push(cells)
+  }
+  return rows.length > 1 ? { header: rows[0], rows: rows.slice(1) } : { header: [], rows: [] }
+}
+
+/**
+ * 解析 horosa-skill v0.57.0+ 的 export_snapshot.export_text 为完整结构化命盘对象。
+ */
+export function parseHorosaBaziExport(exportText) {
+  if (typeof exportText !== 'string' || !exportText.trim()) return null
+  const sec = splitSections(exportText)
+
+  // 1. 起盘信息
+  const meta = {}
+  for (const line of sec['起盘信息'] || []) {
+    const t = line.trim()
+    if (/^命造[：:]/.test(t)) meta.mingzao = t.replace(/^命造[：:]\s*/, '')
+    else if (/^农历[：:]/.test(t)) meta.lunar = t.replace(/^农历[：:]\s*/, '')
+    else if (/^生肖[：:]/.test(t)) meta.zodiac = t.replace(/^生肖[：:]\s*/, '')
+    else if (/^时间基准[：:]/.test(t)) meta.timeBasis = t.replace(/^时间基准[：:]\s*/, '')
+    else if (/^交节比较[：:]/.test(t)) meta.jieqiRule = t.replace(/^交节比较[：:]\s*/, '')
+    else if (t.includes('调候：') || t.includes('调候:')) {
+      const [termPart, thPart] = t.split(/[；;]\s*/)
+      if (termPart) meta.solarTerm = termPart.trim()
+      if (thPart) meta.tiaohou = thPart.replace(/^调候[：:]\s*/, '').trim()
     }
   }
-  if (!rows.year || !rows.month || !rows.day || !rows.hour) return null
+
+  const allLines = String(exportText || '').split(/\r?\n/)
+
+  // 2. 四柱与三元（无 [四柱与三元] 标题时回落全文扫表）
+  const pillarLines = sec['四柱与三元']?.length ? sec['四柱与三元'] : allLines
+  const pillarTable = parseMarkdownTable(pillarLines)
+  const slotMap = { 年柱: 'year', 月柱: 'month', 日柱: 'day', 时柱: 'hour' }
+  const pillars = {}
+  const pillarMeta = {}
+  for (const cells of pillarTable.rows) {
+    const slot = slotMap[cells[0]]
+    if (!slot || !GANZI_RE.test(cells[1] || '')) continue
+    pillars[slot] = cells[1]
+    pillarMeta[slot] = {
+      hiddenStems: cells[2] || '',
+      tenGod: cells[3] || '',
+      nayin: cells[4] || '',
+      nayinPhase: cells[5] || '',
+      xingyun: cells[6] || '',
+      zizuo: cells[7] || '',
+      kongwang: cells[8] || '',
+    }
+  }
+  if (!pillars.year || !pillars.month || !pillars.day || !pillars.hour) return null
+
+  const sanyuan = {}
+  for (const line of sec['四柱与三元'] || []) {
+    const t = line.trim()
+    if (/^胎元[：:]/.test(t)) sanyuan.taiyuan = t.replace(/^胎元[：:]\s*/, '')
+    else if (/^命宫[：:]/.test(t)) sanyuan.minggong = t.replace(/^命宫[：:]\s*/, '')
+    else if (/^身宫[：:]/.test(t)) sanyuan.shengong = t.replace(/^身宫[：:]\s*/, '')
+    else if (/^十二串宫[：:]/.test(t)) sanyuan.shierChuangong = t.replace(/^十二串宫[：:]\s*/, '')
+  }
+
+  // 3. 神煞
+  const shensha = { tianyiRule: '', byPillar: {} }
+  const ssSlotMap = { 年柱: 'year', 月柱: 'month', 日柱: 'day', 时柱: 'hour', 胎元: 'taiyuan', 命宫: 'minggong', 身宫: 'shengong' }
+  for (const line of sec['神煞（四柱与三元）'] || []) {
+    const t = line.trim()
+    if (/^天医口径[：:]/.test(t)) {
+      shensha.tianyiRule = t.replace(/^天医口径[：:]\s*/, '')
+      continue
+    }
+    const m = /^(年柱|月柱|日柱|时柱|胎元|命宫|身宫)[：:]\s*(.+)$/.exec(t)
+    if (!m) continue
+    const key = ssSlotMap[m[1]]
+    const all = []
+    for (const part of m[2].split(/[；;]/)) {
+      const eq = part.indexOf('=')
+      if (eq === -1) continue
+      const scope = part.slice(0, eq).trim()
+      const val = part.slice(eq + 1).trim()
+      if (!val || val === '无') continue
+      for (const name of val.split(/[、,]/)) {
+        const clean = name.trim()
+        if (clean && clean !== '无') all.push({ name: clean, scope })
+      }
+    }
+    shensha.byPillar[key] = all
+  }
+
+  // 4. 五行力量
+  const elLines = sec['五行力量']?.length ? sec['五行力量'] : allLines
+  const elTable = parseMarkdownTable(elLines)
+  const elements = {
+    items: elTable.rows
+      .map((c) => ({ element: c[0], pct: Number(String(c[1] || '').replace('%', '')) || 0, label: c[1] || '0%' }))
+      .filter((x) => ['木', '火', '土', '金', '水'].includes(x.element)),
+    strongest: '',
+    weakest: '',
+    strengthLine: '',
+    threeDimLine: '',
+    threeDimDetails: [],
+  }
+  for (const line of elLines) {
+    const t = line.trim()
+    if (/^最旺[：:]/.test(t)) {
+      const sm = /最旺[：:]\s*([^\s　]+)/.exec(t)
+      const wm = /最弱[：:]\s*([^\s　]+)/.exec(t)
+      if (sm) elements.strongest = sm[1]
+      if (wm) elements.weakest = wm[1]
+    } else if (/^日主/.test(t)) {
+      elements.strengthLine = t
+    } else if (/^三维分列[：:]/.test(t)) {
+      elements.threeDimLine = t.replace(/^三维分列[：:]\s*/, '')
+    } else if (/^·\s*/.test(t)) {
+      elements.threeDimDetails.push(t.replace(/^·\s*/, ''))
+    }
+  }
+
+  // 5. 格局·用神
+  const gjLines = sec['格局·用神']?.length ? sec['格局·用神'] : allLines
+  const gjTable = parseMarkdownTable(gjLines)
+  const geju = {
+    pattern: '',
+    outcome: '',
+    schools: gjTable.rows.map((c) => ({
+      name: c[0] || '',
+      favor: c[1] || '—',
+      avoid: c[2] || '—',
+      note: c[3] || '',
+    })),
+    variants: [],
+    misc: [],
+  }
+  let gjMode = ''
+  for (const line of gjLines) {
+    const t = line.trim()
+    if (/^格局[：:]/.test(t)) geju.pattern = t.replace(/^格局[：:]\s*/, '')
+    else if (/^成败[：:]/.test(t)) geju.outcome = t.replace(/^成败[：:]\s*/, '')
+    else if (/^疑似变格/.test(t)) gjMode = 'variant'
+    else if (/^杂格/.test(t)) gjMode = 'misc'
+    else if (/^·\s*/.test(t)) {
+      const item = t.replace(/^·\s*/, '')
+      if (gjMode === 'variant') geju.variants.push(item)
+      else if (gjMode === 'misc') geju.misc.push(item)
+    }
+  }
+
+  // 6. 盲派结构 / 月令司令 / 干支合冲 / 卦释
+  const mpLines = sec['盲派结构'] || []
+  const mangpai = { binzhu: '', routes: [], feishen: '' }
+  for (const line of mpLines) {
+    const t = line.trim()
+    if (/^宾主[：:]/.test(t)) mangpai.binzhu = t.replace(/^宾主[：:]\s*/, '')
+    else if (/^废神[：:]/.test(t)) mangpai.feishen = t.replace(/^废神[：:]\s*/, '')
+    else if (/^·\s*/.test(t)) mangpai.routes.push(t.replace(/^·\s*/, ''))
+  }
+
+  const slLines = sec['月令司令（分野）'] || []
+  const siling = {
+    version: (slLines.find((l) => /^版本[：:]/.test(l.trim())) || '').trim().replace(/^版本[：:]\s*/, ''),
+    summary: (slLines.find((l) => /当令/.test(l)) || '').trim(),
+    rotation: (slLines.find((l) => /^轮值[：:]/.test(l.trim())) || '').trim().replace(/^轮值[：:]\s*/, ''),
+  }
+
+  const relations = (sec['干支合冲'] || [])
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((t) => {
+      const idx = t.indexOf('：') !== -1 ? t.indexOf('：') : t.indexOf(':')
+      return idx > 0 ? { kind: t.slice(0, idx).trim(), detail: t.slice(idx + 1).trim() } : null
+    })
+    .filter(Boolean)
+
+  const guashi = (sec['卦释'] || [])
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((t) => {
+      const idx = t.indexOf(':') !== -1 ? t.indexOf(':') : t.indexOf('：')
+      if (idx <= 0) return null
+      const label = t.slice(0, idx).trim()
+      const rest = t.slice(idx + 1).trim()
+      const ben = /本卦\s*([^·]+)/.exec(rest)?.[1]?.trim() || ''
+      const hu = /互卦\s*([^·]+)/.exec(rest)?.[1]?.trim() || ''
+      const pangtong = /旁通\s*([^·]+)/.exec(rest)?.[1]?.trim() || ''
+      return { label, ben, hu, pangtong }
+    })
+    .filter(Boolean)
+
+  // 7. 大运 + 逐年小运/流年
+  const dyLines = sec['大运'] || []
+  const startInfo = (dyLines.find((l) => /^起运[：:]/.test(l.trim())) || '').trim().replace(/^起运[：:]\s*/, '')
+  const xiaoyunIdx = dyLines.findIndex((l) => /^小运/.test(l.trim()))
+  const dyStepTable = parseMarkdownTable(xiaoyunIdx >= 0 ? dyLines.slice(0, xiaoyunIdx) : dyLines)
+  const xiaoyunTable = parseMarkdownTable(xiaoyunIdx >= 0 ? dyLines.slice(xiaoyunIdx) : [])
+  const xiaoyunByYear = new Map()
+  for (const c of xiaoyunTable.rows) {
+    const yr = Number(c[0])
+    if (Number.isFinite(yr)) {
+      xiaoyunByYear.set(yr, { year: yr, age: Number(c[1]) || 0, xiaoyun: c[2] || '', gz: c[3] || '' })
+    }
+  }
+
+  // 解析 [流年行运概略] 里的十年流年列表
+  const overviewRows = parseMarkdownTable(sec['流年行运概略']).rows
+  const overviewByGzYear = new Map()
+  for (const c of overviewRows) {
+    const startYear = Number(c[1])
+    const startAge = parseInt(c[2] || '', 10) || 0
+    const gz = (c[3] || '').trim()
+    const pairs = String(c[4] || '')
+      .split(/\s+/)
+      .map((token) => {
+        const m = /^(\d{4})-([甲乙丙丁戊己庚辛壬癸][子丑寅卯辰巳午未申酉戌亥])$/.exec(token)
+        if (!m) return null
+        const yr = Number(m[1])
+        const xy = xiaoyunByYear.get(yr)
+        return { year: yr, age: xy?.age ?? (startAge + (yr - startYear)), gz: m[2], xiaoyun: xy?.xiaoyun || '' }
+      })
+      .filter(Boolean)
+    overviewByGzYear.set(`${startYear}-${gz}`, { startAge, years: pairs })
+  }
+
+  const steps = []
+  for (const c of dyStepTable.rows) {
+    const order = c[0] || ''
+    const startYear = Number(c[1])
+    const gz = (c[2] || '').trim()
+    if (!Number.isFinite(startYear) || !GANZI_RE.test(gz)) continue
+    const ov = overviewByGzYear.get(`${startYear}-${gz}`)
+    steps.push({
+      order,
+      startYear,
+      endYear: ov?.years?.length ? ov.years[ov.years.length - 1].year : startYear + 9,
+      startAge: ov?.startAge ?? (xiaoyunByYear.get(startYear)?.age || 0),
+      gz,
+      years: ov?.years || [],
+    })
+  }
+
   return {
-    pillars: { year: rows.year.ganzi, month: rows.month.ganzi, day: rows.day.ganzi, hour: rows.hour.ganzi },
-    pillarMeta: {
-      year: { tenGod: rows.year.tenGod, hiddenStems: rows.year.hiddenStems, nayin: rows.year.nayin },
-      month: { tenGod: rows.month.tenGod, hiddenStems: rows.month.hiddenStems, nayin: rows.month.nayin },
-      day: { tenGod: rows.day.tenGod, hiddenStems: rows.day.hiddenStems, nayin: rows.day.nayin },
-      hour: { tenGod: rows.hour.tenGod, hiddenStems: rows.hour.hiddenStems, nayin: rows.hour.nayin },
-    },
+    meta,
+    pillars,
+    pillarMeta,
+    sanyuan,
+    shensha,
+    elements,
+    geju,
+    mangpai,
+    siling,
+    relations,
+    guashi,
+    dayun: { startInfo, steps },
+    trueSolar: extractTrueSolarFromText(exportText),
   }
 }
 
@@ -168,20 +421,20 @@ export function parseHorosaBaziEnvelope(envelope) {
       ? envelope.data.export_snapshot.export_text
       : (typeof envelope.data?.snapshot_text === 'string' ? envelope.data.snapshot_text : '')
 
-  // v0.57.0+ 默认返回 export_snapshot.export_text（含四柱、藏干、十神、纳音、格局）
-  const fromExport = parseExportTablePillars(exportText)
-  if (fromExport) {
-    const patternMatch = /^格局[：:]\s*([^\n（(]+)/m.exec(exportText)
-    const dmMatch = /^(日主[^\n]+)/m.exec(exportText)
+  // v0.57.0+ 默认返回 export_snapshot.export_text（完整 11 段）
+  const detail = parseHorosaBaziExport(exportText)
+  if (detail) {
+    const shortPattern = detail.geju.pattern.split(/[（(]/)[0].trim()
     return {
       ok: true,
       phase: 'ok',
       version: envelope.version || null,
-      pillars: fromExport.pillars,
-      pillarMeta: fromExport.pillarMeta,
-      pattern: patternMatch ? patternMatch[1].trim() : undefined,
-      dayMasterDesc: dmMatch ? dmMatch[1].trim() : undefined,
-      trueSolar: extractTrueSolarFromText(exportText),
+      pillars: detail.pillars,
+      pillarMeta: detail.pillarMeta,
+      pattern: shortPattern || undefined,
+      dayMasterDesc: detail.elements.strengthLine || undefined,
+      trueSolar: detail.trueSolar,
+      detail,
       snapshotText: exportText || undefined,
     }
   }
@@ -298,6 +551,7 @@ export async function castOrSaveBazi(dataDir, input, { horosaPort, autoStart = f
           pillarMeta: parsed.pillarMeta,
           pattern: parsed.pattern,
           dayMasterDesc: parsed.dayMasterDesc,
+          detail: parsed.detail,
           basis: {
             clock: time.slice(0, 5),
             trueSolar: parsed.trueSolar || undefined,

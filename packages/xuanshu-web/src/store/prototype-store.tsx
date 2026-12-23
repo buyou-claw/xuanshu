@@ -100,6 +100,10 @@ function mapBaziFromApi(res: any): BaziSnapshot {
       tenGod: pillarsReady ? (m?.tenGod || '已出盘') : '待出盘',
       hiddenStems: m?.hiddenStems || '',
       nayin: m?.nayin || '',
+      nayinPhase: m?.nayinPhase || '',
+      xingyun: m?.xingyun || '',
+      zizuo: m?.zizuo || '',
+      kongwang: m?.kongwang || '',
     }
   }
   let clockDeltaMinutes = 0
@@ -120,6 +124,7 @@ function mapBaziFromApi(res: any): BaziSnapshot {
     pillarsReady,
     horosaVersion: s.horosa?.version || undefined,
     horosaNote: s.horosa?.note || undefined,
+    detail: s.detail || undefined,
     nameLabel: '本人命盘',
     gender: s.birth?.gender === '女' ? '女' : '男',
     birthDate: s.birth?.date || '',

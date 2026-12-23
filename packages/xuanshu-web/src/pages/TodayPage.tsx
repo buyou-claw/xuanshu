@@ -3,7 +3,6 @@ import {
   ChevronRight,
   Compass,
   MoonStar,
-  RefreshCw,
   Send,
   Sparkles,
   SunMedium,
@@ -12,6 +11,7 @@ import { api } from '../lib/api'
 import { usePrototype } from '../store/prototype-store'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
+import { MingpanBoard } from '../components/MingpanBoard'
 import { Badge, Banner, Button, Card, EmptyState, Skeleton, Textarea, cn } from '../components/ui/primitives'
 
 /**
@@ -178,90 +178,28 @@ export function TodayPage() {
             </div>
           </Card>
         ) : (
-          <Card className="border-[var(--xs-baseplate-border)] bg-[var(--xs-bg-surface)] p-5 space-y-4 shadow-[var(--xs-shadow-sm)]">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2 flex-wrap">
-                <Badge tone="baseplate">先天命盘 · 只读</Badge>
-                <span className="text-[14px] font-semibold text-[var(--xs-text-primary)]">
-                  日主 {bazi.dayMaster}
-                </span>
-                <span className="text-[var(--xs-border-strong)]">·</span>
-                <span className="text-[13.5px] font-medium text-[var(--xs-baseplate-fg)]">
-                  {bazi.pattern}
-                </span>
-                {bazi.horosaVersion && (
-                  <Badge tone="neutral">底座 v{bazi.horosaVersion}</Badge>
-                )}
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={async () => {
-                    pushToast({ tone: 'info', title: '正在重新出盘…' })
-                    try {
-                      const res: any = await recastBazi()
-                      pushToast({
-                        tone: res?.horosaUsed ? 'success' : 'warning',
-                        title: res?.horosaUsed ? '已更新命盘' : '未完成出盘',
-                        description: res?.message,
-                      })
-                    } catch (err) {
-                      pushToast({ tone: 'danger', title: '出盘失败', description: err instanceof Error ? err.message : String(err) })
-                    }
-                  }}
-                >
-                  <RefreshCw className="h-3 w-3" />
-                  重新出盘
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => navigate('/archive/mingpan')}
-                >
-                  完整档案
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            </div>
-
-            {/* 四柱直显（不再折叠隐藏） */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {bazi.pillars.map((pillar) => (
-                <div
-                  key={pillar.label}
-                  className="rounded-[12px] border border-[var(--xs-baseplate-border)] bg-[var(--xs-baseplate-bg)]/55 px-3 py-3.5 text-center space-y-1"
-                >
-                  <div className="text-[11.5px] font-medium text-[var(--xs-text-tertiary)]">{pillar.label}</div>
-                  <div className="font-serif-xs text-[28px] font-semibold leading-tight tracking-wider text-[var(--xs-text-primary)]">
-                    <div>{pillar.stem}</div>
-                    <div>{pillar.branch}</div>
-                  </div>
-                  <div className="pt-0.5 text-[12px] font-medium text-[var(--xs-baseplate-fg)]">{pillar.tenGod}</div>
-                  {pillar.hiddenStems && (
-                    <div className="text-[11px] text-[var(--xs-text-secondary)]">{pillar.hiddenStems}</div>
-                  )}
-                  {pillar.nayin && (
-                    <div className="text-[10.5px] text-[var(--xs-text-muted)]">{pillar.nayin}</div>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            {/* 核心口径与强弱摘要 */}
-            <div className="rounded-[10px] border border-[var(--xs-border)] bg-[var(--xs-bg-readonly)] px-4 py-2.5 flex flex-col gap-1.5 text-[12.5px]">
-              <div className="text-[var(--xs-text-primary)] font-medium">{bazi.dayMasterDesc}</div>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[var(--xs-text-secondary)] tabular-nums">
-                <span>{bazi.gender}命 · {bazi.city}（{bazi.longitude.toFixed(2)}°E, {bazi.latitude.toFixed(2)}°N）</span>
-                <span>钟表时：{bazi.birthDate} {bazi.birthTime}</span>
-                <span>
-                  真太阳时：<strong className="font-medium text-[var(--xs-text-primary)]">{bazi.trueSolarTime}</strong>
-                  （差 {bazi.clockDeltaMinutes >= 0 ? `+${bazi.clockDeltaMinutes}` : bazi.clockDeltaMinutes} 分钟）
-                </span>
-                <span>{bazi.timeAlg}</span>
-              </div>
-            </div>
-          </Card>
+          <MingpanBoard
+            bazi={bazi}
+            compact
+            onRecast={async () => {
+              pushToast({ tone: 'info', title: '正在重新出盘…' })
+              try {
+                const res: any = await recastBazi()
+                pushToast({
+                  tone: res?.horosaUsed ? 'success' : 'warning',
+                  title: res?.horosaUsed ? '已更新命盘' : '未完成出盘',
+                  description: res?.message,
+                })
+              } catch (err) {
+                pushToast({ tone: 'danger', title: '出盘失败', description: err instanceof Error ? err.message : String(err) })
+              }
+            }}
+            onAskWithContext={(prompt) => {
+              createSessionFromPrompt(prompt)
+              navigate('/consult')
+            }}
+            onOpenArchive={() => navigate('/archive/mingpan')}
+          />
         )}
 
         {/* 一句开问 */}

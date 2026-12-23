@@ -17,6 +17,7 @@ import { usePrototype } from '../store/prototype-store'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
 import type { ArchiveTab } from '../types/prototype'
+import { MingpanBoard } from '../components/MingpanBoard'
 import {
   Badge,
   Banner,
@@ -55,6 +56,7 @@ export function ArchivePage() {
     deleteShiji,
     restoreShiji,
     setOverlays,
+    createSessionFromPrompt,
   } = usePrototype()
   const { pushToast } = useToast()
 
@@ -476,48 +478,27 @@ export function ArchivePage() {
               />
             ) : (
               <>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-                  {bazi.pillars.map((pillar) => (
-                    <Card
-                      key={pillar.label}
-                      className="border-[var(--xs-baseplate-border)] bg-[var(--xs-baseplate-bg)]/50 p-5 text-center space-y-2"
-                    >
-                      <div className="text-[12px] font-medium text-[var(--xs-text-tertiary)]">{pillar.label}</div>
-                      <div className="font-serif-xs text-[34px] font-semibold leading-tight tracking-wider text-[var(--xs-text-primary)]">
-                        <div>{pillar.stem}</div>
-                        <div>{pillar.branch}</div>
-                      </div>
-                      <div className="text-[12.5px] font-medium text-[var(--xs-baseplate-fg)]">{pillar.tenGod}</div>
-                      <div className="text-[11.5px] text-[var(--xs-text-secondary)]">{pillar.hiddenStems}</div>
-                      <div className="text-[11px] text-[var(--xs-text-muted)]">{pillar.nayin}</div>
-                    </Card>
-                  ))}
-                </div>
-
-                <Card className="p-5 space-y-3 bg-[var(--xs-bg-readonly)]">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[13.5px]">
-                    <div className="flex justify-between gap-2 py-1 border-b border-[var(--xs-border)]">
-                      <span className="text-[var(--xs-text-tertiary)]">日主与格局</span>
-                      <span className="font-medium">{bazi.dayMaster} · {bazi.pattern}</span>
-                    </div>
-                    <div className="flex justify-between gap-2 py-1 border-b border-[var(--xs-border)]">
-                      <span className="text-[var(--xs-text-tertiary)]">当前大运 / 流年</span>
-                      <span className="font-medium">{bazi.currentDayun} · {bazi.currentLiunian}</span>
-                    </div>
-                    <div className="flex justify-between gap-2 py-1 border-b border-[var(--xs-border)]">
-                      <span className="text-[var(--xs-text-tertiary)]">钟表时间</span>
-                      <span className="font-medium tabular-nums">{bazi.birthDate} {bazi.birthTime}</span>
-                    </div>
-                    <div className="flex justify-between gap-2 py-1 border-b border-[var(--xs-border)]">
-                      <span className="text-[var(--xs-text-tertiary)]">真太阳时</span>
-                      <span className="font-medium tabular-nums">{bazi.trueSolarTime}（差 +{bazi.clockDeltaMinutes} 分钟）</span>
-                    </div>
-                  </div>
-                  <p className="text-[13.5px] leading-relaxed text-[var(--xs-text-secondary)]">
-                    {bazi.dayMasterDesc}
-                  </p>
-                </Card>
-
+                <MingpanBoard
+                  bazi={bazi}
+                  onRecast={async () => {
+                    pushToast({ tone: 'info', title: '正在启动玄学底座并出盘…', description: '首次启动可能需要 10–30 秒。' })
+                    try {
+                      const res: any = await recastBazi()
+                      pushToast({
+                        tone: res?.horosaUsed ? 'success' : 'warning',
+                        title: res?.horosaUsed ? '命盘已生成' : '仍未完成出盘',
+                        description: res?.message || '已更新四柱与真太阳时。',
+                      })
+                    } catch (err) {
+                      pushToast({ tone: 'danger', title: '出盘失败', description: err instanceof Error ? err.message : String(err) })
+                    }
+                  }}
+                  onAskWithContext={(prompt) => {
+                    createSessionFromPrompt(prompt)
+                    navigate('/consult')
+                  }}
+                  onRelog={() => setConfirmRelogOpen(true)}
+                />
                 <Banner tone="readonly" title="双时口径说明">
                   出生地点：{bazi.city}（{bazi.longitude}°E, {bazi.latitude}°N），时区 {bazi.timezone}，计算口径：{bazi.timeAlg}。录入层不做手动换算，以玄学底座返回的真太阳时为准。
                 </Banner>

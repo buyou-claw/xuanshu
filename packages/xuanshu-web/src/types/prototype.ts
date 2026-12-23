@@ -17,6 +17,79 @@ export interface BaziPillar {
   tenGod: string
   hiddenStems: string
   nayin: string
+  nayinPhase?: string
+  xingyun?: string
+  zizuo?: string
+  kongwang?: string
+}
+
+export interface BaziDayunYear {
+  year: number
+  age: number
+  gz: string
+  xiaoyun: string
+}
+
+export interface BaziDayunStep {
+  order: string
+  startYear: number
+  endYear: number
+  startAge: number
+  gz: string
+  years: BaziDayunYear[]
+}
+
+export interface BaziDetail {
+  meta: {
+    mingzao?: string
+    lunar?: string
+    zodiac?: string
+    solarTerm?: string
+    tiaohou?: string
+    timeBasis?: string
+    jieqiRule?: string
+  }
+  sanyuan: {
+    taiyuan?: string
+    minggong?: string
+    shengong?: string
+    shierChuangong?: string
+  }
+  shensha: {
+    tianyiRule: string
+    byPillar: Record<string, Array<{ name: string; scope: string }>>
+  }
+  elements: {
+    items: Array<{ element: string; pct: number; label: string }>
+    strongest: string
+    weakest: string
+    strengthLine: string
+    threeDimLine: string
+    threeDimDetails: string[]
+  }
+  geju: {
+    pattern: string
+    outcome: string
+    schools: Array<{ name: string; favor: string; avoid: string; note: string }>
+    variants: string[]
+    misc: string[]
+  }
+  mangpai: {
+    binzhu: string
+    routes: string[]
+    feishen: string
+  }
+  siling: {
+    version: string
+    summary: string
+    rotation: string
+  }
+  relations: Array<{ kind: string; detail: string }>
+  guashi: Array<{ label: string; ben: string; hu: string; pangtong: string }>
+  dayun: {
+    startInfo: string
+    steps: BaziDayunStep[]
+  }
 }
 
 export interface BaziSnapshot {
@@ -24,6 +97,7 @@ export interface BaziSnapshot {
   pillarsReady?: boolean
   horosaVersion?: string
   horosaNote?: string
+  detail?: BaziDetail
   nameLabel: string
   gender: '男' | '女'
   birthDate: string

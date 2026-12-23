@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildHorosaBaziArgs,
   parseHorosaBaziEnvelope,
+  parseHorosaBaziExport,
   toHorosaLat,
   toHorosaLon,
   toUtcOffset,
@@ -78,14 +79,85 @@ describe('xuanshu-core · 八字排盘契约转换与信封解析', () => {
     expect(parsed.ok).toBe(true)
     expect(parsed.version).toBe('0.57.0')
     expect(parsed.pillars).toEqual({ year: '甲戌', month: '己巳', day: '甲辰', hour: '己巳' })
-    expect(parsed.pillarMeta.year).toEqual({
+    expect(parsed.pillarMeta.year).toMatchObject({
       hiddenStems: '戊才、辛官、丁伤',
       tenGod: '比·才',
       nayin: '山头火',
+      nayinPhase: '墓',
+      xingyun: '养',
+      zizuo: '养',
+      kongwang: '申酉',
     })
     expect(parsed.pattern).toBe('食神格')
     expect(parsed.dayMasterDesc).toContain('身弱')
     expect(parsed.trueSolar).toBe('1994-05-18 09:44:13')
+  })
+
+  it('完整解析 v0.57.0 11 段导出文本中的大运、流年、五行力量、神煞与卦释', () => {
+    const sample = [
+      '[起盘信息]',
+      '命造：乾造',
+      '农历：一九九四年四月初八',
+      '生肖：狗（岁首=立春）',
+      '钟表时间：1994-05-18 09:40:00　真太阳时：1994-05-18 09:44:13',
+      '立夏后第13天； 调候：癸，丁，庚',
+      '[四柱与三元]',
+      '| 柱 | 干支 | 藏干 | 十神 | 纳音 | 纳音长生 | 星运 | 自坐 | 空亡 |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+      '| 年柱 | 甲戌 | 戊才、辛官、丁伤 | 比·才 | 山头火 | 墓 | 养 | 养 | 申酉 |',
+      '| 月柱 | 己巳 | 丙食、庚杀、戊才 | 财·食 | 大林木 | 病 | 病 | 临官 | 戌亥 |',
+      '| 日柱 | 甲辰 | 戊才、乙劫、癸印 | 日元·才 | 覆灯火 | 冠带 | 衰 | 衰 | 寅卯 |',
+      '| 时柱 | 己巳 | 丙食、庚杀、戊才 | 财·食 | 大林木 | 病 | 病 | 临官 | 戌亥 |',
+      '胎元：庚申，干十神:杀，支十神:杀',
+      '[神煞（四柱与三元）]',
+      '年柱：整柱=国印贵人；天干=无；地支=无；太岁=无',
+      '月柱：整柱=文昌贵人、亡神；天干=无；地支=无；太岁=无',
+      '[五行力量]',
+      '| 五行 | 占比 |',
+      '| --- | --- |',
+      '| 木 | 20.7% |',
+      '| 土 | 37.8% |',
+      '最旺：土　最弱：水',
+      '日主木：身弱（同党印比 23.1% · 异党 76.9%）',
+      '三维分列：失令(休)·得地(1根)·得势(1透)',
+      '· 得令：月令休（-10）',
+      '[格局·用神]',
+      '格局：食神格（月令食·本气暗藏）',
+      '成败：成格——相神土透干(己)得力。',
+      '| 流派 | 喜用 | 忌 | 备注 |',
+      '| --- | --- | --- | --- |',
+      '| 扶抑派·身弱 | 水·木 | 火·土·金 | 身弱宜生扶 |',
+      '[干支合冲]',
+      '支冲：辰（日） 戌（年）→辰戌冲',
+      '[卦释]',
+      '年柱 甲戌:本卦 乾为天 · 互卦 乾为天 · 旁通 坤为地',
+      '[大运]',
+      '起运：出生后6年3个月10天起运',
+      '| 步序 | 起运年 | 干支 |',
+      '| --- | --- | --- |',
+      '| 第3步 | 2020 | 壬申 |',
+      '小运（逐年，与流年并列）：',
+      '| 年份 | 虚岁 | 小运 | 流年 |',
+      '| --- | --- | --- | --- |',
+      '| 2026 | 33 | 壬寅 | 丙午 |',
+      '[流年行运概略]',
+      '| 板块 | 起始年 | 起始年龄 | 大运 | 流年 |',
+      '| --- | --- | --- | --- | --- |',
+      '| 板块3 | 2020 | 27岁 | 壬申 | 2020-庚子 2026-丙午 |',
+    ].join('\n')
+    const detail = parseHorosaBaziExport(sample)
+    expect(detail?.meta.lunar).toBe('一九九四年四月初八')
+    expect(detail?.elements.items).toHaveLength(2)
+    expect(detail?.geju.schools[0].name).toBe('扶抑派·身弱')
+    expect(detail?.shensha.byPillar.month.map((x) => x.name)).toEqual(['文昌贵人', '亡神'])
+    expect(detail?.guashi[0].ben).toBe('乾为天')
+    expect(detail?.dayun.steps[0].gz).toBe('壬申')
+    expect(detail?.dayun.steps[0].years.find((y) => y.year === 2026)).toEqual({
+      year: 2026,
+      age: 33,
+      gz: '丙午',
+      xiaoyun: '壬寅',
+    })
   })
 
   it('识别澄清闸拦截，不误报成有效四柱', () => {
