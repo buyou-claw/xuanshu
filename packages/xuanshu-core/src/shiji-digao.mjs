@@ -156,9 +156,9 @@ export function scanProjectsIntoShiji(db) {
       if (existing) {
         db.prepare(`
           UPDATE shiji_entries
-          SET summary = ?, last_active_at = ?, evidence_count = ?, frozen_at = NULL, updated_at = ?
+          SET project_id = ?, summary = ?, last_active_at = ?, evidence_count = ?, frozen_at = NULL, updated_at = ?
           WHERE id = ?
-        `).run(summary, today, evidenceCount, now, existing.id)
+        `).run(proj.id, summary, today, evidenceCount, now, existing.id)
       } else {
         let firstSeen = today
         try { firstSeen = statSync(d.path).birthtime.toISOString().slice(0, 10) } catch { /* ignore */ }

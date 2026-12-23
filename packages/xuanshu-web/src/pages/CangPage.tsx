@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { api } from '../lib/api'
+import { formatLocalTime } from '../lib/format'
 import { usePrototype } from '../store/prototype-store'
 import { useToast } from '../components/ui/ToastProvider'
 import {
@@ -196,7 +197,7 @@ export function CangPage() {
 
                 <div className="pt-2.5 border-t border-[var(--xs-border)] flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] text-[var(--xs-text-tertiary)] tabular-nums">
-                    校验于 {item.verifiedAt}
+                    校验于 {formatLocalTime(item.verifiedAt)}
                   </span>
                   <div className="flex items-center gap-1">
                     <Button

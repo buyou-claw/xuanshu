@@ -14,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { usePrototype } from '../store/prototype-store'
+import { formatLocalTime } from '../lib/format'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
 import type { ArchiveTab } from '../types/prototype'
@@ -307,7 +308,7 @@ export function ArchivePage() {
                           </p>
                           <div className="pt-1 flex items-center justify-between text-[11.5px] text-[var(--xs-text-tertiary)]">
                             <span>来源：{pu.source}</span>
-                            <span className="tabular-nums">{pu.charCount} 字 · {pu.updatedAt}</span>
+                            <span className="tabular-nums">{pu.charCount} 字 · {formatLocalTime(pu.updatedAt)}</span>
                           </div>
                         </Card>
                       ))}
@@ -336,7 +337,7 @@ export function ArchivePage() {
                           </p>
                           <div className="pt-1 flex items-center justify-between text-[11.5px] text-[var(--xs-text-tertiary)]">
                             <span>来源：{pu.source}</span>
-                            <span className="tabular-nums">{pu.charCount} 字 · {pu.updatedAt}</span>
+                            <span className="tabular-nums">{pu.charCount} 字 · {formatLocalTime(pu.updatedAt)}</span>
                           </div>
                         </Card>
                       ))}

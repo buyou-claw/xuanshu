@@ -164,6 +164,13 @@ describe('v2 安全边界与隔离不变量', () => {
     const afterRemove = listShiji(handle.db).find((e) => e.projectName === 'keep-app')
     expect(afterRemove?.frozen).toBe(true)
     expect(afterRemove?.deleted).toBe(false)
+
+    // 重新添加该目录并扫描后，必须重新关联 project_id 并解冻（projectCount = 1）
+    const proj2 = addProject(handle.db, { name: 'ws', path: workspace })
+    scanProjectsIntoShiji(handle.db)
+    const reLinked = handle.db.prepare('SELECT project_id, frozen_at FROM shiji_entries WHERE project_name = ?').get('keep-app')
+    expect(reLinked.project_id).toBe(proj2.id)
+    expect(reLinked.frozen_at).toBeNull()
   })
 
   it('配方导出后挂载列表保留原始大小写显示名称', () => {

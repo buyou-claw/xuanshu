@@ -14,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { api } from '../lib/api'
+import { formatLocalTime } from '../lib/format'
 import { usePrototype } from '../store/prototype-store'
 import { useRouter } from '../router'
 import { useTheme, type ThemePreference } from '../theme'
@@ -345,7 +346,7 @@ function ProviderCard({
             {prov.lastProbe.detail}
             {prov.lastProbe.latencyMs ? `（${prov.lastProbe.latencyMs}ms）` : ''}
           </span>
-          <span className="opacity-80 shrink-0">{prov.lastProbe.at.slice(0, 16).replace('T', ' ')}</span>
+          <span className="opacity-80 shrink-0">{formatLocalTime(prov.lastProbe.at)}</span>
         </div>
       )}
     </Card>
@@ -703,7 +704,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                         </Badge>
                       </div>
                       <div className="mt-0.5 font-mono text-[12px] text-[var(--xs-text-tertiary)] truncate">{dir.path}</div>
-                      <div className="mt-1 text-[11.5px] text-[var(--xs-text-muted)]">最近扫描：{dir.lastScannedAt}</div>
+                      <div className="mt-1 text-[11.5px] text-[var(--xs-text-muted)]">最近扫描：{formatLocalTime(dir.lastScannedAt)}</div>
                     </div>
                     <Button variant="ghost" size="xs" onClick={() => removeScanDir(dir.id)}>
                       <Trash2 className="h-3.5 w-3.5 text-[var(--xs-danger-fg)]" />

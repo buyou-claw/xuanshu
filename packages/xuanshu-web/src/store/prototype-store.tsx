@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api'
+import { formatLocalTime } from '../lib/format'
 import { MOCK_BAZI } from '../data/mock-data'
 import type {
   BaziSnapshot,
@@ -415,7 +416,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       setPus(puRes.pus || [])
       setDigaoSegments(digaoRes.segments || [])
       setDigaoRawMd(digaoRes.rawMarkdown || '')
-      setDigaoUpdatedAt(digaoRes.updatedAt ? String(digaoRes.updatedAt).slice(0, 16).replace('T', ' ') : '尚未生成')
+      setDigaoUpdatedAt(digaoRes.updatedAt ? formatLocalTime(digaoRes.updatedAt) : '尚未生成')
       setShiji(shijiRes.entries || [])
       setScanDirs(scanRes.dirs || [])
       if (excludeRes?.rules) setExcludeRules(excludeRes.rules)
@@ -435,6 +436,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
         unread: s.unread,
         defaultPus: s.checkedPus || [],
         defaultMounts: s.mountedIds || [],
+        turnCount: s.turnCount,
         messages: [],
       }))
       setSessions(list)
@@ -560,7 +562,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       const res: any = await api.refreshDigao()
       setDigaoSegments(res.segments || [])
       setDigaoRawMd(res.rawMarkdown || '')
-      setDigaoUpdatedAt(res.updatedAt ? String(res.updatedAt).slice(0, 16).replace('T', ' ') : '刚刚')
+      setDigaoUpdatedAt(res.updatedAt ? formatLocalTime(res.updatedAt) : '刚刚')
       await refreshDataOverview()
     } finally {
       setDigaoRefreshing(false)

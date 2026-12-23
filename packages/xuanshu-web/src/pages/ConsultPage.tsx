@@ -161,7 +161,7 @@ function BestOfBlock({
             <button
               type="button"
               onClick={() => setShowAll(true)}
-              className="text-[12px] text-[var(--xs-brand)] hover:underline cursor-pointer"
+              className="text-[12px] text-[var(--xs-brand)] hover:underline cursor-pointer whitespace-nowrap shrink-0"
             >
               展开全部候选回看
             </button>
@@ -392,7 +392,7 @@ export function ConsultPage() {
                   </div>
                   {items.map((sess) => {
                     const active = sess.id === activeSession?.id
-                    const turnCount = Math.ceil(sess.messages.length / 2)
+                    const turnCount = sess.messages.length > 0 ? Math.ceil(sess.messages.length / 2) : (sess.turnCount ?? 0)
                     return (
                       <div
                         key={sess.id}

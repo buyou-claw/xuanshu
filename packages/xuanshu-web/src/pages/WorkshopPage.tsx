@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Check, FlaskConical, Plus, Send } from 'lucide-react'
 import { usePrototype } from '../store/prototype-store'
+import { formatLocalTime } from '../lib/format'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
 import { MarkdownView } from '../components/ui/MarkdownView'
@@ -197,7 +198,7 @@ export function WorkshopPage() {
             <div className="flex flex-col min-h-0 bg-[var(--xs-bg-inset)]/50">
               <div className="px-4 py-2.5 border-b border-[var(--xs-border)] flex items-center justify-between text-[12px] text-[var(--xs-text-tertiary)]">
                 <span className="font-mono">SKILL.md 实时预览</span>
-                <span>更新于 {active.updatedAt}</span>
+                <span>更新于 {formatLocalTime(active.updatedAt)}</span>
               </div>
               <div className="flex-1 overflow-y-auto p-5">
                 <div className="rounded-[12px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] p-5">

@@ -264,6 +264,7 @@ export interface ConsultSession {
   unread: boolean
   defaultPus: string[]
   defaultMounts: string[]
+  turnCount?: number
   messages: ChatMessage[]
 }
 

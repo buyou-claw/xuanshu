@@ -51,9 +51,10 @@ export function parseHuangliExportText(exportText, fallbackDate) {
   const ganzhi = findVal('干支')
   const yiRaw = findVal('宜')
   const jiRaw = findVal('忌')
-  const jianchu = findVal('建除十二神')
-  const zhishen = findVal('黄黑道值神')
-  const chongsha = findVal('冲煞')
+  const cleanEnTag = (s) => String(s || '').replace(/\s*\(good\)/gi, '（吉）').replace(/\s*\(bad\)/gi, '（凶）').replace(/\s*\(neutral\)/gi, '（平）').replace(/\(\(([^)]+)\)([^)]+)\)/g, '($1$2)').trim()
+  const jianchu = cleanEnTag(findVal('建除十二神'))
+  const zhishen = cleanEnTag(findVal('黄黑道值神'))
+  const chongsha = cleanEnTag(findVal('冲煞'))
   if (!lunar && !yiRaw && !jiRaw) return null
   const splitList = (s) => s.split(/[、,，\s]+/).map((x) => x.trim()).filter((x) => x && x !== '无')
   const summaryParts = [
@@ -86,6 +87,26 @@ export function ensureDefaultSchedules(db) {
   }
 }
 
+function formatLocalInZone(iso, timezone = 'Asia/Shanghai') {
+  if (!iso) return ''
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(new Date(iso))
+    const get = (t) => parts.find((p) => p.type === t)?.value || ''
+    const hh = get('hour') === '24' ? '00' : get('hour')
+    return `${get('year')}-${get('month')}-${get('day')} ${hh}:${get('minute')}`
+  } catch {
+    return String(iso).slice(0, 16).replace('T', ' ')
+  }
+}
+
 export function listSchedules(db) {
   ensureDefaultSchedules(db)
   const meta = {
@@ -104,7 +125,7 @@ export function listSchedules(db) {
     aiToggleLabel: meta[r.kind]?.aiToggleLabel,
     notifyEnabled: r.notify_enabled === 1,
     enabled: r.enabled === 1,
-    lastRunLabel: r.last_run_at ? `${r.last_run_at.slice(0, 16).replace('T', ' ')}（${r.last_status === 'catchup' ? '补课' : r.last_status === 'error' ? '异常' : '完成'}）` : '尚未运行',
+    lastRunLabel: r.last_run_at ? `${formatLocalInZone(r.last_run_at, r.timezone)}（${r.last_status === 'catchup' ? '补课' : r.last_status === 'error' ? '异常' : '完成'}）` : '尚未运行',
     lastStatus: r.last_status === 'catchup' ? 'catchup' : r.last_status === 'error' ? 'error' : 'ok',
   }))
 }
