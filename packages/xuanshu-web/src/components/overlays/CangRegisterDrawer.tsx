@@ -125,7 +125,7 @@ export function CangRegisterDrawer() {
             onClick={() => {
               setKind('folder')
               setPathValue('E:\\Private\\Photos-Archive')
-              if (!name) setName('家庭影像本地归档')
+              if (!name) setName('家庭影像本地收藏')
             }}
           >
             <FolderOpen className="h-4 w-4" />

@@ -193,7 +193,7 @@ export const MOCK_DIGAO_SEGMENTS: DigaoSegment[] = [
     source: '工作区',
     sourceLabel: 'XuanShu（独立重构）',
     sourceHref: '/settings/scan',
-    text: '正在推进玄枢 v2 独立桌面与 Web 应用架构，优先确认全量界面体验与操作顺畅度，随后再逐模块接入真实业务逻辑。',
+    text: '正在推进玄枢 v2 独立桌面与 Web 应用架构，优先确认全量界面体验与操作顺畅度，随后再分阶段接入真实业务逻辑。',
     updatedAt: '2026-12-23 03:30',
   },
   {
@@ -211,7 +211,7 @@ export const MOCK_DIGAO_SEGMENTS: DigaoSegment[] = [
     source: '事记',
     sourceLabel: '3 条活跃事记（含 1 条已冻结）',
     sourceHref: '/archive/shiji',
-    text: '2026 年下半年起陆续搭建了本地知识索引工具与家庭月度记账自动化脚本，均已稳定使用；2025 年底完成的旧版「个人季报生成器」项目目录已归档移除，事记继续保留作为过往经历。',
+    text: '2026 年下半年起陆续搭建了本地知识索引工具与家庭月度记账小工具，均已稳定使用；2025 年底完成的旧版「个人季报生成器」项目目录已移走，事记继续保留作为过往经历。',
     updatedAt: '2026-12-23 03:30',
   },
 ]
@@ -228,7 +228,7 @@ export const MOCK_DIGAO_RAW_MD = `# 底稿（纯派生 · 自动生成于 2026-1
 
 ## 曾经做过什么
 
-- [来源：事记] XuanShu（2026-10 ～ 2026-12）：个人玄学中枢应用研发，从插件装配转向独立应用。
+- [来源：事记] XuanShu（2026-10 ～ 2026-12）：个人玄学中枢应用研发，从旧版挂载形态转向独立应用。
 - [来源：事记] home-ledger-cli（2026-08 ～ 2026-12）：家庭账目汇总与月度对比小工具。
 - [来源：事记 · 已冻结] quarter-report-gen（2025-11 ～ 2026-04）：旧版季报自动汇总工具。
 `
@@ -237,7 +237,7 @@ export const MOCK_SHIJI: ShijiEntry[] = [
   {
     id: 'sj-1',
     projectName: 'XuanShu',
-    summary: '以玄学底座为根基的个人 AI 中枢应用，近期正由插件形态重构为独立本地应用。',
+    summary: '以玄学底座为根基的个人 AI 中枢应用，近期正由旧版形态重构为独立本地应用。',
     firstSeen: '2026-10-08',
     lastActive: '2026-12-23',
     evidenceCount: 142,
@@ -290,7 +290,7 @@ export const MOCK_MOUNTS: MountItem[] = [
     layers: [
       { name: '项目概述与术语', status: 'kept', originalChars: 1380, keptChars: 1380 },
       { name: '近期关键决定', status: 'trimmed', originalChars: 3940, keptChars: 2820, reason: '按预算保留最近 6 条核心决定' },
-      { name: '历史迭代归档', status: 'dropped', originalChars: 3100, keptChars: 0, reason: '超出本轮挂载预算上限' },
+      { name: '历史迭代记录', status: 'dropped', originalChars: 3100, keptChars: 0, reason: '超出本轮挂载预算上限' },
     ],
   },
   {
@@ -354,7 +354,7 @@ export const MOCK_SESSIONS: ConsultSession[] = [
           {
             id: 'tc-1',
             title: '读取八字与当前流运',
-            source: '玄学底座 · horosa_bazi_birth',
+            source: '玄学底座 · 八字起盘',
             status: 'done',
             durationMs: 320,
             paramsSummary: '真太阳时 1994-05-18 09:44 · 乙未大运 / 丙午流年',
@@ -540,10 +540,10 @@ export const MOCK_CANG: CangItem[] = [
   },
   {
     id: 'cang-4',
-    name: '旧硬盘工程规范归档包',
+    name: '旧硬盘工程规范整理包',
     kind: 'folder',
     path: 'F:\\Archive\\Legacy-Specs-2024',
-    tags: ['归档', '常查'],
+    tags: ['旧资料', '常查'],
     valid: false,
     verifiedAt: '2026-12-23 09:00',
     note: '外接磁盘当前未挂载，接入后可恢复有效',
@@ -702,7 +702,7 @@ export const MOCK_SCAN_DIRS: ScanDirectory[] = [
   },
   {
     id: 'scan-3',
-    name: '旧归档项目目录',
+    name: '旧项目目录',
     path: 'F:\\OldWorkspaces',
     lastScannedAt: '2026-12-10 03:30',
     projectCount: 1,

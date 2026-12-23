@@ -18,7 +18,6 @@ import {
   DEFAULT_HOST,
   DEFAULT_SERVER_PORT,
   HOROSA_PORT,
-  NAV_ITEMS,
   openXuanshuDb,
   resolveDataDir,
   resolveXuanshuHome,
@@ -125,21 +124,6 @@ export async function createXuanshuServer({
         name: APP_NAME,
         version: APP_VERSION,
         mode: dev ? 'dev' : 'prod',
-        navItems: NAV_ITEMS,
-        slots: {
-          models: 'T02',
-          horosa: 'T03',
-          cang: 'T04',
-          pu: 'T05',
-          consult: 'T06',
-          shijiDigao: 'T07',
-          mounts: 'T08',
-          bestOf: 'T09',
-          sediment: 'T10',
-          touch: 'T11',
-          backupDesktop: 'T12',
-          workshop: 'T13',
-        },
       })
     }
 

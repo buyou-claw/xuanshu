@@ -5,8 +5,9 @@
  * 与默认 `~/.xuanshu`；且任何路径只要等于或落在用户真实 `~/.dsh` 内，立刻抛出可读的
  * `HomeIsolationError` 拒绝启动与写入。
  */
+import { existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 
 export const PRODUCT_HOME_DIR_NAME = '.xuanshu'
 export const XUANSHU_HOME_ENV = 'XUANSHU_HOME'
@@ -17,6 +18,28 @@ export const DATA_DIR_NAME = 'xuanshu'
 const CASE_INSENSITIVE = process.platform === 'win32'
 const fold = (value) => (CASE_INSENSITIVE ? value.toLowerCase() : value)
 const isNonBlank = (value) => typeof value === 'string' && value.trim() !== ''
+
+/**
+ * 解析路径的真实落点（沿已存在的最近祖先做 realpath），拦截指向真实 ~/.dsh 的软链/联接。
+ */
+function canonicalizePath(targetPath) {
+  const abs = resolve(targetPath)
+  const missingSegments = []
+  let cursor = abs
+  while (!existsSync(cursor)) {
+    const parent = dirname(cursor)
+    if (parent === cursor) break
+    missingSegments.unshift(cursor.slice(parent.length).replace(/^[\\/]+/, ''))
+    cursor = parent
+  }
+  let base = cursor
+  try {
+    if (existsSync(cursor)) base = realpathSync(cursor)
+  } catch {
+    base = cursor
+  }
+  return missingSegments.length > 0 ? join(base, ...missingSegments) : base
+}
 
 export class HomeIsolationError extends Error {
   constructor(targetPath, realDshPath) {
@@ -37,10 +60,18 @@ export function realDshHome({ homedirPath = homedir() } = {}) {
 
 export function pointsAtRealDshHome(candidatePath, { homedirPath = homedir(), realHome } = {}) {
   if (!isNonBlank(candidatePath)) return false
-  const real = fold(resolve(realHome ?? realDshHome({ homedirPath })))
-  const target = fold(resolve(candidatePath))
-  const prefix = real.endsWith(sep) ? real : real + sep
-  return target === real || target.startsWith(prefix)
+  const realRaw = resolve(realHome ?? realDshHome({ homedirPath }))
+  const realCanon = canonicalizePath(realRaw)
+  const candRaw = resolve(candidatePath)
+  const candCanon = canonicalizePath(candRaw)
+
+  const matches = (target, base) => {
+    const foldedBase = fold(base)
+    const foldedTarget = fold(target)
+    const prefix = foldedBase.endsWith(sep) ? foldedBase : foldedBase + sep
+    return foldedTarget === foldedBase || foldedTarget.startsWith(prefix)
+  }
+  return matches(candRaw, realRaw) || matches(candCanon, realCanon) || matches(candCanon, realRaw)
 }
 
 export function assertIsolatedHome(candidatePath, { homedirPath = homedir(), realHome } = {}) {

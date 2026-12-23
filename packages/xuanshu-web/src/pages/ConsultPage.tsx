@@ -205,20 +205,20 @@ function BestOfBlock({
                         : 'border-[var(--xs-border)]',
                   )}
                 >
-                  <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[var(--xs-border)]">
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-semibold text-[var(--xs-text-primary)] truncate">
-                        {cand.laneLabel}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-[var(--xs-text-tertiary)] tabular-nums">
+                  <div className="flex flex-col gap-1.5 pb-2.5 border-b border-[var(--xs-border)]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-[var(--xs-text-tertiary)] tabular-nums truncate">
                         {cand.modelName}{cand.durationSec ? ` · ${cand.durationSec}s` : ''}
-                      </div>
+                      </span>
+                      {isAdopted ? (
+                        <Badge tone="success">已采用</Badge>
+                      ) : isRec ? (
+                        <Badge tone="brand">判官优先</Badge>
+                      ) : null}
                     </div>
-                    {isAdopted ? (
-                      <Badge tone="success">已采用</Badge>
-                    ) : isRec ? (
-                      <Badge tone="brand">判官优先</Badge>
-                    ) : null}
+                    <div className="text-[13.5px] font-semibold text-[var(--xs-text-primary)] leading-snug">
+                      {cand.laneLabel}
+                    </div>
                   </div>
                   <div className="flex-1 py-3 text-[13.5px]">
                     <MarkdownView content={cand.content} className="text-[13.5px]" />
@@ -465,7 +465,7 @@ export function ConsultPage() {
           }}
           className="flex-1 overflow-y-auto px-5 py-5 lg:px-8"
         >
-          <div className="mx-auto max-w-[820px] space-y-5">
+          <div className="mx-auto max-w-[920px] space-y-5">
             {mode === 'noModel' && (
               <Banner
                 tone="warning"
@@ -627,7 +627,7 @@ export function ConsultPage() {
 
         {/* 底部输入坞：谱弹层 + 临时挂载 + 合参开关 */}
         <div className="border-t border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-5 py-3.5 lg:px-8 shrink-0">
-          <div className="mx-auto max-w-[820px] space-y-2.5">
+          <div className="mx-auto max-w-[920px] space-y-2.5">
             {/* 工具条 */}
             <div className="relative flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">

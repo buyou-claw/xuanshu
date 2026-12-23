@@ -19,7 +19,7 @@ const MODES: Array<{ id: PrototypeMode; label: string }> = [
  * 仅 dev / 原型走查模式可见的状态切换器（停靠侧栏底部，零内容遮挡）。
  */
 export function PrototypeSwitcher() {
-  const { mode, setMode, showSwitcher, setOverlays, activeSessionId } = usePrototype()
+  const { mode, setMode, showSwitcher, setOverlays, activeSessionId, reopenApprovalDemo } = usePrototype()
   const { navigate } = useRouter()
   const [expanded, setExpanded] = useState(false)
 
@@ -83,11 +83,22 @@ export function PrototypeSwitcher() {
               type="button"
               onClick={() => {
                 setExpanded(false)
+                reopenApprovalDemo()
+                navigate('/consult')
+              }}
+              className="rounded-lg border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-2 py-1 text-[11px] text-[var(--xs-text-secondary)] hover:text-[var(--xs-text-primary)] cursor-pointer"
+            >
+              打开审批演示
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setExpanded(false)
                 setOverlays((p) => ({ ...p, sedimentSessionId: activeSessionId || 'demo' }))
               }}
               className="rounded-lg border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-2 py-1 text-[11px] text-[var(--xs-text-secondary)] hover:text-[var(--xs-text-primary)] cursor-pointer"
             >
-              打开沉淀 Diff
+              沉淀确认预览
             </button>
             <button
               type="button"

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Check, MapPin, Minus, Plus, Search } from 'lucide-react'
+import { Check, MapPin, Minus, Plus, Search } from 'lucide-react'
 import { MOCK_CITIES } from '../../data/mock-data'
 import { usePrototype } from '../../store/prototype-store'
 import { useToast } from '../ui/ToastProvider'
@@ -309,10 +309,7 @@ export function BaziWizardModal() {
             </Banner>
           ) : (
             <Banner tone="info" title="准备就绪">
-              <div className="flex items-start gap-2">
-                <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0 hidden" />
-                <span>确认后将写入玄枢独立目录的八字快照，并同步点亮「今日」命盘条与「档案 → 命盘」。</span>
-              </div>
+              确认后将写入玄枢独立目录的八字快照，并同步点亮「今日」命盘条与「档案 → 命盘」。
             </Banner>
           )}
         </div>

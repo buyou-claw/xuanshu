@@ -35,7 +35,7 @@ import { ThemeProvider, useTheme } from './theme'
 function ShellContainer() {
   const { pathname, navigate } = useRouter()
   const { resolved, toggleTheme } = useTheme()
-  const { touchEntries, pus, sessions, setActiveSessionId, cang, setOverlays } = usePrototype()
+  const { touchEntries, pus, shiji, recipes, sessions, setActiveSessionId, setActiveRecipeId, cang, setOverlays } = usePrototype()
   const [commandOpen, setCommandOpen] = useState(false)
   const [health, setHealth] = useState<HealthState>({ connected: false })
 
@@ -87,7 +87,12 @@ function ShellContainer() {
       { id: 'nav-archive-mingpan', group: '导航', title: '档案 · 命盘', subtitle: '只读四柱与双时口径', icon: <Compass className="h-4 w-4" />, onSelect: () => navigate('/archive/mingpan') },
       { id: 'nav-cang', group: '导航', title: '藏库', subtitle: '仅本地指针 · 永不上 AI', icon: <Bookmark className="h-4 w-4" />, onSelect: () => navigate('/cang') },
       { id: 'nav-workshop', group: '导航', title: '工坊 · 配方', subtitle: '创建并导出可复用配方', icon: <FlaskConical className="h-4 w-4" />, onSelect: () => navigate('/workshop') },
-      { id: 'nav-settings', group: '导航', title: '设置 · AI 模型', subtitle: '模型、定时、底座与备份', icon: <Settings className="h-4 w-4" />, onSelect: () => navigate('/settings/models') },
+      { id: 'nav-settings-models', group: '设置', title: '设置 · AI 模型', subtitle: '模型提供商、密钥状态与连通探测', icon: <Settings className="h-4 w-4" />, onSelect: () => navigate('/settings/models') },
+      { id: 'nav-settings-schedules', group: '设置', title: '设置 · 定时与通知', subtitle: '日课、晚省与底稿刷新时间', icon: <Settings className="h-4 w-4" />, onSelect: () => navigate('/settings/schedules') },
+      { id: 'nav-settings-horosa', group: '设置', title: '设置 · 玄学底座', subtitle: '运行状态、版本与回环边界', icon: <Settings className="h-4 w-4" />, onSelect: () => navigate('/settings/horosa') },
+      { id: 'nav-settings-scan', group: '设置', title: '设置 · 扫描目录', subtitle: '本地工作区扫描与排除规则', icon: <Settings className="h-4 w-4" />, onSelect: () => navigate('/settings/scan') },
+      { id: 'nav-settings-data', group: '设置', title: '设置 · 数据与备份', subtitle: '独立数据目录、体积与一键备份', icon: <Settings className="h-4 w-4" />, onSelect: () => navigate('/settings/data') },
+      { id: 'nav-settings-appearance', group: '设置', title: '设置 · 外观', subtitle: '宣纸浅色 / 墨玉深色 / 预览开关', icon: <Settings className="h-4 w-4" />, onSelect: () => navigate('/settings/appearance') },
       {
         id: 'act-theme',
         group: '操作',
@@ -105,6 +110,25 @@ function ShellContainer() {
         onSelect: () => {
           navigate('/archive/pu')
           setOverlays((p) => ({ ...p, puEditSlug: pu.slug }))
+        },
+      })),
+      ...shiji.filter((e) => !e.deleted).map((entry) => ({
+        id: `shiji-${entry.id}`,
+        group: '事记',
+        title: entry.projectName,
+        subtitle: entry.summary,
+        icon: <Archive className="h-4 w-4" />,
+        onSelect: () => navigate('/archive/shiji'),
+      })),
+      ...recipes.map((recipe) => ({
+        id: `recipe-${recipe.id}`,
+        group: '工坊配方',
+        title: recipe.name,
+        subtitle: recipe.summary,
+        icon: <FlaskConical className="h-4 w-4" />,
+        onSelect: () => {
+          setActiveRecipeId(recipe.id)
+          navigate('/workshop')
         },
       })),
       ...sessions.map((s) => ({
@@ -127,7 +151,7 @@ function ShellContainer() {
         onSelect: () => navigate('/cang'),
       })),
     ],
-    [cang, navigate, pus, resolved, sessions, setActiveSessionId, setOverlays, toggleTheme],
+    [cang, navigate, pus, recipes, resolved, sessions, setActiveRecipeId, setActiveSessionId, setOverlays, shiji, toggleTheme],
   )
 
   let page = <TodayPage />
@@ -140,7 +164,7 @@ function ShellContainer() {
   } else if (pathname.startsWith('/workshop')) {
     page = <WorkshopPage />
   } else if (pathname.startsWith('/settings')) {
-    page = <SettingsPage />
+    page = <SettingsPage dataDir={health.dataDir} />
   }
 
   return (

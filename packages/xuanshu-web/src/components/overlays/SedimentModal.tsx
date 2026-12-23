@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Check, Sparkles } from 'lucide-react'
 import { usePrototype } from '../../store/prototype-store'
 import { useRouter } from '../../router'
@@ -16,10 +16,17 @@ const ADDITION_TEXT = `## 2027 节奏锚点（来自问事沉淀）
  * SLOT(T10): 沉淀到谱确认弹窗（人工确认硬门：目标谱选择 + 段落统计 + 字数变化 + diff 预览）。
  */
 export function SedimentModal() {
-  const { pus, appendSedimentToPu, overlays, setOverlays } = usePrototype()
+  const { pus, sessions, appendSedimentToPu, overlays, setOverlays } = usePrototype()
   const { navigate } = useRouter()
   const { pushToast } = useToast()
   const [targetSlug, setTargetSlug] = useState(pus[0]?.slug ?? 'principles')
+
+  const sourceSession = sessions.find((s) => s.id === overlays.sedimentSessionId) ?? null
+  useEffect(() => {
+    if (overlays.sedimentSessionId && pus.length > 0 && !pus.some((p) => p.slug === targetSlug)) {
+      setTargetSlug(pus[0].slug)
+    }
+  }, [overlays.sedimentSessionId, pus, targetSlug])
 
   const targetPu = pus.find((p) => p.slug === targetSlug) ?? pus[0]
   const beforeLen = targetPu?.charCount ?? 0
@@ -44,7 +51,11 @@ export function SedimentModal() {
       onClose={close}
       widthClass="max-w-[620px]"
       title="沉淀到谱（确认写入）"
-      subtitle="只有点击「确认写入」后才会更新目标谱，取消或关闭不会改动任何本地文件。"
+      subtitle={
+        sourceSession
+          ? `来源问事：「${sourceSession.title}」 · 取消或关闭不会改动任何本地文件。`
+          : '只有点击「确认写入」后才会更新目标谱，取消或关闭不会改动任何本地文件。'
+      }
       footer={
         <>
           <Button variant="ghost" size="sm" onClick={close}>

@@ -1,4 +1,4 @@
-import { FolderGit2, FlaskConical, Info } from 'lucide-react'
+import { FolderGit2, FlaskConical } from 'lucide-react'
 import { usePrototype } from '../../store/prototype-store'
 import { useToast } from '../ui/ToastProvider'
 import { Badge, Banner, Button, Drawer, cn } from '../ui/primitives'
@@ -59,10 +59,7 @@ export function MountDrawer() {
     >
       <div className="space-y-4">
         <Banner tone="info" title="这里只做「挂载」，不混入谱与藏库">
-          <div className="flex items-start gap-1.5">
-            <Info className="h-3.5 w-3.5 mt-0.5 hidden" />
-            <span>想常驻个人资料请去「勾选谱」；藏库文件永远不出现在这里，也不进入 AI。</span>
-          </div>
+          想常驻个人资料请去「勾选谱」；藏库文件永远不出现在这里，也不进入 AI。
         </Banner>
 
         {/* 预算占用条 */}

@@ -14,13 +14,3 @@ export const HOROSA_PORT = 8765
 
 /** 数据目录下人类可读的子目录（与 ADR-0018 一致）。 */
 export const DATA_SUBDIRS = ['pu', 'cang', 'digao', 'bazi', 'skills']
-
-/** 4+1 主导航（次级工坊与全局命令面板不在四主一底之中）。 */
-export const NAV_ITEMS = [
-  { id: 'today', label: '今日', path: '/' },
-  { id: 'consult', label: '问事', path: '/consult' },
-  { id: 'archive', label: '档案', path: '/archive' },
-  { id: 'cang', label: '藏库', path: '/cang' },
-  { id: 'workshop', label: '工坊 · 配方', path: '/workshop', secondary: true },
-  { id: 'settings', label: '设置', path: '/settings', footer: true },
-]

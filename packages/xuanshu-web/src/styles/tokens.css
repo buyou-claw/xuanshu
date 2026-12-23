@@ -314,22 +314,23 @@
   width: 100%;
   border-collapse: collapse;
   margin: 0.85em 0;
-  font-size: 0.91em;
+  font-size: 0.9em;
   border: 1px solid var(--xs-border);
   border-radius: 10px;
   overflow: hidden;
-  display: block;
-  overflow-x: auto;
+  display: table;
 }
 .xs-markdown thead {
   background: var(--xs-bg-subtle);
 }
 .xs-markdown th,
 .xs-markdown td {
-  padding: 0.55em 0.85em;
+  padding: 0.52em 0.7em;
   border-bottom: 1px solid var(--xs-border-subtle);
   text-align: left;
-  white-space: nowrap;
+  vertical-align: top;
+  white-space: normal;
+  word-break: break-word;
 }
 .xs-markdown tr:last-child td {
   border-bottom: none;

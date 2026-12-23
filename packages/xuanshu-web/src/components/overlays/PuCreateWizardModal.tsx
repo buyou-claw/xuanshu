@@ -120,7 +120,7 @@ export function PuCreateWizardModal() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => pushToast({ tone: 'info', title: '附件选择（原型占位）', description: 'T05 将支持导入本地文本与文档。' })}
+              onClick={() => pushToast({ tone: 'info', title: '附件选择（原型占位）', description: '后续将支持导入本地文本与文档。' })}
             >
               <Paperclip className="h-3.5 w-3.5" />
               添加参考附件

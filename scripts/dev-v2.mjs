@@ -9,12 +9,13 @@
 import { spawn } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { DEFAULT_HOST, DEFAULT_SERVER_PORT, DEFAULT_WEB_PORT } from '../packages/xuanshu-core/src/constants.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '..')
 
-const DEFAULT_SERVER_PORT = process.env.XUANSHU_PORT || '4318'
-const DEFAULT_WEB_PORT = process.env.XUANSHU_WEB_PORT || '5173'
+const serverPortDefault = process.env.XUANSHU_PORT || String(DEFAULT_SERVER_PORT)
+const webPortDefault = process.env.XUANSHU_WEB_PORT || String(DEFAULT_WEB_PORT)
 const DEFAULT_DEV_HOME = process.env.XUANSHU_HOME || join(REPO_ROOT, '.xuanshu-dev')
 
 const args = process.argv.slice(2)
@@ -24,8 +25,8 @@ const readFlag = (name, fallback) => {
   return fallback
 }
 
-const serverPort = readFlag('--port', DEFAULT_SERVER_PORT)
-const webPort = readFlag('--web-port', DEFAULT_WEB_PORT)
+const serverPort = readFlag('--port', serverPortDefault)
+const webPort = readFlag('--web-port', webPortDefault)
 const devHome = readFlag('--home', DEFAULT_DEV_HOME)
 
 const children = []
@@ -71,9 +72,9 @@ children.push(server)
 const viteBin = join(REPO_ROOT, 'node_modules', 'vite', 'bin', 'vite.js')
 const webEnv = {
   ...process.env,
-  VITE_API_TARGET: `http://127.0.0.1:${serverPort}`,
+  VITE_API_TARGET: `http://${DEFAULT_HOST}:${serverPort}`,
 }
-const web = spawn(process.execPath, [viteBin, '--port', String(webPort), '--host', '127.0.0.1'], {
+const web = spawn(process.execPath, [viteBin, '--port', String(webPort), '--host', DEFAULT_HOST], {
   cwd: join(REPO_ROOT, 'packages', 'xuanshu-web'),
   env: webEnv,
   stdio: 'inherit',

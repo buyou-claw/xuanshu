@@ -20,6 +20,7 @@ export function TodayPage() {
     setMode,
     bazi,
     coldStartSkipped,
+    skipColdStart,
     touchEntries,
     markTouchRead,
     todayDraft,
@@ -121,6 +122,7 @@ export function TodayPage() {
                   variant="ghost"
                   size="xs"
                   onClick={() => {
+                    skipColdStart()
                     createSessionFromPrompt('我现在还没录八字，想先聊聊最近的工作重心')
                     navigate('/consult')
                   }}
@@ -134,11 +136,11 @@ export function TodayPage() {
           <button
             type="button"
             onClick={() => setOverlays((p) => ({ ...p, mingpanOpen: true }))}
-            className="w-full text-left group rounded-[14px] border border-[var(--xs-baseplate-border)] bg-[var(--xs-bg-surface)] hover:border-[var(--xs-baseplate-fg)]/45 hover:shadow-[var(--xs-shadow-sm)] transition-all px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 cursor-pointer"
+            className="w-full text-left group rounded-[14px] border border-[var(--xs-baseplate-border)] bg-[var(--xs-bg-surface)] hover:border-[var(--xs-baseplate-fg)]/45 hover:shadow-[var(--xs-shadow-sm)] transition-all px-4 lg:px-5 py-3.5 flex items-center justify-between gap-3 cursor-pointer"
           >
-            <div className="flex items-center gap-4 min-w-0 flex-wrap">
-              <Badge tone="baseplate">命盘 · 只读</Badge>
-              <div className="flex items-center gap-2 font-serif-xs text-[17px] font-semibold tracking-wider text-[var(--xs-text-primary)]">
+            <div className="flex items-center gap-3 min-w-0">
+              <Badge tone="baseplate" className="shrink-0">命盘 · 只读</Badge>
+              <div className="flex items-center gap-2 font-serif-xs text-[16.5px] font-semibold tracking-wider text-[var(--xs-text-primary)] shrink-0">
                 {bazi.pillars.map((p) => (
                   <span key={p.label} className="inline-flex items-baseline gap-0.5">
                     <span>{p.stem}</span>
@@ -146,12 +148,12 @@ export function TodayPage() {
                   </span>
                 ))}
               </div>
-              <span className="h-4 w-px bg-[var(--xs-border)] hidden sm:inline-block" />
-              <span className="text-[13px] text-[var(--xs-text-secondary)]">
+              <span className="h-4 w-px bg-[var(--xs-border)] hidden sm:inline-block shrink-0" />
+              <span className="text-[13px] text-[var(--xs-text-secondary)] truncate min-w-0">
                 日主 <strong className="text-[var(--xs-text-primary)] font-medium">{bazi.dayMaster}</strong> · {bazi.currentDayun} · {bazi.currentLiunian}
               </span>
             </div>
-            <span className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--xs-baseplate-fg)] group-hover:translate-x-0.5 transition-transform">
+            <span className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--xs-baseplate-fg)] group-hover:translate-x-0.5 transition-transform shrink-0 whitespace-nowrap">
               展开命盘
               <ChevronRight className="h-4 w-4" />
             </span>

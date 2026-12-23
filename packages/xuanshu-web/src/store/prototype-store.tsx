@@ -106,6 +106,7 @@ export interface PrototypeContextValue {
   deleteSession: (id: string) => void
   sendMessageInActive: (content: string) => void
   resolveApproval: (sessionId: string, messageId: string, decision: 'allowed_once' | 'denied') => void
+  reopenApprovalDemo: () => void
   resolveBestOf: (
     sessionId: string,
     messageId: string,
@@ -149,7 +150,13 @@ const PrototypeContext = createContext<PrototypeContextValue | null>(null)
 
 export function PrototypeProvider({ children }: { children: React.ReactNode }) {
   const [mode, setModeState] = useState<PrototypeMode>('normal')
-  const [showSwitcher, setShowSwitcher] = useState(true)
+  const [showSwitcher, setShowSwitcher] = useState<boolean>(() => {
+    if (import.meta.env.DEV) return true
+    if (typeof window !== 'undefined' && (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost')) {
+      return true
+    }
+    return false
+  })
 
   const [bazi, setBazi] = useState<BaziSnapshot>(MOCK_BAZI)
   const [coldStartSkipped, setColdStartSkipped] = useState(false)
@@ -357,14 +364,14 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
               {
                 id: `tc-${Date.now()}`,
                 title: '装配本次依据（底座 + 底稿 + 已勾谱）',
-                source: '原型模拟 · T06 将接入真实执行引擎',
+                source: '本地上下文装配（演示数据）',
                 status: 'done',
                 durationMs: 62,
                 paramsSummary: '已显式组装系统上下文，不混入你的提问正文',
                 resultSummary: '底座与底稿已就绪，随时可在顶部胶囊展开查看。',
               },
             ],
-            content: `收到你的问题：**「${clean}」**\n\n（当前为 T01.5 界面原型演示回应，接入 T06 后将由真实模型流式作答并调用玄学底座。）\n\n### 初步拆解框架\n\n| 观察点 | 先看什么 | 下一步 |\n| --- | --- | --- |\n| 现实边界 | 退路是否清晰、资源是否足 | 补齐关键约束 |\n| 时间节奏 | 本月是否适合做不可逆决定 | 标注复盘窗口 |\n| 个人偏好 | 是否违背你的长期原则 | 按需勾选或沉淀到谱 |`,
+            content: `收到你的问题：**「${clean}」**\n\n（当前为界面原型演示回应，后续将接入真实模型与玄学底座。）\n\n### 初步拆解框架\n\n| 观察点 | 先看什么 | 下一步 |\n| --- | --- | --- |\n| 现实边界 | 退路是否清晰、资源是否足 | 补齐关键约束 |\n| 时间节奏 | 本月是否适合做不可逆决定 | 标注复盘窗口 |\n| 个人偏好 | 是否违背你的长期原则 | 按需勾选或沉淀到谱 |`,
           },
         ],
       }
@@ -414,8 +421,9 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
           originalChars: m.totalChars,
         }))
 
-      const userMsgId = `u-${Date.now()}`
-      const asstMsgId = `a-${Date.now() + 1}`
+      const stamp = Date.now()
+      const userMsgId = `u-${stamp}`
+      const asstMsgId = `a-${stamp + 1}`
 
       setSessions((prev) =>
         prev.map((s) => {
@@ -448,12 +456,12 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
                   ? {
                       content: `已发起 **${draft.bestOfLanes} 路多 AI 合参**，以下为并行对比结果（原型演示）。请由你决定采用、合并或否决：`,
                       bestOf: {
-                        id: `bo-${Date.now()}`,
+                        id: `bo-${stamp}`,
                         judgeMode: '结构化判定' as const,
                         judgeSummary: '判官未携带临时挂载数据。推荐首选结论最清晰、步骤最克制的一路。',
-                        recommendedId: `c1-${Date.now()}`,
+                        recommendedId: `c1-${stamp}`,
                         candidates: Array.from({ length: draft.bestOfLanes }).map((_, idx) => ({
-                          id: `c${idx + 1}-${Date.now()}`,
+                          id: `c${idx + 1}-${stamp}`,
                           laneLabel: `${['一路 · 稳健', '二路 · 破局', '三路 · 细算', '四路 · 反方'][idx]}视角`,
                           modelName: ['DeepSeek-V3', 'Claude 3.7', 'Qwen-Max', '本地备用'][idx],
                           status: 'done' as const,
@@ -494,6 +502,23 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     },
     [],
   )
+
+  const reopenApprovalDemo = useCallback(() => {
+    setModeState('normal')
+    setActiveSessionId('sess-career-2027')
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id !== 'sess-career-2027'
+          ? s
+          : {
+              ...s,
+              messages: s.messages.map((m) =>
+                m.approval ? { ...m, approval: { ...m.approval, decision: 'pending' } } : m,
+              ),
+            },
+      ),
+    )
+  }, [])
 
   const resolveBestOf = useCallback(
     (
@@ -732,6 +757,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       deleteSession,
       sendMessageInActive,
       resolveApproval,
+      reopenApprovalDemo,
       resolveBestOf,
       getDraft,
       updateDraft,
@@ -790,6 +816,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       deleteSession,
       sendMessageInActive,
       resolveApproval,
+      reopenApprovalDemo,
       resolveBestOf,
       getDraft,
       updateDraft,

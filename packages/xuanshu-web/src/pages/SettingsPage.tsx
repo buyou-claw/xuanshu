@@ -51,7 +51,7 @@ function tabFromPath(pathname: string): SettingsTab {
 /**
  * SLOT(T02/T03/T07/T11/T12): 设置六子页（AI 模型 / 定时与通知 / 玄学底座 / 扫描目录 / 数据与备份 / 外观）。
  */
-export function SettingsPage() {
+export function SettingsPage({ dataDir }: { dataDir?: string }) {
   const { pathname, navigate } = useRouter()
   const { preference, setPreference } = useTheme()
   const { pushToast } = useToast()
@@ -296,7 +296,7 @@ export function SettingsPage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => pushToast({ tone: 'success', title: '底座探测正常（原型占位）', description: 'T03 将接入 horosa-skill v0.57.0 真实托管与 SHA256 校验。' })}
+                    onClick={() => pushToast({ tone: 'success', title: '底座探测正常（原型占位）', description: '后续将接入真实本地托管服务与完整性校验。' })}
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
                     重新探测
@@ -313,12 +313,12 @@ export function SettingsPage() {
                   </div>
                   <div className="rounded-[10px] bg-[var(--xs-bg-subtle)] p-3">
                     <div className="text-[11.5px] text-[var(--xs-text-tertiary)]">制品校验</div>
-                    <div className="mt-1 font-medium">同版运行时配套 · SHA256 校验门</div>
+                    <div className="mt-1 font-medium">同版运行时配套 · 安装包完整性校验</div>
                   </div>
                 </div>
 
-                <Banner tone="info" title="参考规格">
-                  交互规格参考已同步至星阙桌面端 <strong>Horosa-Windows v3.17.0</strong>，玄枢只照规格重实现，不搬运代码。
+                <Banner tone="info" title="参考口径">
+                  排盘与交互口径对齐星阙最新桌面规范（v3.17.0），玄枢独立实现，不依赖其他桌面工具。
                 </Banner>
               </Card>
             </>
@@ -421,8 +421,8 @@ export function SettingsPage() {
                 </Button>
               </header>
 
-              <Banner tone="info" title="独立数据目录（与外部工具零交集）">
-                当前数据位于 <code className="font-mono">~/.xuanshu/xuanshu</code>，绝不读写用户真实的 <code className="font-mono">~/.dsh</code>。备份清单自动排除 API 密钥与缓存。
+              <Banner tone="info" title="独立数据目录（与其他桌面工具零交集）">
+                当前数据位于 <code className="font-mono">{dataDir || '~/.xuanshu/xuanshu'}</code>，绝不读写其他桌面工具的数据目录。备份清单自动排除 API 密钥与缓存。
               </Banner>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -485,7 +485,7 @@ export function SettingsPage() {
                 <div>
                   <div className="text-[14px] font-semibold">原型状态预览切换器</div>
                   <div className="mt-0.5 text-[12.5px] text-[var(--xs-text-tertiary)]">
-                    控制左下角浮动状态胶囊是否显示（仅原型走查期使用）。
+                    控制侧栏底部的原型状态预览切换按钮是否显示（仅预览期使用）。
                   </div>
                 </div>
                 <label className="inline-flex items-center gap-2 text-[13px] cursor-pointer">

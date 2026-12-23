@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   HomeIsolationError,
@@ -53,5 +55,22 @@ describe('xuanshu-core · home 隔离硬门', () => {
   it('dataDir 落在 <home>/xuanshu 下', () => {
     const custom = resolve('/tmp/xuanshu-isolated-dev')
     expect(resolveDataDir({ home: custom, env: {}, homedirPath: FAKE_HOME })).toBe(join(custom, 'xuanshu'))
+  })
+
+  it('拒绝通过软链或目录联接绕过真实 ~/.dsh 检查', () => {
+    const root = mkdtempSync(join(tmpdir(), 'xuanshu-link-test-'))
+    const fakeRealDsh = join(root, '.dsh')
+    const sneakyLink = join(root, 'safe-looking')
+    mkdirSync(fakeRealDsh, { recursive: true })
+    try {
+      symlinkSync(fakeRealDsh, sneakyLink, 'junction')
+      expect(pointsAtRealDshHome(sneakyLink, { homedirPath: root })).toBe(true)
+      expect(() =>
+        resolveXuanshuHome({ explicitHome: join(sneakyLink, 'nested'), env: {}, homedirPath: root }),
+      ).toThrow(HomeIsolationError)
+    } finally {
+      rmSync(sneakyLink, { force: true })
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

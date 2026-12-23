@@ -19,7 +19,6 @@ export default defineConfig({
     alias: {
       '@xuanshu/core/home': join(CORE_SRC, 'home.mjs'),
       '@xuanshu/core/db': join(CORE_SRC, 'db.mjs'),
-      '@xuanshu/core/atomic': join(CORE_SRC, 'atomic.mjs'),
       '@xuanshu/core/constants': join(CORE_SRC, 'constants.mjs'),
       '@xuanshu/core': join(CORE_SRC, 'index.mjs'),
     },
