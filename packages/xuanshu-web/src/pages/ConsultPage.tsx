@@ -1,0 +1,795 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArchiveRestore,
+  BookMarked,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  GitBranch,
+  Layers,
+  Lock,
+  MessageSquarePlus,
+  Paperclip,
+  Scale,
+  Search,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Wrench,
+  X,
+} from 'lucide-react'
+import { usePrototype } from '../store/prototype-store'
+import { useRouter } from '../router'
+import { useToast } from '../components/ui/ToastProvider'
+import { MarkdownView } from '../components/ui/MarkdownView'
+import {
+  Badge,
+  Banner,
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  Input,
+  Skeleton,
+  Textarea,
+  cn,
+} from '../components/ui/primitives'
+import type { BestOfRound, ChatMessage, ContextSnapshot, ToolCallItem } from '../types/prototype'
+
+function ToolCallStrip({ item }: { item: ToolCallItem }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="rounded-[10px] border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] overflow-hidden text-[12.5px]">
+      <button
+        type="button"
+        onClick={() => setOpen((p) => !p)}
+        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[var(--xs-bg-hover)] cursor-pointer transition-colors"
+      >
+        <span className="flex items-center gap-2 min-w-0">
+          <Wrench className="h-3.5 w-3.5 shrink-0 text-[var(--xs-text-tertiary)]" />
+          <span className="font-medium text-[var(--xs-text-primary)] truncate">{item.title}</span>
+          <span className="text-[var(--xs-text-tertiary)] truncate hidden sm:inline">{item.source}</span>
+        </span>
+        <span className="flex items-center gap-2 shrink-0 text-[var(--xs-text-tertiary)]">
+          <span className="tabular-nums">{item.durationMs}ms</span>
+          {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+        </span>
+      </button>
+      {open && (
+        <div className="border-t border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-3 py-2.5 space-y-1.5 text-[12px] text-[var(--xs-text-secondary)]">
+          <div><strong className="text-[var(--xs-text-primary)]">输入口径：</strong>{item.paramsSummary}</div>
+          <div><strong className="text-[var(--xs-text-primary)]">摘要结果：</strong>{item.resultSummary}</div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ContextCapsule({ snapshot }: { snapshot?: ContextSnapshot }) {
+  const [expanded, setExpanded] = useState(false)
+  if (!snapshot) return null
+  const keptSum = snapshot.mounts.reduce((sum, m) => sum + m.keptChars, 0)
+  return (
+    <div className="w-full max-w-[780px]">
+      <button
+        type="button"
+        onClick={() => setExpanded((p) => !p)}
+        className="inline-flex flex-wrap items-center gap-1.5 rounded-full border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] px-3 py-1 text-[11.5px] text-[var(--xs-text-secondary)] hover:border-[var(--xs-brand-border)] cursor-pointer transition-colors"
+      >
+        <Layers className="h-3 w-3 text-[var(--xs-brand)]" />
+        <span className="font-medium text-[var(--xs-text-primary)]">本次依据</span>
+        <span>·</span>
+        <span>{snapshot.baseplateIncluded ? '底座' : '未立底座'} + 底稿</span>
+        {snapshot.puTitles.length > 0 && <span>+ {snapshot.puTitles.length} 份谱</span>}
+        {snapshot.mounts.length > 0 && (
+          <span className="tabular-nums text-[var(--xs-nonpu-fg)]">
+            + {snapshot.mounts.length} 挂载（{keptSum}/{snapshot.budgetChars} 字）
+          </span>
+        )}
+        {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+      </button>
+
+      {expanded && (
+        <div className="mt-2 rounded-[12px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] p-3.5 text-[12.5px] space-y-2.5 shadow-[var(--xs-shadow-xs)]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge tone="baseplate"><Lock className="h-3 w-3" />{snapshot.baseplateIncluded ? '八字底座 · 默认在场' : '未立底座'}</Badge>
+            <Badge tone="digao"><Lock className="h-3 w-3" />底稿 · 默认在场</Badge>
+            {snapshot.puTitles.map((t) => <Badge key={t} tone="brand">谱：{t}</Badge>)}
+            {snapshot.mounts.map((m) => (
+              <Badge key={m.name} tone="nonpu">
+                挂载：{m.name}（{m.keptChars}/{m.originalChars} 字）
+              </Badge>
+            ))}
+          </div>
+          <div className="text-[11.5px] text-[var(--xs-text-tertiary)]">
+            上述依据独立装配于系统上下文中，不会混入你的提问正文。
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function BestOfBlock({
+  round,
+  onAdopt,
+  onMerge,
+  onReject,
+}: {
+  round: BestOfRound
+  onAdopt: (candidateId: string) => void
+  onMerge: () => void
+  onReject: () => void
+}) {
+  const [showAll, setShowAll] = useState(false)
+  const decided = Boolean(round.adoptedId || round.mergedContent || round.rejected)
+  const adopted = round.candidates.find((c) => c.id === round.adoptedId)
+
+  return (
+    <div className="mt-3 space-y-3">
+      {/* 判官说明栏 */}
+      <div className="rounded-[12px] border border-[var(--xs-brand-border)] bg-[var(--xs-brand-soft)]/55 px-3.5 py-2.5 text-[12.5px] flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 font-medium text-[var(--xs-brand)]">
+            <Scale className="h-3.5 w-3.5" />
+            <span>判官说明 · {round.judgeMode}</span>
+          </div>
+          <div className="mt-0.5 text-[var(--xs-text-secondary)]">{round.judgeSummary}</div>
+        </div>
+        {!decided && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button variant="outline" size="xs" onClick={onMerge}>合并各路要点</Button>
+            <Button variant="ghost" size="xs" onClick={onReject}>否决本轮</Button>
+          </div>
+        )}
+      </div>
+
+      {/* 已拍板态 */}
+      {decided && !showAll ? (
+        <div className="rounded-[12px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] p-4 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {round.rejected ? (
+                <Badge tone="neutral">已否决本轮 · 历史不携带候选正文</Badge>
+              ) : round.mergedContent ? (
+                <Badge tone="success"><Check className="h-3 w-3" />已采用合并稿</Badge>
+              ) : (
+                <Badge tone="success"><Check className="h-3 w-3" />已采用：{adopted?.laneLabel}</Badge>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowAll(true)}
+              className="text-[12px] text-[var(--xs-brand)] hover:underline cursor-pointer"
+            >
+              展开全部候选回看
+            </button>
+          </div>
+          {adopted && <MarkdownView content={adopted.content} />}
+          {round.mergedContent && <p className="text-[14px] leading-relaxed">{round.mergedContent}</p>}
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {decided && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowAll(false)}
+                className="text-[12px] text-[var(--xs-brand)] hover:underline cursor-pointer"
+              >
+                收起未采用候选
+              </button>
+            </div>
+          )}
+          <div
+            className={cn(
+              'grid gap-3',
+              round.candidates.length === 2 && 'grid-cols-1 lg:grid-cols-2',
+              round.candidates.length === 3 && 'grid-cols-1 lg:grid-cols-3',
+              round.candidates.length >= 4 && 'grid-cols-1 md:grid-cols-2',
+            )}
+          >
+            {round.candidates.map((cand) => {
+              const isRec = cand.id === round.recommendedId
+              const isAdopted = cand.id === round.adoptedId
+              return (
+                <div
+                  key={cand.id}
+                  className={cn(
+                    'flex flex-col rounded-[12px] border p-3.5 bg-[var(--xs-bg-surface)] transition-all',
+                    isAdopted
+                      ? 'border-[var(--xs-success-border)] ring-1 ring-[var(--xs-success-border)]'
+                      : isRec
+                        ? 'border-[var(--xs-brand-border)]'
+                        : 'border-[var(--xs-border)]',
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[var(--xs-border)]">
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-semibold text-[var(--xs-text-primary)] truncate">
+                        {cand.laneLabel}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--xs-text-tertiary)] tabular-nums">
+                        {cand.modelName}{cand.durationSec ? ` · ${cand.durationSec}s` : ''}
+                      </div>
+                    </div>
+                    {isAdopted ? (
+                      <Badge tone="success">已采用</Badge>
+                    ) : isRec ? (
+                      <Badge tone="brand">判官优先</Badge>
+                    ) : null}
+                  </div>
+                  <div className="flex-1 py-3 text-[13.5px]">
+                    <MarkdownView content={cand.content} className="text-[13.5px]" />
+                  </div>
+                  {!decided && (
+                    <div className="pt-2.5 border-t border-[var(--xs-border)] flex justify-end">
+                      <Button variant={isRec ? 'primary' : 'outline'} size="xs" onClick={() => onAdopt(cand.id)}>
+                        <Check className="h-3 w-3" />
+                        采用这一路
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * SLOT(T06/T08/T09/T10): 问事聊问合一主工作台。
+ * 保留切走再切回时的草稿/勾选/挂载/滚动位置，同时保证跨会话严格隔离不串味。
+ */
+export function ConsultPage() {
+  const {
+    mode,
+    setMode,
+    bazi,
+    pus,
+    mounts,
+    sessions,
+    activeSessionId,
+    setActiveSessionId,
+    createEmptySession,
+    deleteSession,
+    sendMessageInActive,
+    resolveApproval,
+    resolveBestOf,
+    getDraft,
+    updateDraft,
+    setOverlays,
+  } = usePrototype()
+  const { navigate } = useRouter()
+  const { pushToast } = useToast()
+
+  const [historyQuery, setHistoryQuery] = useState('')
+  const [puPopoverOpen, setPuPopoverOpen] = useState(false)
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === activeSessionId) ?? sessions[0] ?? null,
+    [sessions, activeSessionId],
+  )
+  const draft = getDraft(activeSession?.id ?? '')
+
+  // 恢复该会话独立的阅读滚动位置，并收起上一会话的谱弹层避免串味
+  useEffect(() => {
+    setPuPopoverOpen(false)
+    const el = scrollRef.current
+    if (!el) return
+    el.scrollTop = draft.scrollTop
+  }, [activeSession?.id])
+
+  const filteredSessions = useMemo(() => {
+    const q = historyQuery.trim().toLowerCase()
+    if (!q) return sessions
+    return sessions.filter((s) => {
+      if (s.title.toLowerCase().includes(q)) return true
+      return s.messages.some((m) => m.content.toLowerCase().includes(q))
+    })
+  }, [sessions, historyQuery])
+
+  const groups: Array<'今天' | '昨天' | '更早'> = ['今天', '昨天', '更早']
+  const deleteTarget = sessions.find((s) => s.id === deleteTargetId) ?? null
+
+  const togglePu = (slug: string) => {
+    if (!activeSession) return
+    const exists = draft.checkedPus.includes(slug)
+    const next = exists ? draft.checkedPus.filter((x) => x !== slug) : [...draft.checkedPus, slug]
+    updateDraft(activeSession.id, { checkedPus: next })
+  }
+
+  const handleSend = () => {
+    if (!draft.draftText.trim()) return
+    sendMessageInActive(draft.draftText)
+    window.setTimeout(() => {
+      if (scrollRef.current) {
+        scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+      }
+    }, 30)
+  }
+
+  const selectedMountCount = draft.mountedIds.length
+  const latestSnapshot: ContextSnapshot | undefined =
+    activeSession?.messages
+      .slice()
+      .reverse()
+      .find((m) => m.contextSnapshot)?.contextSnapshot ??
+    (activeSession
+      ? {
+          baseplateIncluded: bazi.established && mode !== 'coldStart',
+          digaoIncluded: true,
+          puTitles: pus.filter((p) => draft.checkedPus.includes(p.slug)).map((p) => p.title),
+          mounts: mounts
+            .filter((m) => draft.mountedIds.includes(m.id))
+            .map((m) => ({ name: m.name, kind: m.kind, keptChars: m.keptChars, originalChars: m.totalChars })),
+          budgetChars: 8000,
+        }
+      : undefined)
+
+  return (
+    <div className="flex h-full min-h-0 overflow-hidden">
+      {/* 左栏：历史列表 */}
+      <aside className="flex w-[232px] lg:w-[264px] shrink-0 flex-col border-r border-[var(--xs-border)] bg-[var(--xs-bg-sidebar)]/55">
+        <div className="p-3 space-y-2.5 border-b border-[var(--xs-border)]">
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-[15px] font-semibold text-[var(--xs-text-primary)]">问事记录</h1>
+            <Button
+              variant="primary"
+              size="xs"
+              onClick={() => {
+                createEmptySession()
+              }}
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" />
+              新问事
+            </Button>
+          </div>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[var(--xs-text-muted)]" />
+            <Input
+              value={historyQuery}
+              onChange={(e) => setHistoryQuery(e.target.value)}
+              placeholder="搜索标题或正文…"
+              className="h-8 pl-8 text-[12.5px]"
+            />
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-2 space-y-4">
+          {mode === 'loading' ? (
+            <div className="space-y-2 p-1">
+              <Skeleton className="h-12 w-full" />
+              <Skeleton className="h-12 w-full" />
+              <Skeleton className="h-12 w-full" />
+            </div>
+          ) : mode === 'empty' || filteredSessions.length === 0 ? (
+            <div className="px-3 py-8 text-center text-[12.5px] text-[var(--xs-text-tertiary)]">
+              {historyQuery ? `没有匹配「${historyQuery}」的问事。` : '还没有问事记录，点上方「新问事」开始。'}
+            </div>
+          ) : (
+            groups.map((grp) => {
+              const items = filteredSessions.filter((s) => s.group === grp)
+              if (items.length === 0) return null
+              return (
+                <div key={grp} className="space-y-1">
+                  <div className="px-2.5 py-0.5 text-[11px] font-medium text-[var(--xs-text-tertiary)]">
+                    {grp}
+                  </div>
+                  {items.map((sess) => {
+                    const active = sess.id === activeSession?.id
+                    const turnCount = Math.ceil(sess.messages.length / 2)
+                    return (
+                      <div
+                        key={sess.id}
+                        className={cn(
+                          'group relative rounded-[10px] border px-2.5 py-2 transition-all cursor-pointer',
+                          active
+                            ? 'bg-[var(--xs-bg-surface)] border-[var(--xs-border-strong)] shadow-[var(--xs-shadow-xs)]'
+                            : 'bg-transparent border-transparent hover:bg-[var(--xs-bg-hover)]',
+                        )}
+                        onClick={() => setActiveSessionId(sess.id)}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="text-[13px] font-medium leading-snug text-[var(--xs-text-primary)] line-clamp-2">
+                            {sess.title}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setDeleteTargetId(sess.id)
+                            }}
+                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 rounded p-0.5 text-[var(--xs-text-muted)] hover:text-[var(--xs-danger-fg)] cursor-pointer transition-opacity shrink-0"
+                            aria-label={`删除 ${sess.title}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <div className="mt-1 flex items-center justify-between text-[11px] text-[var(--xs-text-tertiary)]">
+                          <span>{sess.updatedAt}</span>
+                          <span className="tabular-nums">{turnCount} 轮</span>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )
+            })
+          )}
+        </div>
+      </aside>
+
+      {/* 主栏：聊问合一对话工作台 */}
+      <section className="flex-1 min-w-0 flex flex-col bg-[var(--xs-bg-app)]">
+        {/* 顶栏 */}
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--xs-border)] bg-[var(--xs-bg-surface)]/80 backdrop-blur-sm px-5 py-3 shrink-0">
+          <div className="min-w-0">
+            <h2 className="truncate text-[15.5px] font-semibold text-[var(--xs-text-primary)]">
+              {mode === 'empty' || !activeSession ? '新建问事' : activeSession.title}
+            </h2>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {draft.bestOfEnabled && (
+              <Badge tone="brand">
+                <Scale className="h-3 w-3" />
+                合参模式 · {draft.bestOfLanes} 路
+              </Badge>
+            )}
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={!activeSession || activeSession.messages.length === 0}
+              onClick={() =>
+                activeSession && setOverlays((p) => ({ ...p, sedimentSessionId: activeSession.id }))
+              }
+            >
+              <ArchiveRestore className="h-3.5 w-3.5" />
+              沉淀到谱
+            </Button>
+          </div>
+        </header>
+
+        {/* 对话流 */}
+        <div
+          ref={scrollRef}
+          onScroll={(e) => {
+            if (!activeSession) return
+            updateDraft(activeSession.id, { scrollTop: e.currentTarget.scrollTop })
+          }}
+          className="flex-1 overflow-y-auto px-5 py-5 lg:px-8"
+        >
+          <div className="mx-auto max-w-[820px] space-y-5">
+            {mode === 'noModel' && (
+              <Banner
+                tone="warning"
+                title="尚未配置 AI 模型"
+                action={
+                  <Button variant="outline" size="xs" onClick={() => navigate('/settings/models')}>
+                    前往配置
+                  </Button>
+                }
+              >
+                配置完成后才能发起真实流式问答。你仍可先整理要勾选的谱和挂载项。
+              </Banner>
+            )}
+
+            {mode === 'error' && (
+              <Banner
+                tone="danger"
+                title="本轮生成中断（网络或服务异常）"
+                action={
+                  <Button variant="outline" size="xs" onClick={() => setMode('normal')}>
+                    重试本轮
+                  </Button>
+                }
+              >
+                你尚未发送的草稿内容已完整保留在下方输入框中，不会丢失。
+              </Banner>
+            )}
+
+            {activeSession && mode !== 'empty' && <ContextCapsule snapshot={latestSnapshot} />}
+
+            {mode === 'loading' ? (
+              <div className="space-y-4 pt-2">
+                <Skeleton className="h-16 w-2/3 ml-auto" />
+                <Skeleton className="h-36 w-full" />
+              </div>
+            ) : mode === 'empty' || !activeSession || activeSession.messages.length === 0 ? (
+              <EmptyState
+                className="mt-8"
+                icon={<Sparkles className="h-5 w-5" />}
+                title="带着问题直接开问"
+                description="每次问事默认带上先天底座与底稿。你可以按需勾选谱、临时挂载工作区或开启多 AI 合参对比。"
+              />
+            ) : (
+              activeSession.messages.map((msg: ChatMessage) => (
+                <div
+                  key={msg.id}
+                  className={cn(
+                    'flex flex-col gap-2',
+                    msg.role === 'user' ? 'items-end' : 'items-start',
+                  )}
+                >
+                  <div className="text-[11px] text-[var(--xs-text-tertiary)] px-1">
+                    {msg.role === 'user' ? '你' : '玄枢'} · {msg.createdAt}
+                  </div>
+
+                  {msg.role === 'user' ? (
+                    <div className="max-w-[82%] rounded-[16px] rounded-tr-[4px] bg-[var(--xs-brand)] text-[var(--xs-text-on-brand)] px-4 py-3 text-[14.5px] leading-relaxed shadow-[var(--xs-shadow-xs)]">
+                      {msg.content}
+                    </div>
+                  ) : (
+                    <div className="w-full space-y-2.5">
+                      {msg.toolCalls && msg.toolCalls.length > 0 && (
+                        <div className="space-y-1.5">
+                          {msg.toolCalls.map((tc) => <ToolCallStrip key={tc.id} item={tc} />)}
+                        </div>
+                      )}
+
+                      <div className="rounded-[14px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-5 py-4 shadow-[var(--xs-shadow-xs)]">
+                        <MarkdownView content={msg.content} />
+
+                        {msg.approval && (
+                          <div className="mt-4 rounded-[12px] border border-[var(--xs-baseplate-border)] bg-[var(--xs-baseplate-bg)]/45 p-3.5 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--xs-text-primary)]">
+                                <ShieldCheck className="h-4 w-4 text-[var(--xs-baseplate-fg)]" />
+                                <span>{msg.approval.actionTitle}</span>
+                              </div>
+                              {msg.approval.decision === 'allowed_once' && <Badge tone="success">已允许一次</Badge>}
+                              {msg.approval.decision === 'denied' && <Badge tone="danger">已拒绝 · 未执行</Badge>}
+                              {msg.approval.decision === 'pending' && <Badge tone="warning">待你拍板</Badge>}
+                            </div>
+                            <p className="text-[12.5px] text-[var(--xs-text-secondary)]">{msg.approval.targetDesc}</p>
+                            <pre className="overflow-x-auto rounded-lg border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] p-2.5 font-mono text-[12px] leading-relaxed text-[var(--xs-diff-add-fg)]">
+                              {msg.approval.diffPreview}
+                            </pre>
+                            {msg.approval.decision === 'pending' && (
+                              <div className="flex items-center justify-end gap-2 pt-1">
+                                <Button
+                                  variant="danger"
+                                  size="xs"
+                                  onClick={() => resolveApproval(activeSession.id, msg.id, 'denied')}
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                  拒绝
+                                </Button>
+                                <Button
+                                  variant="primary"
+                                  size="xs"
+                                  onClick={() => {
+                                    resolveApproval(activeSession.id, msg.id, 'allowed_once')
+                                    pushToast({ tone: 'success', title: '已允许一次', description: '原型模式下已记录决策。' })
+                                  }}
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                  允许一次
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {msg.bestOf && (
+                          <BestOfBlock
+                            round={msg.bestOf}
+                            onAdopt={(candidateId) => {
+                              resolveBestOf(activeSession.id, msg.id, { type: 'adopt', candidateId })
+                              pushToast({ tone: 'success', title: '已采用所选候选', description: '其余候选已折叠保留供随时回看。' })
+                            }}
+                            onMerge={() => {
+                              resolveBestOf(activeSession.id, msg.id, { type: 'merge' })
+                              pushToast({ tone: 'success', title: '已生成合并稿' })
+                            }}
+                            onReject={() => {
+                              resolveBestOf(activeSession.id, msg.id, { type: 'reject' })
+                              pushToast({ tone: 'info', title: '已否决本轮合参', description: '历史后续轮次不携带本轮候选正文。' })
+                            }}
+                          />
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1 px-1">
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(msg.content).catch(() => {})
+                            pushToast({ tone: 'success', title: '已复制回应正文' })
+                          }}
+                        >
+                          <Copy className="h-3 w-3" />
+                          复制
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => setOverlays((p) => ({ ...p, sedimentSessionId: activeSession.id }))}
+                        >
+                          <ArchiveRestore className="h-3 w-3" />
+                          沉淀到谱
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* 底部输入坞：谱弹层 + 临时挂载 + 合参开关 */}
+        <div className="border-t border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-5 py-3.5 lg:px-8 shrink-0">
+          <div className="mx-auto max-w-[820px] space-y-2.5">
+            {/* 工具条 */}
+            <div className="relative flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {/* 谱勾选弹层触发 */}
+                <div className="relative">
+                  <Button
+                    variant={draft.checkedPus.length > 0 ? 'secondary' : 'outline'}
+                    size="xs"
+                    onClick={() => setPuPopoverOpen((p) => !p)}
+                  >
+                    <BookMarked className="h-3.5 w-3.5 text-[var(--xs-brand)]" />
+                    谱（{draft.checkedPus.length}）
+                  </Button>
+                  {puPopoverOpen && (
+                    <div className="absolute bottom-9 left-0 z-30 w-[320px] rounded-[14px] border border-[var(--xs-border-strong)] bg-[var(--xs-bg-overlay)] p-3 shadow-[var(--xs-shadow-lg)] space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[12.5px] font-semibold">勾选本轮携带的谱</span>
+                        <button
+                          type="button"
+                          onClick={() => setPuPopoverOpen(false)}
+                          className="text-[var(--xs-text-tertiary)] hover:text-[var(--xs-text-primary)] cursor-pointer"
+                          aria-label="收起谱选择"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] text-[var(--xs-text-tertiary)]">默认在场 · 不可关</div>
+                        <div className="flex items-center justify-between rounded-lg bg-[var(--xs-bg-locked)] border border-[var(--xs-border)] px-2.5 py-1.5 text-[12px] text-[var(--xs-text-secondary)]">
+                          <span>八字底座 &amp; 底稿</span>
+                          <Lock className="h-3 w-3 opacity-70" />
+                        </div>
+                      </div>
+                      <div className="space-y-1 max-h-[200px] overflow-y-auto">
+                        <div className="text-[11px] text-[var(--xs-text-tertiary)]">我的谱（不含工作区与藏库）</div>
+                        {pus.map((pu) => {
+                          const checked = draft.checkedPus.includes(pu.slug)
+                          return (
+                            <label
+                              key={pu.slug}
+                              className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] hover:bg-[var(--xs-bg-hover)] cursor-pointer"
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => togglePu(pu.slug)}
+                                  className="accent-[var(--xs-brand)]"
+                                />
+                                <span className="truncate">{pu.title}</span>
+                              </span>
+                              <Badge tone={pu.level === 'base' ? 'brand' : 'neutral'}>
+                                {pu.level === 'base' ? '基础' : '可选'}
+                              </Badge>
+                            </label>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* 临时挂载触发 */}
+                <Button
+                  variant={selectedMountCount > 0 ? 'secondary' : 'outline'}
+                  size="xs"
+                  onClick={() => setOverlays((p) => ({ ...p, mountDrawerOpen: true }))}
+                >
+                  <Paperclip className="h-3.5 w-3.5 text-[var(--xs-nonpu-fg)]" />
+                  临时挂载{selectedMountCount > 0 ? `（${selectedMountCount}）` : ''}
+                </Button>
+
+                {/* 合参开关 */}
+                <Button
+                  variant={draft.bestOfEnabled ? 'primary' : 'outline'}
+                  size="xs"
+                  onClick={() =>
+                    activeSession && updateDraft(activeSession.id, { bestOfEnabled: !draft.bestOfEnabled })
+                  }
+                >
+                  <GitBranch className="h-3.5 w-3.5" />
+                  合参模式
+                </Button>
+
+                {draft.bestOfEnabled && (
+                  <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] px-1.5 py-0.5 text-[11.5px]">
+                    {[2, 3, 4].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => activeSession && updateDraft(activeSession.id, { bestOfLanes: n })}
+                        className={cn(
+                          'rounded px-1.5 py-0.5 cursor-pointer tabular-nums',
+                          draft.bestOfLanes === n
+                            ? 'bg-[var(--xs-brand)] text-[var(--xs-text-on-brand)] font-medium'
+                            : 'text-[var(--xs-text-secondary)]',
+                        )}
+                      >
+                        {n}路
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <span className="text-[11.5px] text-[var(--xs-text-tertiary)] hidden sm:inline">
+                Enter 发送 · Shift+Enter 换行
+              </span>
+            </div>
+
+            {/* 输入框 */}
+            <div className="relative">
+              <Textarea
+                rows={2}
+                value={draft.draftText}
+                onChange={(e) => activeSession && updateDraft(activeSession.id, { draftText: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    handleSend()
+                  }
+                }}
+                placeholder={
+                  draft.bestOfEnabled
+                    ? `输入问题，将同时交由 ${draft.bestOfLanes} 路视角并排回答…`
+                    : '继续追问，或描述你要理清的处境…'
+                }
+                className="pr-24 min-h-[72px]"
+              />
+              <div className="absolute bottom-2.5 right-2.5">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={!draft.draftText.trim() || mode === 'noModel'}
+                  onClick={handleSend}
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  发送
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTargetId(null)}
+        onConfirm={() => {
+          if (!deleteTarget) return
+          deleteSession(deleteTarget.id)
+          pushToast({ tone: 'info', title: '已删除问事记录' })
+        }}
+        title="确认删除这场问事？"
+        description={
+          <>
+            删除「<strong>{deleteTarget?.title}</strong>」后，其对话与依据记录将从列表中移除（不影响已沉淀到谱的内容）。
+          </>
+        }
+        confirmLabel="删除"
+        danger
+      />
+    </div>
+  )
+}

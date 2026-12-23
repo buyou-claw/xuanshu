@@ -1,0 +1,599 @@
+import { useState } from 'react'
+import {
+  Bell,
+  Check,
+  Cpu,
+  Database,
+  FolderSearch,
+  HardDrive,
+  Palette,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+} from 'lucide-react'
+import { MOCK_STORAGE_CATEGORIES } from '../data/mock-data'
+import { usePrototype } from '../store/prototype-store'
+import { useRouter } from '../router'
+import { useTheme, type ThemePreference } from '../theme'
+import { useToast } from '../components/ui/ToastProvider'
+import type { SettingsTab } from '../types/prototype'
+import {
+  Badge,
+  Banner,
+  Button,
+  Card,
+  Input,
+  Modal,
+  Textarea,
+  cn,
+} from '../components/ui/primitives'
+
+const SETTINGS_NAV: Array<{ id: SettingsTab; label: string; icon: typeof Cpu }> = [
+  { id: 'models', label: 'AI 模型', icon: Cpu },
+  { id: 'schedules', label: '定时与通知', icon: Bell },
+  { id: 'horosa', label: '玄学底座', icon: Sparkles },
+  { id: 'scan', label: '扫描目录', icon: FolderSearch },
+  { id: 'data', label: '数据与备份', icon: Database },
+  { id: 'appearance', label: '外观', icon: Palette },
+]
+
+function tabFromPath(pathname: string): SettingsTab {
+  if (pathname.includes('/schedules')) return 'schedules'
+  if (pathname.includes('/horosa')) return 'horosa'
+  if (pathname.includes('/scan')) return 'scan'
+  if (pathname.includes('/data')) return 'data'
+  if (pathname.includes('/appearance')) return 'appearance'
+  return 'models'
+}
+
+/**
+ * SLOT(T02/T03/T07/T11/T12): 设置六子页（AI 模型 / 定时与通知 / 玄学底座 / 扫描目录 / 数据与备份 / 外观）。
+ */
+export function SettingsPage() {
+  const { pathname, navigate } = useRouter()
+  const { preference, setPreference } = useTheme()
+  const { pushToast } = useToast()
+  const {
+    providers,
+    setDefaultProvider,
+    saveProvider,
+    probeProvider,
+    schedules,
+    updateSchedule,
+    scanDirs,
+    addScanDir,
+    removeScanDir,
+    excludeRules,
+    setExcludeRules,
+    showSwitcher,
+    setShowSwitcher,
+  } = usePrototype()
+
+  const activeTab = tabFromPath(pathname)
+
+  const [addModelOpen, setAddModelOpen] = useState(false)
+  const [newProvName, setNewProvName] = useState('')
+  const [newProvUrl, setNewProvUrl] = useState('https://api.openai.com/v1')
+  const [newProvModel, setNewProvModel] = useState('gpt-4.1')
+  const [newProvKey, setNewProvKey] = useState('')
+
+  const [backupModalOpen, setBackupModalOpen] = useState(false)
+  const [backupDir, setBackupDir] = useState('E:\\Backups\\XuanShu')
+  const [scanning, setScanning] = useState(false)
+  const [newScanPath, setNewScanPath] = useState('')
+
+  return (
+    <div className="flex h-full min-h-0 overflow-hidden">
+      {/* 左侧子导航 */}
+      <aside className="flex w-[190px] lg:w-[216px] shrink-0 flex-col border-r border-[var(--xs-border)] bg-[var(--xs-bg-sidebar)]/55 p-3">
+        <div className="px-2.5 pt-2 pb-3 text-[15px] font-semibold text-[var(--xs-text-primary)]">
+          设置
+        </div>
+        <nav className="space-y-1">
+          {SETTINGS_NAV.map((item) => {
+            const Icon = item.icon
+            const active = item.id === activeTab
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigate(`/settings/${item.id}`)}
+                className={cn(
+                  'flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-[13.5px] transition-all cursor-pointer',
+                  active
+                    ? 'bg-[var(--xs-bg-surface)] text-[var(--xs-text-primary)] font-medium shadow-[var(--xs-shadow-xs)] border border-[var(--xs-border)]'
+                    : 'text-[var(--xs-text-secondary)] hover:bg-[var(--xs-bg-hover)] border border-transparent',
+                )}
+              >
+                <Icon className={cn('h-4 w-4 shrink-0', active ? 'text-[var(--xs-brand)]' : 'text-[var(--xs-text-tertiary)]')} />
+                <span>{item.label}</span>
+              </button>
+            )
+          })}
+        </nav>
+      </aside>
+
+      {/* 右侧设置内容 */}
+      <div className="flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-[780px] px-6 py-8 lg:px-10 space-y-6">
+          {/* ─── 1. AI 模型 ─── */}
+          {activeTab === 'models' && (
+            <>
+              <header className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h1 className="font-serif-xs text-[24px] font-semibold">AI 模型</h1>
+                  <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
+                    密钥保存在独立凭据区，界面永不回显明文，也不会进入备份包。
+                  </p>
+                </div>
+                <Button variant="primary" size="sm" onClick={() => setAddModelOpen(true)}>
+                  <Plus className="h-4 w-4" />
+                  添加提供商
+                </Button>
+              </header>
+
+              <div className="space-y-3">
+                {providers.map((prov) => (
+                  <Card key={prov.id} className="p-4 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[15px] font-semibold">{prov.name}</span>
+                          {prov.isDefault && <Badge tone="brand">默认模型</Badge>}
+                          <Badge tone="neutral">{prov.protocol}</Badge>
+                          <Badge tone={prov.keyConfigured ? 'success' : 'warning'}>
+                            {prov.keyConfigured ? `已配置密钥 · ${prov.keyMask}` : '未填密钥'}
+                          </Badge>
+                        </div>
+                        <div className="font-mono text-[12px] text-[var(--xs-text-tertiary)]">
+                          {prov.baseUrl} · {prov.model}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {!prov.isDefault && (
+                          <Button variant="ghost" size="xs" onClick={() => setDefaultProvider(prov.id)}>
+                            设为默认
+                          </Button>
+                        )}
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          onClick={() => {
+                            probeProvider(prov.id)
+                            pushToast({ tone: 'info', title: `已执行「${prov.name}」连通探测（原型模拟）` })
+                          }}
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          一键探测
+                        </Button>
+                      </div>
+                    </div>
+
+                    {prov.lastProbe && (
+                      <div
+                        className={cn(
+                          'rounded-[10px] border px-3 py-2 text-[12.5px] flex items-center justify-between gap-2',
+                          prov.lastProbe.ok
+                            ? 'bg-[var(--xs-success-bg)]/70 border-[var(--xs-success-border)] text-[var(--xs-success-fg)]'
+                            : 'bg-[var(--xs-danger-bg)]/70 border-[var(--xs-danger-border)] text-[var(--xs-danger-fg)]',
+                        )}
+                      >
+                        <span>
+                          {prov.lastProbe.detail}
+                          {prov.lastProbe.latencyMs ? `（${prov.lastProbe.latencyMs}ms）` : ''}
+                        </span>
+                        <span className="opacity-80 shrink-0">{prov.lastProbe.at}</span>
+                      </div>
+                    )}
+                  </Card>
+                ))}
+              </div>
+            </>
+          )}
+
+          {/* ─── 2. 定时与通知 ─── */}
+          {activeTab === 'schedules' && (
+            <>
+              <header>
+                <h1 className="font-serif-xs text-[24px] font-semibold">定时与通知</h1>
+                <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
+                  错过计划时刻后，下次启动会自动补发并显式标注「补」。
+                </p>
+              </header>
+              <div className="space-y-3.5">
+                {schedules.map((sch) => (
+                  <Card key={sch.id} className="p-4 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[15px] font-semibold">{sch.name}</span>
+                          <Badge tone={sch.lastStatus === 'catchup' ? 'warning' : 'success'}>
+                            {sch.lastRunLabel}
+                          </Badge>
+                        </div>
+                        <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">{sch.desc}</p>
+                      </div>
+                      <label className="inline-flex items-center gap-2 text-[12.5px] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={sch.enabled}
+                          onChange={(e) => updateSchedule(sch.id, { enabled: e.target.checked })}
+                          className="accent-[var(--xs-brand)]"
+                        />
+                        启用
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-[var(--xs-border)] text-[13px]">
+                      <div>
+                        <label className="mb-1 block text-[11.5px] text-[var(--xs-text-tertiary)]">每日时刻</label>
+                        <Input
+                          type="time"
+                          value={sch.time}
+                          onChange={(e) => updateSchedule(sch.id, { time: e.target.value })}
+                          className="h-8"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11.5px] text-[var(--xs-text-tertiary)]">时区</label>
+                        <Input
+                          value={sch.timezone}
+                          onChange={(e) => updateSchedule(sch.id, { timezone: e.target.value })}
+                          className="h-8 font-mono text-[12px]"
+                        />
+                      </div>
+                      <div className="flex flex-col justify-end gap-1.5">
+                        <label className="inline-flex items-center gap-2 text-[12.5px] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={sch.notifyEnabled}
+                            onChange={(e) => updateSchedule(sch.id, { notifyEnabled: e.target.checked })}
+                            className="accent-[var(--xs-brand)]"
+                          />
+                          桌面通知提醒
+                        </label>
+                        {sch.id === 'sch-rikke' && (
+                          <label className="inline-flex items-center gap-2 text-[12.5px] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={sch.aiEnabled}
+                              onChange={(e) => updateSchedule(sch.id, { aiEnabled: e.target.checked })}
+                              className="accent-[var(--xs-brand)]"
+                            />
+                            启用 AI 提示段
+                          </label>
+                        )}
+                      </div>
+                    </div>
+                  </Card>
+                ))}
+              </div>
+            </>
+          )}
+
+          {/* ─── 3. 玄学底座 ─── */}
+          {activeTab === 'horosa' && (
+            <>
+              <header>
+                <h1 className="font-serif-xs text-[24px] font-semibold">玄学底座</h1>
+                <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
+                  始终在本地回环运行，由玄枢托管生命周期；不可关闭，不会拖垮应用界面。
+                </p>
+              </header>
+              <Card className="p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[16px] font-semibold">horosa-skill</span>
+                      <Badge tone="baseplate">目标版本 v0.57.0</Badge>
+                      <Badge tone="success">回环就绪（原型）</Badge>
+                    </div>
+                    <div className="font-mono text-[12px] text-[var(--xs-text-tertiary)]">
+                      http://127.0.0.1:8765/mcp
+                    </div>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => pushToast({ tone: 'success', title: '底座探测正常（原型占位）', description: 'T03 将接入 horosa-skill v0.57.0 真实托管与 SHA256 校验。' })}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    重新探测
+                  </Button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-[var(--xs-border)] text-[13px]">
+                  <div className="rounded-[10px] bg-[var(--xs-bg-subtle)] p-3">
+                    <div className="text-[11.5px] text-[var(--xs-text-tertiary)]">安全边界</div>
+                    <div className="mt-1 font-medium flex items-center gap-1.5">
+                      <ShieldCheck className="h-4 w-4 text-[var(--xs-success-fg)]" />
+                      仅限本机回环访问，不暴露局域网
+                    </div>
+                  </div>
+                  <div className="rounded-[10px] bg-[var(--xs-bg-subtle)] p-3">
+                    <div className="text-[11.5px] text-[var(--xs-text-tertiary)]">制品校验</div>
+                    <div className="mt-1 font-medium">同版运行时配套 · SHA256 校验门</div>
+                  </div>
+                </div>
+
+                <Banner tone="info" title="参考规格">
+                  交互规格参考已同步至星阙桌面端 <strong>Horosa-Windows v3.17.0</strong>，玄枢只照规格重实现，不搬运代码。
+                </Banner>
+              </Card>
+            </>
+          )}
+
+          {/* ─── 4. 扫描目录 ─── */}
+          {activeTab === 'scan' && (
+            <>
+              <header className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h1 className="font-serif-xs text-[24px] font-semibold">扫描目录</h1>
+                  <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
+                    登记外部工作区目录后，自动提炼项目概要进「事记」与「底稿」，不读代码正文。
+                  </p>
+                </div>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={scanning}
+                  onClick={() => {
+                    setScanning(true)
+                    window.setTimeout(() => {
+                      setScanning(false)
+                      pushToast({ tone: 'success', title: '扫描完成（原型占位）', description: '已刷新 3 个目录的活动区间。' })
+                    }, 800)
+                  }}
+                >
+                  <RefreshCw className={cn('h-3.5 w-3.5', scanning && 'animate-spin')} />
+                  {scanning ? '扫描中…' : '立即扫描'}
+                </Button>
+              </header>
+
+              <div className="flex gap-2">
+                <Input
+                  value={newScanPath}
+                  onChange={(e) => setNewScanPath(e.target.value)}
+                  placeholder="粘贴本地工作区目录路径，如 E:\my-projects"
+                  className="font-mono text-[13px]"
+                />
+                <Button
+                  variant="outline"
+                  size="md"
+                  onClick={() => {
+                    const p = newScanPath.trim() || 'E:\\workspace-demo'
+                    addScanDir(p.split(/[\\/]/).filter(Boolean).pop() || '新建目录', p)
+                    setNewScanPath('')
+                    pushToast({ tone: 'success', title: '已加入扫描目录' })
+                  }}
+                >
+                  <Plus className="h-4 w-4" />
+                  添加
+                </Button>
+              </div>
+
+              <div className="space-y-2.5">
+                {scanDirs.map((dir) => (
+                  <Card key={dir.id} className="p-4 flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-[14.5px]">{dir.name}</span>
+                        <Badge tone={dir.status === 'ready' ? 'success' : 'warning'}>
+                          {dir.status === 'ready' ? `${dir.projectCount} 个项目` : '目录离线（事记保持冻结）'}
+                        </Badge>
+                      </div>
+                      <div className="mt-0.5 font-mono text-[12px] text-[var(--xs-text-tertiary)] truncate">{dir.path}</div>
+                      <div className="mt-1 text-[11.5px] text-[var(--xs-text-muted)]">最近扫描：{dir.lastScannedAt}</div>
+                    </div>
+                    <Button variant="ghost" size="xs" onClick={() => removeScanDir(dir.id)}>
+                      <Trash2 className="h-3.5 w-3.5 text-[var(--xs-danger-fg)]" />
+                    </Button>
+                  </Card>
+                ))}
+              </div>
+
+              <Card className="p-4 space-y-2">
+                <label className="text-[13px] font-medium">排除规则（每行一条）</label>
+                <Textarea
+                  rows={4}
+                  value={excludeRules}
+                  onChange={(e) => setExcludeRules(e.target.value)}
+                  className="font-mono text-[12.5px]"
+                />
+              </Card>
+            </>
+          )}
+
+          {/* ─── 5. 数据与备份 ─── */}
+          {activeTab === 'data' && (
+            <>
+              <header className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h1 className="font-serif-xs text-[24px] font-semibold">数据与备份</h1>
+                  <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
+                    一切数据都在你本机，随时可整体备份带走。
+                  </p>
+                </div>
+                <Button variant="primary" size="sm" onClick={() => setBackupModalOpen(true)}>
+                  <HardDrive className="h-4 w-4" />
+                  一键备份
+                </Button>
+              </header>
+
+              <Banner tone="info" title="独立数据目录（与外部工具零交集）">
+                当前数据位于 <code className="font-mono">~/.xuanshu/xuanshu</code>，绝不读写用户真实的 <code className="font-mono">~/.dsh</code>。备份清单自动排除 API 密钥与缓存。
+              </Banner>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {MOCK_STORAGE_CATEGORIES.map((cat) => (
+                  <Card key={cat.name} className="p-4 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-semibold text-[var(--xs-text-primary)]">{cat.name}</div>
+                      <div className="mt-0.5 text-[12px] text-[var(--xs-text-tertiary)]">{cat.note}</div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-[14.5px] font-semibold tabular-nums text-[var(--xs-brand)]">{cat.sizeLabel}</div>
+                      <div className="text-[11px] text-[var(--xs-text-tertiary)]">{cat.countLabel}</div>
+                    </div>
+                  </Card>
+                ))}
+              </div>
+            </>
+          )}
+
+          {/* ─── 6. 外观 ─── */}
+          {activeTab === 'appearance' && (
+            <>
+              <header>
+                <h1 className="font-serif-xs text-[24px] font-semibold">外观</h1>
+                <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
+                  克制留白的宣纸浅色与墨玉深色，支持跟随系统切换。
+                </p>
+              </header>
+
+              <Card className="p-5 space-y-4">
+                <div className="text-[14px] font-semibold">主题模式</div>
+                <div className="grid grid-cols-3 gap-3">
+                  {([
+                    { id: 'light', label: '宣纸浅色', desc: '暖白底面，玄青主色' },
+                    { id: 'dark', label: '墨玉深色', desc: '低对比炭黑，浅靛主色' },
+                    { id: 'system', label: '跟随系统', desc: '自动匹配操作系统偏好' },
+                  ] as Array<{ id: ThemePreference; label: string; desc: string }>).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPreference(opt.id)}
+                      className={cn(
+                        'rounded-[12px] border p-4 text-left transition-all cursor-pointer',
+                        preference === opt.id
+                          ? 'border-[var(--xs-brand)] bg-[var(--xs-brand-soft)]/60'
+                          : 'border-[var(--xs-border)] bg-[var(--xs-bg-surface)] hover:bg-[var(--xs-bg-hover)]',
+                      )}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[14px] font-semibold">{opt.label}</span>
+                        {preference === opt.id && <Check className="h-4 w-4 text-[var(--xs-brand)]" />}
+                      </div>
+                      <div className="mt-1 text-[12px] text-[var(--xs-text-tertiary)]">{opt.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              </Card>
+
+              <Card className="p-5 flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-[14px] font-semibold">原型状态预览切换器</div>
+                  <div className="mt-0.5 text-[12.5px] text-[var(--xs-text-tertiary)]">
+                    控制左下角浮动状态胶囊是否显示（仅原型走查期使用）。
+                  </div>
+                </div>
+                <label className="inline-flex items-center gap-2 text-[13px] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showSwitcher}
+                    onChange={(e) => setShowSwitcher(e.target.checked)}
+                    className="accent-[var(--xs-brand)]"
+                  />
+                  显示
+                </label>
+              </Card>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* 添加模型提供商弹窗 */}
+      <Modal
+        open={addModelOpen}
+        onClose={() => setAddModelOpen(false)}
+        title="添加 AI 提供商"
+        subtitle="兼容 OpenAI 接口、Anthropic 原生接口与本机 Ollama 等服务。"
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setAddModelOpen(false)}>取消</Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                saveProvider({
+                  id: `prov-${Date.now()}`,
+                  name: newProvName.trim() || '自定义模型',
+                  protocol: 'OpenAI 兼容',
+                  baseUrl: newProvUrl.trim(),
+                  model: newProvModel.trim(),
+                  isDefault: false,
+                  enabled: true,
+                  keyConfigured: Boolean(newProvKey.trim()),
+                  keyMask: newProvKey.trim() ? `••••${newProvKey.trim().slice(-4)}` : undefined,
+                })
+                setNewProvName('')
+                setNewProvKey('')
+                setAddModelOpen(false)
+                pushToast({ tone: 'success', title: '已添加提供商（原型模拟）' })
+              }}
+            >
+              保存
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3.5">
+          <div>
+            <label className="mb-1 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">名称</label>
+            <Input value={newProvName} onChange={(e) => setNewProvName(e.target.value)} placeholder="如：主力 OpenAI" />
+          </div>
+          <div>
+            <label className="mb-1 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">接口地址</label>
+            <Input value={newProvUrl} onChange={(e) => setNewProvUrl(e.target.value)} className="font-mono text-[13px]" />
+          </div>
+          <div>
+            <label className="mb-1 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">模型名</label>
+            <Input value={newProvModel} onChange={(e) => setNewProvModel(e.target.value)} className="font-mono text-[13px]" />
+          </div>
+          <div>
+            <label className="mb-1 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">API 密钥（保存后永不回显明文）</label>
+            <Input type="password" value={newProvKey} onChange={(e) => setNewProvKey(e.target.value)} placeholder="sk-..." />
+          </div>
+        </div>
+      </Modal>
+
+      {/* 一键备份弹窗 */}
+      <Modal
+        open={backupModalOpen}
+        onClose={() => setBackupModalOpen(false)}
+        title="一键备份我的数据"
+        subtitle="生成包含 8 品类与逐文件校验清单的独立备份目录（自动排除密钥与缓存）。"
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setBackupModalOpen(false)}>取消</Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                setBackupModalOpen(false)
+                pushToast({
+                  tone: 'success',
+                  title: '备份预览已完成（原型模拟）',
+                  description: `目标：${backupDir} · 已自动跳过 API 密钥`,
+                })
+              }}
+            >
+              开始备份
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3.5">
+          <div>
+            <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">目标备份目录</label>
+            <Input value={backupDir} onChange={(e) => setBackupDir(e.target.value)} className="font-mono text-[13px]" />
+          </div>
+          <Banner tone="success" title="本次备份包含">
+            谱、藏库登记表、底稿、事记、问事记录、索引库、已导出配方与八字快照（共约 3.6 MB），附带逐文件校验清单。
+          </Banner>
+        </div>
+      </Modal>
+    </div>
+  )
+}

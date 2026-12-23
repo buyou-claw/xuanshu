@@ -1,0 +1,322 @@
+import { useEffect, useState } from 'react'
+import { AlertTriangle, Check, MapPin, Minus, Plus, Search } from 'lucide-react'
+import { MOCK_CITIES } from '../../data/mock-data'
+import { usePrototype } from '../../store/prototype-store'
+import { useToast } from '../ui/ToastProvider'
+import { Badge, Banner, Button, Input, Modal, cn } from '../ui/primitives'
+
+/**
+ * SLOT(T03): 冷启动八字录入向导（含城市检索 / 手动经纬度 / 4 分钟微调 / 上游澄清闸演示）。
+ */
+export function BaziWizardModal() {
+  const { bazi, setBaziEstablished, skipColdStart, overlays, setOverlays } = usePrototype()
+  const { pushToast } = useToast()
+
+  const [step, setStep] = useState<1 | 2 | 3>(1)
+  const [gender, setGender] = useState<'男' | '女'>('男')
+  const [birthDate, setBirthDate] = useState('1994-05-18')
+  const [birthTime, setBirthTime] = useState('09:40')
+  const [cityQuery, setCityQuery] = useState('')
+  const [selectedCity, setSelectedCity] = useState(MOCK_CITIES[0])
+  const [manualCoord, setManualCoord] = useState(false)
+  const [lon, setLon] = useState('120.1551')
+  const [lat, setLat] = useState('30.2741')
+  const [timeAlg, setTimeAlg] = useState('平太阳 → 真太阳时（含均时差校正）')
+  const [simulateClarify, setSimulateClarify] = useState(false)
+
+  useEffect(() => {
+    if (!overlays.baziWizardOpen) return
+    setStep(1)
+    setSimulateClarify(false)
+    if (overlays.baziWizardPrefill) {
+      setGender(bazi.gender)
+      setBirthDate(bazi.birthDate)
+      setBirthTime(bazi.birthTime)
+      const found = MOCK_CITIES.find((c) => c.label === bazi.city) ?? MOCK_CITIES[0]
+      setSelectedCity(found)
+      setLon(String(bazi.longitude))
+      setLat(String(bazi.latitude))
+      setTimeAlg(bazi.timeAlg)
+    }
+  }, [overlays.baziWizardOpen, overlays.baziWizardPrefill, bazi])
+
+  const close = () => setOverlays((prev) => ({ ...prev, baziWizardOpen: false }))
+
+  const nudgeMinutes = (delta: number) => {
+    const [hh, mm] = birthTime.split(':').map(Number)
+    if (Number.isNaN(hh) || Number.isNaN(mm)) return
+    const total = ((hh * 60 + mm + delta) % 1440 + 1440) % 1440
+    const nextH = String(Math.floor(total / 60)).padStart(2, '0')
+    const nextM = String(total % 60).padStart(2, '0')
+    setBirthTime(`${nextH}:${nextM}`)
+  }
+
+  const filteredCities = MOCK_CITIES.filter((c) =>
+    cityQuery.trim() === '' ? true : c.label.includes(cityQuery.trim()),
+  )
+
+  const handleConfirm = () => {
+    setBaziEstablished({
+      gender,
+      birthDate,
+      birthTime,
+      city: manualCoord ? `自定义坐标 (${Number(lon).toFixed(2)}°E)` : selectedCity.label,
+      longitude: Number(lon) || selectedCity.longitude,
+      latitude: Number(lat) || selectedCity.latitude,
+      timezone: selectedCity.timezone,
+      timeAlg,
+    })
+    pushToast({
+      tone: 'success',
+      title: '已立起先天底座',
+      description: '原型模式下已更新命盘条与「档案 → 命盘」。',
+    })
+    close()
+  }
+
+  return (
+    <Modal
+      open={overlays.baziWizardOpen}
+      onClose={close}
+      widthClass="max-w-[560px]"
+      title={overlays.baziWizardPrefill ? '重新录制出生信息' : '立起你的先天底座'}
+      subtitle="录入只负责记录原始钟表时与地点，真太阳时由玄学底座统一计算。"
+      footer={
+        <div className="flex w-full items-center justify-between gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              skipColdStart()
+              close()
+              pushToast({ tone: 'info', title: '已先跳过', description: '你仍可随时空手问事，或在「档案 → 命盘」补录。' })
+            }}
+          >
+            先跳过，空手问事
+          </Button>
+          <div className="flex items-center gap-2">
+            {step > 1 && (
+              <Button variant="secondary" size="sm" onClick={() => setStep((s) => (s - 1) as 1 | 2)}>
+                上一步
+              </Button>
+            )}
+            {step < 3 ? (
+              <Button variant="primary" size="sm" onClick={() => setStep((s) => (s + 1) as 2 | 3)}>
+                下一步
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={simulateClarify}
+                onClick={handleConfirm}
+              >
+                <Check className="h-3.5 w-3.5" />
+                确认立盘
+              </Button>
+            )}
+          </div>
+        </div>
+      }
+    >
+      {/* 步骤指示 */}
+      <div className="mb-5 flex items-center gap-2">
+        {[
+          { num: 1, label: '出生时刻' },
+          { num: 2, label: '出生地点与时区' },
+          { num: 3, label: '口径核对与出盘' },
+        ].map((s, idx) => (
+          <div key={s.num} className="flex items-center gap-2 flex-1">
+            <div
+              className={cn(
+                'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11.5px] font-medium tabular-nums border',
+                step === s.num
+                  ? 'bg-[var(--xs-brand)] text-[var(--xs-text-on-brand)] border-transparent'
+                  : step > s.num
+                    ? 'bg-[var(--xs-success-bg)] text-[var(--xs-success-fg)] border-[var(--xs-success-border)]'
+                    : 'bg-[var(--xs-bg-subtle)] text-[var(--xs-text-tertiary)] border-[var(--xs-border)]',
+              )}
+            >
+              {s.num}
+            </div>
+            <span className={cn('text-[12.5px] whitespace-nowrap', step === s.num ? 'font-medium text-[var(--xs-text-primary)]' : 'text-[var(--xs-text-tertiary)]')}>
+              {s.label}
+            </span>
+            {idx < 2 && <div className="h-px flex-1 bg-[var(--xs-border)]" />}
+          </div>
+        ))}
+      </div>
+
+      {step === 1 && (
+        <div className="space-y-4">
+          <div>
+            <div className="mb-1.5 text-[12.5px] font-medium text-[var(--xs-text-secondary)]">乾坤（排大运顺逆）</div>
+            <div className="inline-flex rounded-[10px] border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] p-1">
+              {(['男', '女'] as const).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => setGender(g)}
+                  className={cn(
+                    'rounded-[8px] px-5 py-1.5 text-[13.5px] font-medium cursor-pointer transition-all',
+                    gender === g
+                      ? 'bg-[var(--xs-bg-surface)] text-[var(--xs-text-primary)] shadow-[var(--xs-shadow-xs)] border border-[var(--xs-border)]'
+                      : 'text-[var(--xs-text-secondary)] border border-transparent',
+                  )}
+                >
+                  {g}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">公历出生日期</label>
+              <Input type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">出生钟表时间</label>
+              <Input type="time" value={birthTime} onChange={(e) => setBirthTime(e.target.value)} />
+            </div>
+          </div>
+
+          <div className="rounded-[12px] border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] p-3 flex items-center justify-between gap-3">
+            <div className="text-[12.5px] text-[var(--xs-text-secondary)]">
+              按经度细微校准（每 <strong>4 分钟</strong> 约合 1° 经度时差）
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button variant="outline" size="xs" onClick={() => nudgeMinutes(-4)}>
+                <Minus className="h-3 w-3" /> 4 分
+              </Button>
+              <Button variant="outline" size="xs" onClick={() => nudgeMinutes(4)}>
+                <Plus className="h-3 w-3" /> 4 分
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {step === 2 && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[12.5px] font-medium text-[var(--xs-text-secondary)]">
+              {manualCoord ? '手动经纬度' : '离线城市库检索'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setManualCoord((prev) => !prev)}
+              className="text-[12.5px] text-[var(--xs-brand)] hover:underline cursor-pointer"
+            >
+              {manualCoord ? '切回城市选择' : '改用经纬度输入'}
+            </button>
+          </div>
+
+          {!manualCoord ? (
+            <div className="space-y-2.5">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--xs-text-muted)]" />
+                <Input
+                  value={cityQuery}
+                  onChange={(e) => setCityQuery(e.target.value)}
+                  placeholder="输入城市名称，如杭州、成都…"
+                  className="pl-9"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2 max-h-[190px] overflow-y-auto pr-1">
+                {filteredCities.map((city) => {
+                  const active = city.label === selectedCity.label
+                  return (
+                    <button
+                      key={city.label}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCity(city)
+                        setLon(String(city.longitude))
+                        setLat(String(city.latitude))
+                      }}
+                      className={cn(
+                        'flex items-center justify-between rounded-[10px] border px-3 py-2 text-left text-[13px] cursor-pointer transition-colors',
+                        active
+                          ? 'border-[var(--xs-brand-border)] bg-[var(--xs-brand-soft)] text-[var(--xs-text-primary)] font-medium'
+                          : 'border-[var(--xs-border)] bg-[var(--xs-bg-surface)] text-[var(--xs-text-secondary)] hover:bg-[var(--xs-bg-hover)]',
+                      )}
+                    >
+                      <span className="flex items-center gap-1.5 truncate">
+                        <MapPin className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                        {city.label}
+                      </span>
+                      <span className="text-[11px] tabular-nums text-[var(--xs-text-tertiary)]">
+                        {city.longitude.toFixed(1)}°E
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">东经 (°)</label>
+                <Input value={lon} onChange={(e) => setLon(e.target.value)} />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">北纬 (°)</label>
+                <Input value={lat} onChange={(e) => setLat(e.target.value)} />
+              </div>
+            </div>
+          )}
+
+          <div className="rounded-[10px] border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] px-3.5 py-2.5 text-[12.5px] text-[var(--xs-text-secondary)]">
+            自动识别时区：<strong>{selectedCity.timezone}</strong> · 夏令时：<strong>否</strong>（每次重开弹窗自动重置临时时区覆盖）
+          </div>
+        </div>
+      )}
+
+      {step === 3 && (
+        <div className="space-y-4">
+          <div className="rounded-[12px] border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] p-4 space-y-2 text-[13.5px]">
+            <div className="flex justify-between">
+              <span className="text-[var(--xs-text-tertiary)]">出生信息</span>
+              <span className="font-medium">{gender} · {birthDate} {birthTime}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[var(--xs-text-tertiary)]">出生地点</span>
+              <span className="font-medium">{manualCoord ? `${lon}°E, ${lat}°N` : selectedCity.label}</span>
+            </div>
+            <div className="flex justify-between gap-4">
+              <span className="text-[var(--xs-text-tertiary)] shrink-0">时间口径</span>
+              <span className="font-medium text-right">{timeAlg}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between rounded-[10px] border border-[var(--xs-border)] px-3 py-2">
+            <span className="text-[12.5px] text-[var(--xs-text-secondary)]">演示：模拟上游口径澄清提示（不落盘）</span>
+            <button
+              type="button"
+              onClick={() => setSimulateClarify((p) => !p)}
+              className="cursor-pointer"
+            >
+              <Badge tone={simulateClarify ? 'warning' : 'neutral'}>
+                {simulateClarify ? '已开启澄清态' : '切换预览'}
+              </Badge>
+            </button>
+          </div>
+
+          {simulateClarify ? (
+            <Banner tone="warning" title="玄学底座需要你先确认一项口径">
+              检测到该日期所在时段可能跨越子时换日或夏令时边界。为避免误排盘，本次<strong>不会写入本地命盘文件</strong>。你可以返回上一步微调时刻，或取消澄清模拟后继续确认。
+            </Banner>
+          ) : (
+            <Banner tone="info" title="准备就绪">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0 hidden" />
+                <span>确认后将写入玄枢独立目录的八字快照，并同步点亮「今日」命盘条与「档案 → 命盘」。</span>
+              </div>
+            </Banner>
+          )}
+        </div>
+      )}
+    </Modal>
+  )
+}

@@ -36,11 +36,13 @@ export function AppShell({
   health,
   onOpenCommand,
   unreadTouchCount = 0,
+  sidebarFooterExtra,
   children,
 }: {
   health: HealthState
   onOpenCommand: () => void
   unreadTouchCount?: number
+  sidebarFooterExtra?: React.ReactNode
   children: React.ReactNode
 }) {
   const { pathname, navigate } = useRouter()
@@ -169,8 +171,9 @@ export function AppShell({
           </div>
         </nav>
 
-        {/* 底部固定区：设置 + 双模 + 服务状态 */}
+        {/* 底部固定区：原型切换（如有）+ 设置 + 双模 + 服务状态 */}
         <div className="border-t border-[var(--xs-border)] p-2.5 space-y-1.5">
+          {sidebarFooterExtra}
           <button
             type="button"
             aria-current={inSettings ? 'page' : undefined}

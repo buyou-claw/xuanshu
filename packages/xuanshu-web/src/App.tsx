@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   Archive,
   Bookmark,
+  BookMarked,
   Compass,
   FlaskConical,
   MessageSquareText,
@@ -11,46 +12,30 @@ import {
 } from 'lucide-react'
 import { AppShell, type HealthState } from './components/shell/AppShell'
 import { CommandPalette, type CommandItem } from './components/shell/CommandPalette'
-import { Badge, Banner, Card } from './components/ui/primitives'
+import { PrototypeSwitcher } from './components/shell/PrototypeSwitcher'
+import { MingpanDrawer } from './components/overlays/MingpanDrawer'
+import { BaziWizardModal } from './components/overlays/BaziWizardModal'
+import { TouchDetailDrawer } from './components/overlays/TouchDetailDrawer'
+import { MountDrawer } from './components/overlays/MountDrawer'
+import { SedimentModal } from './components/overlays/SedimentModal'
+import { PuEditDrawer } from './components/overlays/PuEditDrawer'
+import { PuCreateWizardModal } from './components/overlays/PuCreateWizardModal'
+import { CangRegisterDrawer } from './components/overlays/CangRegisterDrawer'
+import { ToastProvider } from './components/ui/ToastProvider'
+import { TodayPage } from './pages/TodayPage'
+import { ConsultPage } from './pages/ConsultPage'
+import { ArchivePage } from './pages/ArchivePage'
+import { CangPage } from './pages/CangPage'
+import { WorkshopPage } from './pages/WorkshopPage'
+import { SettingsPage } from './pages/SettingsPage'
+import { PrototypeProvider, usePrototype } from './store/prototype-store'
 import { RouterProvider, useRouter } from './router'
 import { ThemeProvider, useTheme } from './theme'
-import { ToastProvider } from './components/ui/ToastProvider'
-
-function PlaceholderView({
-  title,
-  subtitle,
-  badge,
-  health,
-}: {
-  title: string
-  subtitle: string
-  badge: string
-  health: HealthState
-}) {
-  return (
-    <div className="flex-1 overflow-y-auto px-6 py-8 lg:px-10">
-      <div className="mx-auto max-w-[820px] space-y-5">
-        <div className="flex items-center gap-3">
-          <h1 className="font-serif-xs text-[26px] font-semibold tracking-tight">{title}</h1>
-          <Badge tone="brand">{badge}</Badge>
-        </div>
-        <p className="text-[14.5px] text-[var(--xs-text-secondary)]">{subtitle}</p>
-        <Card className="p-5 space-y-3">
-          <div className="text-[13px] font-medium text-[var(--xs-text-secondary)]">本地服务与隔离状态</div>
-          <Banner tone={health.connected ? 'success' : 'warning'}>
-            {health.connected
-              ? `已连接独立本地服务（版本目录已隔离：${health.dataDir ?? ''}）`
-              : '未检测到本地服务响应，当前展示静态外壳。'}
-          </Banner>
-        </Card>
-      </div>
-    </div>
-  )
-}
 
 function ShellContainer() {
   const { pathname, navigate } = useRouter()
   const { resolved, toggleTheme } = useTheme()
+  const { touchEntries, pus, sessions, setActiveSessionId, cang, setOverlays } = usePrototype()
   const [commandOpen, setCommandOpen] = useState(false)
   const [health, setHealth] = useState<HealthState>({ connected: false })
 
@@ -87,14 +72,22 @@ function ShellContainer() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
+  const unreadTouchCount = useMemo(
+    () => touchEntries.filter((e) => e.unread).length,
+    [touchEntries],
+  )
+
   const commandItems = useMemo<CommandItem[]>(
     () => [
       { id: 'nav-today', group: '导航', title: '今日', subtitle: '命盘、一句开问与早晚时间轴', icon: <Compass className="h-4 w-4" />, onSelect: () => navigate('/') },
       { id: 'nav-consult', group: '导航', title: '问事', subtitle: '聊问合一主工作台', icon: <MessageSquareText className="h-4 w-4" />, onSelect: () => navigate('/consult') },
-      { id: 'nav-archive', group: '导航', title: '档案', subtitle: '底稿 · 谱 · 事记 · 命盘', icon: <Archive className="h-4 w-4" />, onSelect: () => navigate('/archive') },
+      { id: 'nav-archive-digao', group: '导航', title: '档案 · 底稿', subtitle: '纯派生双段汇总', icon: <Archive className="h-4 w-4" />, onSelect: () => navigate('/archive/digao') },
+      { id: 'nav-archive-pu', group: '导航', title: '档案 · 谱', subtitle: '个人基础与可选资料', icon: <BookMarked className="h-4 w-4" />, onSelect: () => navigate('/archive/pu') },
+      { id: 'nav-archive-shiji', group: '导航', title: '档案 · 事记', subtitle: '项目活动记录与恢复', icon: <Archive className="h-4 w-4" />, onSelect: () => navigate('/archive/shiji') },
+      { id: 'nav-archive-mingpan', group: '导航', title: '档案 · 命盘', subtitle: '只读四柱与双时口径', icon: <Compass className="h-4 w-4" />, onSelect: () => navigate('/archive/mingpan') },
       { id: 'nav-cang', group: '导航', title: '藏库', subtitle: '仅本地指针 · 永不上 AI', icon: <Bookmark className="h-4 w-4" />, onSelect: () => navigate('/cang') },
       { id: 'nav-workshop', group: '导航', title: '工坊 · 配方', subtitle: '创建并导出可复用配方', icon: <FlaskConical className="h-4 w-4" />, onSelect: () => navigate('/workshop') },
-      { id: 'nav-settings', group: '导航', title: '设置', subtitle: '模型、定时、底座与备份', icon: <Settings className="h-4 w-4" />, onSelect: () => navigate('/settings/models') },
+      { id: 'nav-settings', group: '导航', title: '设置 · AI 模型', subtitle: '模型、定时、底座与备份', icon: <Settings className="h-4 w-4" />, onSelect: () => navigate('/settings/models') },
       {
         id: 'act-theme',
         group: '操作',
@@ -103,29 +96,70 @@ function ShellContainer() {
         icon: resolved === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />,
         onSelect: toggleTheme,
       },
+      ...pus.map((pu) => ({
+        id: `pu-${pu.slug}`,
+        group: '我的谱',
+        title: pu.title,
+        subtitle: pu.summary,
+        icon: <BookMarked className="h-4 w-4" />,
+        onSelect: () => {
+          navigate('/archive/pu')
+          setOverlays((p) => ({ ...p, puEditSlug: pu.slug }))
+        },
+      })),
+      ...sessions.map((s) => ({
+        id: `sess-${s.id}`,
+        group: '最近问事',
+        title: s.title,
+        subtitle: s.updatedAt,
+        icon: <MessageSquareText className="h-4 w-4" />,
+        onSelect: () => {
+          setActiveSessionId(s.id)
+          navigate('/consult')
+        },
+      })),
+      ...cang.map((c) => ({
+        id: `cang-${c.id}`,
+        group: '藏库指针（不上 AI）',
+        title: c.name,
+        subtitle: c.path,
+        icon: <Bookmark className="h-4 w-4" />,
+        onSelect: () => navigate('/cang'),
+      })),
     ],
-    [navigate, resolved, toggleTheme],
+    [cang, navigate, pus, resolved, sessions, setActiveSessionId, setOverlays, toggleTheme],
   )
 
-  let view = (
-    <PlaceholderView title="今日" subtitle="精炼命盘条、一句开问与早晚时间轴将在此呈现。" badge="外壳就绪" health={health} />
-  )
+  let page = <TodayPage />
   if (pathname.startsWith('/consult')) {
-    view = <PlaceholderView title="问事" subtitle="聊问合一主工作台外壳已就绪。" badge="外壳就绪" health={health} />
+    page = <ConsultPage />
   } else if (pathname.startsWith('/archive')) {
-    view = <PlaceholderView title="档案" subtitle="底稿 · 谱 · 事记 · 命盘统一归入此处。" badge="外壳就绪" health={health} />
+    page = <ArchivePage />
   } else if (pathname.startsWith('/cang')) {
-    view = <PlaceholderView title="藏库" subtitle="仅本地指针，永不上 AI。" badge="隔离边界" health={health} />
+    page = <CangPage />
   } else if (pathname.startsWith('/workshop')) {
-    view = <PlaceholderView title="工坊 · 配方" subtitle="可复用配方的创建与试跑工作区。" badge="次级入口" health={health} />
+    page = <WorkshopPage />
   } else if (pathname.startsWith('/settings')) {
-    view = <PlaceholderView title="设置" subtitle="模型接入、定时通知、玄学底座、扫描目录、备份与外观。" badge="外壳就绪" health={health} />
+    page = <SettingsPage />
   }
 
   return (
-    <AppShell health={health} onOpenCommand={() => setCommandOpen(true)}>
-      {view}
+    <AppShell
+      health={health}
+      onOpenCommand={() => setCommandOpen(true)}
+      unreadTouchCount={unreadTouchCount}
+      sidebarFooterExtra={<PrototypeSwitcher />}
+    >
+      {page}
       <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} items={commandItems} />
+      <MingpanDrawer />
+      <BaziWizardModal />
+      <TouchDetailDrawer />
+      <MountDrawer />
+      <SedimentModal />
+      <PuEditDrawer />
+      <PuCreateWizardModal />
+      <CangRegisterDrawer />
     </AppShell>
   )
 }
@@ -134,9 +168,11 @@ export function App() {
   return (
     <ThemeProvider>
       <ToastProvider>
-        <RouterProvider>
-          <ShellContainer />
-        </RouterProvider>
+        <PrototypeProvider>
+          <RouterProvider>
+            <ShellContainer />
+          </RouterProvider>
+        </PrototypeProvider>
       </ToastProvider>
     </ThemeProvider>
   )
