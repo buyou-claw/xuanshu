@@ -20,8 +20,7 @@ import {
 export const BAZI_SNAPSHOT_SCHEMA = 'xuanshu/bazi-snapshot@1'
 export const TIME_ALG_LABELS = {
   0: '真太阳时（经度 + 均时差校正）',
-  1: '直接时间（钟表时，不做校正）',
-  3: '平太阳时（仅经度校正，无均时差）',
+  1: '钟表时（直接时间，不做校正）',
 }
 
 export const BUILTIN_CITIES = [
@@ -91,18 +90,19 @@ export function toUtcOffset(zone, dateStr = '2000-01-01', timeStr = '12:00') {
 }
 
 export function buildHorosaBaziArgs({ date, time, zone, longitude, latitude, gender, timeAlg = 0 }) {
-  const args = {
+  const hhmm = time.slice(0, 5)
+  const fullTime = /^\d{2}:\d{2}:\d{2}$/.test(time) ? time : `${hhmm}:00`
+  return {
     date,
-    time: time.slice(0, 5),
-    zone: toUtcOffset(zone, date, time),
+    time: fullTime,
+    zone: toUtcOffset(zone, date, hhmm),
     lat: toHorosaLat(latitude),
     lon: toHorosaLon(longitude),
     gender: gender === '女' ? '0' : '1',
+    timeAlg: Number(timeAlg) === 1 ? 1 : 0,
     agent_confirmed_settings: true,
     clarification_notes: DEFAULT_CLARIFICATION_NOTES,
   }
-  if (timeAlg === 1 || timeAlg === 3) args.timeAlg = timeAlg
-  return args
 }
 
 function pillarGanzi(node) {
@@ -512,9 +512,7 @@ export async function castOrSaveBazi(dataDir, input, { horosaPort, autoStart = f
   const longitude = Number(input?.longitude)
   const latitude = Number(input?.latitude)
   const zone = String(input?.zone || 'Asia/Shanghai').trim()
-  const timeAlg = Number.isInteger(Number(input?.timeAlg)) && [0, 1, 3].includes(Number(input?.timeAlg))
-    ? Number(input.timeAlg)
-    : 0
+  const timeAlg = Number(input?.timeAlg) === 1 ? 1 : 0
 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}/.test(time)) {
     throw new Error('请填写正确的出生日期（YYYY-MM-DD）与时间（HH:mm）')

@@ -23,13 +23,26 @@ describe('xuanshu-core · 八字排盘契约转换与信封解析', () => {
       gender: '男',
       timeAlg: 0,
     })
+    expect(args.time).toBe('09:40:00')
     expect(args.zone).toBe('+08:00')
     expect(args.lat).toBe('30n16')
     expect(args.lon).toBe('120e09')
     expect(args.gender).toBe('1')
     expect(args.agent_confirmed_settings).toBe(true)
     expect(args.clarification_notes).toBeTruthy()
-    expect(args.timeAlg).toBeUndefined()
+    expect(args.timeAlg).toBe(0)
+
+    const clockArgs = buildHorosaBaziArgs({
+      date: '1994-05-18',
+      time: '11:05',
+      zone: 'Asia/Shanghai',
+      latitude: 30.5728,
+      longitude: 104.0668,
+      gender: '男',
+      timeAlg: 1,
+    })
+    expect(clockArgs.timeAlg).toBe(1)
+    expect(clockArgs.time).toBe('11:05:00')
   })
 
   it('从真实 fourColumns.{year,month,day,time}.ganzi 形状解析四柱与真太阳时', () => {

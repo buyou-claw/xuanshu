@@ -66,6 +66,7 @@ export function createRecipeStore(dataDir) {
 
   function listExportedForMount() {
     if (!existsSync(skillsRoot)) return []
+    const nameBySlug = new Map(readDrafts().map((d) => [slugifyRecipe(d.name), d.name]))
     return readdirSync(skillsRoot, { withFileTypes: true })
       .filter((e) => e.isDirectory() && !e.name.startsWith('_') && !e.name.startsWith('.'))
       .map((e) => {
@@ -74,7 +75,7 @@ export function createRecipeStore(dataDir) {
         const content = readFileSync(skillPath, 'utf8')
         return {
           id: `mnt-recipe-${e.name}`,
-          name: e.name,
+          name: nameBySlug.get(e.name) || e.name,
           kind: '配方',
           path: skillPath,
           content,

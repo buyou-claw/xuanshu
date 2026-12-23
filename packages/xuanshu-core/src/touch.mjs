@@ -29,10 +29,11 @@ function nowInZone(timezone = 'Asia/Shanghai') {
       day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
-      hour12: false,
+      hourCycle: 'h23',
     }).formatToParts(new Date())
     const get = (t) => parts.find((p) => p.type === t)?.value || ''
-    return { date: `${get('year')}-${get('month')}-${get('day')}`, hhmm: `${get('hour')}:${get('minute')}` }
+    const hh = get('hour') === '24' ? '00' : get('hour')
+    return { date: `${get('year')}-${get('month')}-${get('day')}`, hhmm: `${hh}:${get('minute')}` }
   } catch {
     const d = new Date()
     return { date: d.toISOString().slice(0, 10), hhmm: d.toTimeString().slice(0, 5) }

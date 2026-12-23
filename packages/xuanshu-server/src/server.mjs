@@ -95,14 +95,18 @@ export async function createXuanshuServer({
   if (enableScheduler) {
     const puStoreForSch = createPuStore(dataDir)
     const recipeStoreForSch = createRecipeStore(dataDir)
-    runStartupCatchup({ db: dbHandle.db, dataDir }).catch(() => {})
+    runStartupCatchup({ db: dbHandle.db, dataDir }).catch((err) => {
+      console.warn(`[xuanshu-server] 启动补课失败：${err instanceof Error ? err.message : String(err)}`)
+    })
     schedulerTimer = setInterval(() => {
       runSchedulerTick({
         db: dbHandle.db,
         dataDir,
         puStore: puStoreForSch,
         recipeStore: recipeStoreForSch,
-      }).catch(() => {})
+      }).catch((err) => {
+        console.warn(`[xuanshu-server] 定时调度失败：${err instanceof Error ? err.message : String(err)}`)
+      })
     }, 60_000)
     schedulerTimer.unref?.()
   }

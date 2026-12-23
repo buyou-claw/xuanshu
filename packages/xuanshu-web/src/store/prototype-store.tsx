@@ -470,12 +470,10 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     async (next: Partial<BaziSnapshot> & { timeAlgCode?: number }) => {
       const algCode =
         typeof next.timeAlgCode === 'number'
-          ? next.timeAlgCode
-          : String(next.timeAlg || '').includes('直接')
+          ? (next.timeAlgCode === 1 ? 1 : 0)
+          : String(next.timeAlg || '').includes('直接') || String(next.timeAlg || '').includes('钟表')
             ? 1
-            : String(next.timeAlg || '').includes('平太阳')
-              ? 3
-              : 0
+            : 0
       const res = await api.castBazi({
         date: next.birthDate,
         time: next.birthTime,

@@ -74,6 +74,11 @@ export function addProject(db, { name, path: projectPath, kind = 'workspace' }) 
 }
 
 export function removeProject(db, id) {
+  const today = new Date().toISOString().slice(0, 10)
+  const now = new Date().toISOString()
+  db.prepare(
+    'UPDATE shiji_entries SET frozen_at = COALESCE(frozen_at, ?), updated_at = ? WHERE project_id = ? AND deleted_at IS NULL',
+  ).run(today, now, id)
   db.prepare('DELETE FROM projects WHERE id = ?').run(id)
   return { removed: true }
 }

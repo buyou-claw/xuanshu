@@ -607,6 +607,7 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
       }
       if (pathname === '/api/data/backup' && method === 'POST') {
         const body = await readJsonBody(req)
+        try { db.exec('PRAGMA wal_checkpoint(PASSIVE)') } catch { /* ignore */ }
         return sendJson(res, 200, backupDataDir({ dataDir, targetDir: body?.targetDir }))
       }
 

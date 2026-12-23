@@ -7,15 +7,12 @@ import { Banner, Button, Input, Modal, cn } from '../ui/primitives'
 
 const TIME_ALG_OPTIONS: Array<{ code: number; label: string }> = [
   { code: 0, label: '真太阳时（经度 + 均时差校正）' },
-  { code: 1, label: '直接时间（按当地钟表时刻）' },
-  { code: 3, label: '平太阳时（仅经度校正）' },
+  { code: 1, label: '钟表时（直接时间，不做校正）' },
 ]
 
 function timeAlgCodeFromLabel(label?: string): number {
   const text = String(label || '')
-  if (text.includes('直接')) return 1
-  if (text.includes('平太阳')) return 3
-  return 0
+  return text.includes('直接') || text.includes('钟表') ? 1 : 0
 }
 
 /**

@@ -9,7 +9,8 @@ import { backupDataDir, getDataOverview } from '../src/data.mjs'
 import { openXuanshuDb } from '../src/db.mjs'
 import { createPuStore } from '../src/pu.mjs'
 import { commitSediment } from '../src/sediment.mjs'
-import { addProject, scanProjectsIntoShiji, setExcludeRules } from '../src/shiji-digao.mjs'
+import { addProject, listShiji, removeProject, scanProjectsIntoShiji, setExcludeRules } from '../src/shiji-digao.mjs'
+import { createRecipeStore } from '../src/recipes.mjs'
 
 const cleanups = []
 afterEach(() => {
@@ -152,10 +153,28 @@ describe('v2 安全边界与隔离不变量', () => {
     cleanups.push(() => rmSync(root, { recursive: true, force: true }))
 
     setExcludeRules(handle.db, 'ignored-tmp\n*.log')
-    addProject(handle.db, { name: 'ws', path: workspace })
+    const proj = addProject(handle.db, { name: 'ws', path: workspace })
     const res = scanProjectsIntoShiji(handle.db)
     const names = res.entries.map((e) => e.projectName)
     expect(names).toContain('keep-app')
     expect(names).not.toContain('ignored-tmp')
+
+    // 移除扫描目录后，所属活跃事记必须立即冻结（不删除）
+    removeProject(handle.db, proj.id)
+    const afterRemove = listShiji(handle.db).find((e) => e.projectName === 'keep-app')
+    expect(afterRemove?.frozen).toBe(true)
+    expect(afterRemove?.deleted).toBe(false)
+  })
+
+  it('配方导出后挂载列表保留原始大小写显示名称', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'xs-sec-rec-'))
+    cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
+    const store = createRecipeStore(dataDir)
+    const draft = store.saveDraft({ name: 'QA周复盘配方' })
+    expect(store.listExportedForMount()).toHaveLength(0)
+    store.exportRecipe(draft.id)
+    const exported = store.listExportedForMount()
+    expect(exported).toHaveLength(1)
+    expect(exported[0].name).toBe('QA周复盘配方')
   })
 })
