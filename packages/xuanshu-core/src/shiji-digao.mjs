@@ -2,7 +2,7 @@
  * T07 · 扫描目录、事记账本（冻结 / 墓碑 / 恢复）与纯派生双段底稿生成。
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { writeFileAtomic } from './atomic.mjs'
 import { callProviderChat, getDefaultProviderWithSecret } from './providers.mjs'
@@ -10,7 +10,7 @@ import { callProviderChat, getDefaultProviderWithSecret } from './providers.mjs'
 export function getExcludeRules(db) {
   try {
     const row = db.prepare('SELECT value FROM kv_settings WHERE key = ?').get('scan_exclude_rules')
-    if (row?.value) return String(row.value)
+    if (row !== undefined && row.value !== undefined && row.value !== null) return String(row.value)
   } catch { /* fallback */ }
   return 'node_modules\n.git\ndist\n.scratch\n*.log'
 }
@@ -83,10 +83,20 @@ export function removeProject(db, id) {
   return { removed: true }
 }
 
+function isSafeRegularFile(filePath) {
+  try {
+    if (!existsSync(filePath)) return false
+    const st = lstatSync(filePath)
+    return !st.isSymbolicLink() && st.isFile()
+  } catch {
+    return false
+  }
+}
+
 function readShortProjectNote(projectDir) {
-  // 仅读 README 或 package.json 元信息，绝不读取源代码正文
+  // 仅读 README 或 package.json 元信息，跳过符号链接，绝不读取源代码正文
   const pkgPath = join(projectDir, 'package.json')
-  if (existsSync(pkgPath)) {
+  if (isSafeRegularFile(pkgPath)) {
     try {
       const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
       if (typeof pkg.description === 'string' && pkg.description.trim()) {
@@ -96,7 +106,7 @@ function readShortProjectNote(projectDir) {
   }
   for (const fname of ['README.md', 'readme.md', 'CONTEXT.md']) {
     const p = join(projectDir, fname)
-    if (!existsSync(p)) continue
+    if (!isSafeRegularFile(p)) continue
     try {
       const lines = readFileSync(p, 'utf8')
         .split(/\r?\n/)

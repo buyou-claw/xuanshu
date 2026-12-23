@@ -1,6 +1,7 @@
 # 玄枢 v2 独立桌面壳人工验收清单（#98）
 
-> 本清单覆盖 `@xuanshu/desktop` 在 Windows 真机上的托盘、关窗退后台、开机自启与通知点击行为。无头自动化测试已通过子进程替身与假 Electron 适配层覆盖状态机、退避重拉、干净退出、单实例锁和回环通知鉴权；真实 Windows GUI 项须在桌面环境下人工勾选。
+> [!NOTE]
+> 当前 `@xuanshu/desktop` 已交付脱离 DSH 的无头看护内核（`supervisor`、`notify-server`、`ready-url`、`single-instance`）与自动化替身单测；Electron 主窗口/托盘/自启 GUI 入口尚待桌面打包阶段接线。以下清单用于桌面接线完成后在 Windows 真机逐项人工勾选。
 
 ## 前置准备
 

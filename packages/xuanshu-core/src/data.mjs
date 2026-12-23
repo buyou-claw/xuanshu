@@ -3,7 +3,7 @@
  */
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { writeFileAtomic } from './atomic.mjs'
 
 function formatBytes(bytes) {
@@ -49,7 +49,10 @@ export function getDataOverview(dataDir) {
     { name: '八字快照', path: join(dataDir, 'bazi'), note: '出生信息与只读盘面' },
   ]
   const dbPath = join(dataDir, 'xuanshu.db')
-  const dbBytes = existsSync(dbPath) ? lstatSync(dbPath).size : 0
+  const dbBytes = ['', '-wal', '-shm'].reduce((sum, sfx) => {
+    const p = `${dbPath}${sfx}`
+    try { return sum + (existsSync(p) ? lstatSync(p).size : 0) } catch { return sum }
+  }, 0)
 
   const categories = buckets.map((b) => {
     const walked = walkSafe(b.path)
@@ -74,24 +77,33 @@ export function getDataOverview(dataDir) {
 export function backupDataDir({ dataDir, targetDir }) {
   const cleanTarget = String(targetDir || '').trim()
   if (!cleanTarget) throw new Error('请选择目标备份目录')
+  const absData = resolve(dataDir)
+  const absTarget = resolve(cleanTarget)
+  const relTarget = relative(absData, absTarget)
+  if (relTarget === '' || (relTarget !== '..' && !relTarget.startsWith(`..${sep}`) && !isAbsolute(relTarget))) {
+    throw new Error('备份目标目录不能位于数据目录内部，请另选独立位置。')
+  }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-  const backupRoot = join(cleanTarget, `xuanshu-backup-${stamp}`)
+  const backupRoot = join(absTarget, `xuanshu-backup-${stamp}`)
   mkdirSync(backupRoot, { recursive: true })
 
   const walked = walkSafe(dataDir, 5000, new Set(['credentials', 'horosa']))
   const manifestLines = []
   let copiedCount = 0
+  let copiedBytes = 0
 
   for (const file of walked.files) {
     const rel = relative(dataDir, file.path)
-    // 二次硬守：绝不备份 credentials 目录下的任何文件
-    if (rel.split(/[\\/]/).some((seg) => seg === 'credentials' || seg === 'horosa')) continue
+    const topSeg = rel.split(/[\\/]/)[0]
+    // 二次硬守：仅排除顶层 credentials / horosa 目录
+    if (topSeg === 'credentials' || topSeg === 'horosa') continue
     const dest = join(backupRoot, rel)
     mkdirSync(join(dest, '..'), { recursive: true })
     copyFileSync(file.path, dest)
     const hash = createHash('sha256').update(readFileSync(dest)).digest('hex')
     manifestLines.push(`${hash}  ${rel.replace(/\\/g, '/')}`)
     copiedCount += 1
+    copiedBytes += file.size
   }
 
   const shaFile = join(backupRoot, 'SHA256SUMS.txt')
@@ -100,7 +112,7 @@ export function backupDataDir({ dataDir, targetDir }) {
     ok: true,
     backupRoot,
     copiedCount,
-    totalBytes: walked.totalBytes,
+    totalBytes: copiedBytes,
     shaFile,
     excludedCredentials: true,
   }

@@ -471,6 +471,7 @@ export async function completeJsonOrFallback({
   validate,
   timeoutMs = 20_000,
   sessionId,
+  signal,
 }) {
   try {
     const res = await callProviderChat({
@@ -481,6 +482,7 @@ export async function completeJsonOrFallback({
       stream: false,
       timeoutMs,
       sessionId,
+      signal,
     })
     const trimmed = res.text.trim()
     const match = trimmed.match(/\{[\s\S]*\}/)

@@ -3,21 +3,21 @@
  */
 import { randomUUID } from 'node:crypto'
 import { callProviderChat, getDefaultProviderWithSecret } from './providers.mjs'
-import { getSessionDetail } from './consult.mjs'
+import { buildLlmHistory, getSessionDetail } from './consult.mjs'
 
-export async function planSediment({ db, dataDir, puStore, sessionId, targetSlug }) {
+export async function planSediment({ db, dataDir, puStore, sessionId, targetSlug, signal }) {
   const session = getSessionDetail(db, sessionId)
   if (!session) throw new Error('未找到问事会话')
   const pu = puStore.read(targetSlug)
   if (!pu || pu.readonly) throw new Error('请选择一份可写的用户谱')
 
-  const transcript = session.messages
-    .slice(-8)
+  const cleanHistory = buildLlmHistory(session, 8)
+  const transcript = cleanHistory
     .map((m) => `${m.role === 'user' ? '用户' : '玄枢'}：${m.content.slice(0, 600)}`)
     .join('\n')
 
-  let addition = `## 问事沉淀（${new Date().toISOString().slice(0, 10)} · ${session.title}）\n\n` +
-    (session.messages.filter((m) => m.role === 'assistant').pop()?.content.slice(0, 260) || transcript.slice(0, 260))
+  let addition = `## 问事沉淀（${new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })} · ${session.title}）\n\n` +
+    (cleanHistory.filter((m) => m.role === 'assistant').pop()?.content.slice(0, 260) || transcript.slice(0, 260))
 
   const provider = getDefaultProviderWithSecret(db, dataDir)
   if (provider) {
@@ -29,14 +29,25 @@ export async function planSediment({ db, dataDir, puStore, sessionId, targetSlug
         stream: false,
         timeoutMs: 25_000,
         maxTokens: 1200,
+        signal,
         sessionId: `sediment-${sessionId}`,
       })
       if (res.text.trim()) {
-        addition = `## 问事沉淀（${new Date().toISOString().slice(0, 10)}）\n\n${res.text.trim()}`
+        addition = `## 问事沉淀（${new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })}）\n\n${res.text.trim()}`
       }
     } catch {
+      if (signal?.aborted) {
+        const err = new Error('已取消生成变更预览')
+        err.name = 'AbortError'
+        throw err
+      }
       /* 回落确定性摘录 */
     }
+  }
+  if (signal?.aborted) {
+    const err = new Error('已取消生成变更预览')
+    err.name = 'AbortError'
+    throw err
   }
 
   const nextBody = `${pu.body.trim()}\n\n${addition.trim()}`

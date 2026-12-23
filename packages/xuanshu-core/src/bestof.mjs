@@ -102,6 +102,16 @@ export async function runBestOfRound({
   })
 
   const settled = await Promise.all(tasks)
+  if (signal?.aborted) {
+    db.prepare("UPDATE bestof_runs SET status = 'cancelled', judge_reason = ?, updated_at = ? WHERE id = ?").run(
+      '已由用户中途停止生成。',
+      new Date().toISOString(),
+      runId,
+    )
+    const err = new Error('已停止合参生成')
+    err.name = 'AbortError'
+    throw err
+  }
   const valid = settled.filter((c) => c.status === 'done' && c.content)
 
   let judgeMode = 'fallback'
@@ -121,7 +131,18 @@ export async function runBestOfRound({
       validate: (obj) => typeof obj?.recommendedId === 'string' && valid.some((v) => v.id === obj.recommendedId),
       timeoutMs: 15_000,
       sessionId: `${sessionId}-judge`,
+      signal,
     })
+    if (signal?.aborted) {
+      db.prepare("UPDATE bestof_runs SET status = 'cancelled', judge_reason = ?, updated_at = ? WHERE id = ?").run(
+        '已由用户中途停止生成。',
+        new Date().toISOString(),
+        runId,
+      )
+      const err = new Error('已停止合参生成')
+      err.name = 'AbortError'
+      throw err
+    }
     if (judged.ok) {
       judgeMode = 'structured'
       recommendedId = judged.data.recommendedId
@@ -153,8 +174,12 @@ export function decideBestOf(db, runId, { action, candidateId }) {
   const now = new Date().toISOString()
 
   if (action === 'adopt') {
-    db.prepare('UPDATE bestof_runs SET adopted_candidate_id = ?, rejected = 0, updated_at = ? WHERE id = ?').run(
+    const owned = db.prepare('SELECT id FROM bestof_candidates WHERE id = ? AND run_id = ?').get(candidateId, runId)
+    if (!owned) throw new Error('候选稿不属于当前合参轮次')
+    delete meta.mergedContent
+    db.prepare('UPDATE bestof_runs SET adopted_candidate_id = ?, rejected = 0, lanes_json = ?, updated_at = ? WHERE id = ?').run(
       candidateId,
+      JSON.stringify(meta),
       now,
       runId,
     )

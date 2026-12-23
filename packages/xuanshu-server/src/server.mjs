@@ -90,23 +90,33 @@ export async function createXuanshuServer({
   const dbHandle = openXuanshuDb({ dbPath })
   const handleApi = createApiRouter({ db: dbHandle.db, dataDir, horosaPort, autoStartHorosa })
 
-  // 4. 启动补课 + 60s 持久化定时调度器（仅在生产/CLI 模式开启）
+  // 4. 启动补课 + 60s 持久化定时调度器（带重入锁，避免慢 LLM/底座调用重叠）
   let schedulerTimer = null
+  let schedulerRunning = false
   if (enableScheduler) {
     const puStoreForSch = createPuStore(dataDir)
     const recipeStoreForSch = createRecipeStore(dataDir)
-    runStartupCatchup({ db: dbHandle.db, dataDir }).catch((err) => {
-      console.warn(`[xuanshu-server] 启动补课失败：${err instanceof Error ? err.message : String(err)}`)
-    })
+    const runExclusive = async (label, fn) => {
+      if (schedulerRunning) return
+      schedulerRunning = true
+      try {
+        await fn()
+      } catch (err) {
+        console.warn(`[xuanshu-server] ${label}失败：${err instanceof Error ? err.message : String(err)}`)
+      } finally {
+        schedulerRunning = false
+      }
+    }
+    runExclusive('启动补课', () => runStartupCatchup({ db: dbHandle.db, dataDir }))
     schedulerTimer = setInterval(() => {
-      runSchedulerTick({
-        db: dbHandle.db,
-        dataDir,
-        puStore: puStoreForSch,
-        recipeStore: recipeStoreForSch,
-      }).catch((err) => {
-        console.warn(`[xuanshu-server] 定时调度失败：${err instanceof Error ? err.message : String(err)}`)
-      })
+      runExclusive('定时调度', () =>
+        runSchedulerTick({
+          db: dbHandle.db,
+          dataDir,
+          puStore: puStoreForSch,
+          recipeStore: recipeStoreForSch,
+        }),
+      )
     }, 60_000)
     schedulerTimer.unref?.()
   }

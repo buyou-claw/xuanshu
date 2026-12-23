@@ -481,7 +481,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="text-[15px] font-semibold">{sch.name}</span>
-                          <Badge tone={sch.lastStatus === 'catchup' ? 'warning' : 'success'}>
+                          <Badge tone={sch.lastStatus === 'error' ? 'danger' : sch.lastStatus === 'catchup' ? 'warning' : 'success'}>
                             {sch.lastRunLabel}
                           </Badge>
                         </div>

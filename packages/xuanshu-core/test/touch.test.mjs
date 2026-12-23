@@ -22,15 +22,15 @@ afterEach(() => {
 const HUANGLI_V057_SAMPLE = [
   '农历：二〇二六年冬月十五',
   '干支：丙午年 庚子月 壬午日',
-  '建除十二神：定日',
+  '建除十二神：定日（good）',
   '黄黑道值神：天刑（黑道）',
-  '冲煞：冲鼠(丙子)煞北',
+  '冲煞：冲虎（(丙寅)虎）煞南',
   '宜：祭祀、祈福、纳采、订盟、安床',
   '忌：开市、动土、破土',
 ].join('\n')
 
 describe('touch & huangli v0.57.0', () => {
-  it('准确解析 horosa_cn_huangli v0.57.0 export_text 文本', () => {
+  it('准确解析 horosa_cn_huangli v0.57.0 export_text 文本并清理全角英文标签与双括号', () => {
     const parsed = parseHuangliExportText(HUANGLI_V057_SAMPLE, '2026-12-23')
     expect(parsed).toMatchObject({
       lunar: '2026-12-23 · 二〇二六年冬月十五',
@@ -38,7 +38,10 @@ describe('touch & huangli v0.57.0', () => {
       yi: ['祭祀', '祈福', '纳采', '订盟', '安床'],
       ji: ['开市', '动土', '破土'],
     })
-    expect(parsed.liuri).toContain('定日')
+    expect(parsed.liuri).toContain('定日（吉）')
+    expect(parsed.liuri).not.toContain('good')
+    expect(parsed.liuri).toContain('冲虎（丙寅虎）煞南')
+    expect(parsed.liuri).not.toContain('（(')
     expect(parsed.liuri).toContain('天刑')
     expect(parseHuangliExportText('', '2026-12-23')).toBeNull()
   })

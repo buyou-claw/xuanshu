@@ -14,7 +14,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } fr
 import http from 'node:http'
 import net from 'node:net'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, join } from 'node:path'
 import { writeFileAtomic } from './atomic.mjs'
 import { HOROSA_PORT } from './constants.mjs'
 
@@ -32,15 +32,19 @@ function tokenFilePath(dataDir) {
   return dataDir ? join(dataDir, 'credentials', 'horosa-mcp.token') : null
 }
 
+function tokenCacheKey({ dataDir, port } = {}) {
+  return `${dataDir || '_default'}:${Number(port ?? HOROSA_PORT)}`
+}
+
 function readLoopbackToken({ dataDir, port } = {}) {
-  const numericPort = Number(port ?? HOROSA_PORT)
-  if (PORT_TOKENS.has(numericPort)) return PORT_TOKENS.get(numericPort)
+  const key = tokenCacheKey({ dataDir, port })
+  if (PORT_TOKENS.has(key)) return PORT_TOKENS.get(key)
   const file = tokenFilePath(dataDir)
   if (file && existsSync(file)) {
     try {
       const tok = readFileSync(file, 'utf8').trim()
       if (tok) {
-        PORT_TOKENS.set(numericPort, tok)
+        PORT_TOKENS.set(key, tok)
         return tok
       }
     } catch { /* ignore */ }
@@ -52,8 +56,8 @@ function ensureLoopbackToken({ dataDir, port } = {}) {
   const existing = readLoopbackToken({ dataDir, port })
   if (existing) return existing
   const tok = randomBytes(24).toString('base64url')
-  const numericPort = Number(port ?? HOROSA_PORT)
-  PORT_TOKENS.set(numericPort, tok)
+  const key = tokenCacheKey({ dataDir, port })
+  PORT_TOKENS.set(key, tok)
   const file = tokenFilePath(dataDir)
   if (file) {
     try {
@@ -140,7 +144,13 @@ export function discoverLocalHorosaInstall({ runtimeRoot, cacheDir } = {}) {
 
   const wheelOverride = process.env.XUANSHU_HOROSA_WHEEL?.trim()
   const expectedWheel = version ? join(cache, `horosa_skill-${version}-py3-none-any.whl`) : null
-  const wheel = wheelOverride && existsSync(wheelOverride)
+  const overrideValid = Boolean(
+    wheelOverride &&
+    existsSync(wheelOverride) &&
+    version &&
+    basename(wheelOverride).toLowerCase().includes(`horosa_skill-${version.toLowerCase()}-`),
+  )
+  const wheel = overrideValid
     ? wheelOverride
     : (expectedWheel && existsSync(expectedWheel) ? expectedWheel : null)
 

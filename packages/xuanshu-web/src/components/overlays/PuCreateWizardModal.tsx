@@ -13,6 +13,7 @@ export function PuCreateWizardModal() {
   const { savePu, overlays, setOverlays } = usePrototype()
   const { pushToast } = useToast()
   const fileRef = useRef<HTMLInputElement>(null)
+  const previewAbortRef = useRef<AbortController | null>(null)
 
   const [step, setStep] = useState<1 | 2>(1)
   const [title, setTitle] = useState('')
@@ -25,6 +26,9 @@ export function PuCreateWizardModal() {
   const [aiUsed, setAiUsed] = useState(false)
 
   const close = () => {
+    previewAbortRef.current?.abort()
+    previewAbortRef.current = null
+    setGenerating(false)
     setStep(1)
     setTitle('')
     setRawInput('')
@@ -37,17 +41,25 @@ export function PuCreateWizardModal() {
   const previewTitle = title.trim() || '新建个人专题谱'
 
   const handleGeneratePreview = async () => {
+    previewAbortRef.current?.abort()
+    const ctrl = new AbortController()
+    previewAbortRef.current = ctrl
     setGenerating(true)
     try {
-      const res = await api.generatePuPreview({ title: previewTitle, rawInput: rawInput.trim() })
+      const res = await api.generatePuPreview({ title: previewTitle, rawInput: rawInput.trim() }, ctrl.signal)
+      if (ctrl.signal.aborted) return
       setPreviewSummary(res.summary)
       setPreviewBody(res.body)
       setAiUsed(res.aiUsed)
       setStep(2)
     } catch (err) {
+      if ((err as any)?.name === 'AbortError') return
       pushToast({ tone: 'danger', title: '生成预览失败', description: err instanceof Error ? err.message : String(err) })
     } finally {
-      setGenerating(false)
+      if (previewAbortRef.current === ctrl) {
+        previewAbortRef.current = null
+        setGenerating(false)
+      }
     }
   }
 
@@ -55,7 +67,7 @@ export function PuCreateWizardModal() {
     setSaving(true)
     try {
       await savePu({
-        slug: `pu-${Date.now()}`,
+        slug: '',
         title: previewTitle,
         level,
         source: '用户维护',

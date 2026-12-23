@@ -17,6 +17,7 @@ export function SedimentModal() {
   const { pushToast } = useToast()
   const [targetSlug, setTargetSlug] = useState('')
   const [planning, setPlanning] = useState(false)
+  const [committing, setCommitting] = useState(false)
   const planAbortRef = useRef<AbortController | null>(null)
   const [plan, setPlan] = useState<{
     draftId: string
@@ -72,6 +73,7 @@ export function SedimentModal() {
     setError(null)
     try {
       const res: any = await api.planSediment(sessionId, targetPu.slug, ctrl.signal)
+      if (ctrl.signal.aborted) return
       setPlan(res)
     } catch (err) {
       if ((err as any)?.name === 'AbortError') return
@@ -114,7 +116,10 @@ export function SedimentModal() {
             <Button
               variant="primary"
               size="sm"
+              disabled={committing}
               onClick={async () => {
+                if (committing) return
+                setCommitting(true)
                 try {
                   await api.commitSediment(plan.draftId)
                   await refreshAll()
@@ -130,11 +135,13 @@ export function SedimentModal() {
                   })
                 } catch (err) {
                   setError(err instanceof Error ? err.message : String(err))
+                } finally {
+                  setCommitting(false)
                 }
               }}
             >
               <Check className="h-3.5 w-3.5" />
-              确认写入目标谱
+              {committing ? '正在写入…' : '确认写入目标谱'}
             </Button>
           )}
         </>

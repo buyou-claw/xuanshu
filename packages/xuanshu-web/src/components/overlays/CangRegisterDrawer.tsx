@@ -48,7 +48,7 @@ export function CangRegisterDrawer() {
   const formatError =
     pathTrimmed === ''
       ? null
-      : !/^[A-Za-z]:\\/.test(pathTrimmed) && !pathTrimmed.startsWith('/') && !pathTrimmed.startsWith('~')
+      : !/^[A-Za-z]:[\\/]/.test(pathTrimmed) && !pathTrimmed.startsWith('/')
         ? '请填写完整的本地绝对路径（如 D:\\Books\\example.pdf 或 /Users/...）。'
         : null
 

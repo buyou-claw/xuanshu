@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, RefreshCw, Save, Trash2 } from 'lucide-react'
 import { api } from '../../lib/api'
+import { formatLocalTime } from '../../lib/format'
 import { usePrototype } from '../../store/prototype-store'
 import { useToast } from '../ui/ToastProvider'
 import { DiffViewer } from '../ui/DiffViewer'
@@ -84,7 +85,7 @@ export function PuEditDrawer() {
             {dirty && <Badge tone="warning">未保存</Badge>}
           </div>
         }
-        subtitle={item ? `最后更新：${item.updatedAt} · 来源：${item.source}` : undefined}
+        subtitle={item ? `最后更新：${formatLocalTime(item.updatedAt)} · 来源：${item.source}` : undefined}
         footer={
           item && (
             <>

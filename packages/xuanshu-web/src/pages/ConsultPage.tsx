@@ -20,6 +20,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react'
+import { api } from '../lib/api'
 import { usePrototype } from '../store/prototype-store'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
@@ -252,6 +253,7 @@ export function ConsultPage() {
     bazi,
     pus,
     mounts,
+    mountBudget,
     sessions,
     activeSessionId,
     setActiveSessionId,
@@ -270,9 +272,10 @@ export function ConsultPage() {
   const { pushToast } = useToast()
 
   const [historyQuery, setHistoryQuery] = useState('')
+  const [searchResults, setSearchResults] = useState<typeof sessions | null>(null)
   const [puPopoverOpen, setPuPopoverOpen] = useState(false)
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
-  const [bestOfConfirmText, setBestOfConfirmText] = useState<string | null>(null)
+  const [bestOfConfirm, setBestOfConfirm] = useState<{ sessionId: string; lanes: number; text: string } | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const activeSession = useMemo(
@@ -289,14 +292,51 @@ export function ConsultPage() {
     el.scrollTop = draft.scrollTop
   }, [activeSession?.id])
 
+  // 后端 FTS5 + LIKE 全文检索（覆盖未展开的历史会话正文）
+  useEffect(() => {
+    const q = historyQuery.trim()
+    if (!q) {
+      setSearchResults(null)
+      return
+    }
+    let cancelled = false
+    const timer = setTimeout(() => {
+      api
+        .listSessions(q)
+        .then((res) => {
+          if (cancelled) return
+          const mapped = (res.sessions || []).map((s: any) => ({
+            id: s.id,
+            title: s.title,
+            group: s.group,
+            updatedAt: s.updatedAt,
+            unread: s.unread,
+            defaultPus: s.checkedPus || [],
+            defaultMounts: s.mountedIds || [],
+            turnCount: s.turnCount,
+            messages: sessions.find((x) => x.id === s.id)?.messages || [],
+          }))
+          setSearchResults(mapped)
+        })
+        .catch(() => {
+          if (!cancelled) setSearchResults(null)
+        })
+    }, 250)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [historyQuery, sessions])
+
   const filteredSessions = useMemo(() => {
     const q = historyQuery.trim().toLowerCase()
     if (!q) return sessions
+    if (searchResults !== null) return searchResults
     return sessions.filter((s) => {
       if (s.title.toLowerCase().includes(q)) return true
       return s.messages.some((m) => m.content.toLowerCase().includes(q))
     })
-  }, [sessions, historyQuery])
+  }, [sessions, historyQuery, searchResults])
 
   const groups: Array<'今天' | '昨天' | '更早'> = ['今天', '昨天', '更早']
   const deleteTarget = sessions.find((s) => s.id === deleteTargetId) ?? null
@@ -311,8 +351,8 @@ export function ConsultPage() {
   const handleSend = () => {
     const text = draft.draftText.trim()
     if (!text) return
-    if (draft.bestOfEnabled) {
-      setBestOfConfirmText(text)
+    if (draft.bestOfEnabled && activeSession) {
+      setBestOfConfirm({ sessionId: activeSession.id, lanes: draft.bestOfLanes, text })
       return
     }
     sendMessageInActive(text)
@@ -337,7 +377,7 @@ export function ConsultPage() {
           mounts: mounts
             .filter((m) => draft.mountedIds.includes(m.id))
             .map((m) => ({ name: m.name, kind: m.kind, keptChars: m.keptChars, originalChars: m.totalChars })),
-          budgetChars: 8000,
+          budgetChars: mountBudget > 0 ? mountBudget : 8000,
         }
       : undefined)
 
@@ -796,21 +836,22 @@ export function ConsultPage() {
       </section>
 
       <ConfirmDialog
-        open={Boolean(bestOfConfirmText)}
-        onClose={() => setBestOfConfirmText(null)}
+        open={Boolean(bestOfConfirm)}
+        onClose={() => setBestOfConfirm(null)}
         onConfirm={() => {
-          const text = bestOfConfirmText
-          setBestOfConfirmText(null)
-          if (!text) return
-          sendMessageInActive(text)
+          const snap = bestOfConfirm
+          setBestOfConfirm(null)
+          if (!snap) return
+          if (snap.sessionId !== activeSessionId) setActiveSessionId(snap.sessionId)
+          sendMessageInActive(snap.text)
           window.setTimeout(() => {
             if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
           }, 30)
         }}
-        title={`确认发起 ${draft.bestOfLanes} 路多 AI 合参？`}
+        title={`确认发起 ${bestOfConfirm?.lanes ?? draft.bestOfLanes} 路多 AI 合参？`}
         description={
           <>
-            本次将并发调用 <strong>{draft.bestOfLanes}</strong> 路独立视角 + <strong>1</strong> 次判官择优（判官不携带临时挂载数据），约产生 <strong>{draft.bestOfLanes + 1}</strong> 次模型调用开销。最终仍由你拍板「采用 / 合并 / 否决」。
+            本次将并发调用 <strong>{bestOfConfirm?.lanes ?? draft.bestOfLanes}</strong> 路独立视角 + <strong>1</strong> 次判官择优（判官不携带临时挂载数据），约产生 <strong>{(bestOfConfirm?.lanes ?? draft.bestOfLanes) + 1}</strong> 次模型调用开销。最终仍由你拍板「采用 / 合并 / 否决」。
           </>
         }
         confirmLabel="确认发起合参"

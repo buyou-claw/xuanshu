@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createCangStore } from '../src/cang.mjs'
-import { buildLlmHistory, createSession, appendMessage } from '../src/consult.mjs'
+import { buildLlmHistory, buildTurnContext, createSession, appendMessage, getSessionDetail } from '../src/consult.mjs'
 import { backupDataDir, getDataOverview } from '../src/data.mjs'
 import { openXuanshuDb } from '../src/db.mjs'
 import { createPuStore } from '../src/pu.mjs'
@@ -74,6 +74,7 @@ describe('v2 安全边界与隔离不变量', () => {
     if (symlinkCreated) {
       expect(existsSync(join(result.backupRoot, 'pus', 'demo', 'linked.txt'))).toBe(false)
     }
+    expect(() => backupDataDir({ dataDir, targetDir: join(dataDir, 'nested-backup') })).toThrow(/不能位于数据目录内部/)
 
     const sums = readFileSync(result.shaFile, 'utf8').trim().split('\n')
     expect(sums.length).toBe(result.copiedCount)
@@ -94,9 +95,13 @@ describe('v2 安全边界与隔离不变量', () => {
     const puStore = createPuStore(dataDir)
     expect(() => puStore.save({ title: '测试谱', body: '内容' }, { confirmed: false })).toThrow(/确认/)
     expect(() => commitSediment({ db: handle.db, puStore, draftId: 'sed-missing', confirmed: false })).toThrow(/确认/)
+    expect(() => puStore.remove('../cang')).toThrow(/越界|无效/)
+    expect(() => puStore.remove('_BASE')).toThrow(/只读|底座/)
+    expect(() => puStore.read('..%2Fcang')).toThrow(/越界|无效/)
+    expect(() => puStore.save({ slug: '_BASE', title: '覆盖尝试', body: 'bad' }, { confirmed: true })).toThrow(/只读|底座/)
   })
 
-  it('buildLlmHistory 只透传已采用或已合并的合参稿，丢弃否决与待定候选', () => {
+  it('getSessionDetail + buildLlmHistory 丢弃否决/待定合参整轮，仅透传已采用或合并稿', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'xs-sec-bo-'))
     const handle = openXuanshuDb(join(dataDir, 'xuanshu.db'))
     cleanups.push(() => handle.close())
@@ -105,8 +110,8 @@ describe('v2 安全边界与隔离不变量', () => {
     const sess = createSession(handle.db, { title: '合参历史测试' })
     const now = new Date().toISOString()
 
-    // 轮 1：已否决
-    appendMessage(handle.db, { sessionId: sess.id, role: 'user', content: '问题一' })
+    // 轮 1：已否决（连同提问一起剔除，不留悬空 user 消息）
+    appendMessage(handle.db, { sessionId: sess.id, role: 'user', content: 'ORPHAN_REJECTED_Q' })
     const m1 = appendMessage(handle.db, { sessionId: sess.id, role: 'assistant', content: '合参占位一' })
     handle.db.prepare('INSERT INTO bestof_runs (id, session_id, user_message_id, lanes_json, status, rejected, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run('bo-1', sess.id, m1, '{}', 'done', 1, now, now)
@@ -123,21 +128,51 @@ describe('v2 安全边界与隔离不变量', () => {
     handle.db.prepare('INSERT INTO bestof_candidates (id, run_id, lane_index, provider_label, model_label, content, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run('c-2b', 'bo-2', 1, 'P2', 'M2', 'ADOPTED_WINNER_B', 'done', now)
 
-    // 读取详情结构喂给 buildLlmHistory
-    const fakeSession = {
-      messages: [
-        { role: 'user', content: '问题一' },
-        { role: 'assistant', content: '合参占位一', bestOf: { id: 'bo-1', rejected: true, candidates: [{ id: 'c-1', content: 'REJECTED_SECRET_DRAFT' }] } },
-        { role: 'user', content: '问题二' },
-        { role: 'assistant', content: '合参占位二', bestOf: { id: 'bo-2', rejected: false, adoptedId: 'c-2b', candidates: [{ id: 'c-2a', content: 'UNADOPTED_LANE_A' }, { id: 'c-2b', content: 'ADOPTED_WINNER_B' }] } },
-      ],
-    }
-    const history = buildLlmHistory(fakeSession)
+    // 轮 3：已合并
+    appendMessage(handle.db, { sessionId: sess.id, role: 'user', content: '问题三' })
+    const m3 = appendMessage(handle.db, { sessionId: sess.id, role: 'assistant', content: '合参占位三' })
+    handle.db.prepare('INSERT INTO bestof_runs (id, session_id, user_message_id, lanes_json, status, rejected, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('bo-3', sess.id, m3, JSON.stringify({ mergedContent: 'MERGED_FINAL_DRAFT' }), 'done', 0, now, now)
+
+    const loaded = getSessionDetail(handle.db, sess.id)
+    const history = buildLlmHistory(loaded)
     const joined = history.map((h) => h.content).join('\n')
     expect(joined).toContain('ADOPTED_WINNER_B')
+    expect(joined).toContain('MERGED_FINAL_DRAFT')
     expect(joined).not.toContain('UNADOPTED_LANE_A')
     expect(joined).not.toContain('REJECTED_SECRET_DRAFT')
+    expect(joined).not.toContain('ORPHAN_REJECTED_Q')
     expect(joined).not.toContain('合参占位一')
+    // 严格交替 user / assistant（避免 Anthropic API 400）
+    expect(history.map((h) => h.role)).toEqual(['user', 'assistant', 'user', 'assistant'])
+  })
+
+  it('临时挂载预算跨多挂载项强制总上限 8000 字', () => {
+    const root = mkdtempSync(join(tmpdir(), 'xs-sec-budget-'))
+    const dataDir = join(root, 'data')
+    const ws1 = join(root, 'ws1')
+    const ws2 = join(root, 'ws2')
+    mkdirSync(dataDir, { recursive: true })
+    mkdirSync(ws1, { recursive: true })
+    mkdirSync(ws2, { recursive: true })
+    writeFileSync(join(ws1, 'README.md'), 'A'.repeat(6000))
+    writeFileSync(join(ws2, 'README.md'), 'B'.repeat(6000))
+    const handle = openXuanshuDb(join(dataDir, 'xuanshu.db'))
+    cleanups.push(() => handle.close())
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+
+    const p1 = addProject(handle.db, { name: 'ws1', path: ws1 })
+    const p2 = addProject(handle.db, { name: 'ws2', path: ws2 })
+    const ctx = buildTurnContext({
+      db: handle.db,
+      dataDir,
+      puStore: createPuStore(dataDir),
+      recipeStore: createRecipeStore(dataDir),
+      cangStore: createCangStore(dataDir),
+      mountedIds: [`mnt-proj-${p1.id}`, `mnt-proj-${p2.id}`],
+    })
+    const totalKept = ctx.snapshot.mounts.reduce((s, m) => s + m.keptChars, 0)
+    expect(totalKept).toBeLessThanOrEqual(8000)
   })
 
   it('扫描排除规则会真实跳过命中项目', () => {

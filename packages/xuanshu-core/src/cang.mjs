@@ -177,13 +177,27 @@ export function createCangStore(dataDir) {
       appendEvent({ op: 'remove', id, updatedAt: new Date().toISOString() })
       return { removed: true }
     },
-    /** 物理安全不变式：判定任意路径是否命中藏库或其父/子目录。 */
+    /** 物理安全不变式：判定任意路径（含符号链接真实目标与父/子目录）是否命中藏库。 */
     isBlockedForAi(candidatePath) {
       if (!candidatePath) return false
-      const target = resolve(candidatePath)
-      if (containsPath(dir, target)) return true
+      const safeCanon = (p) => {
+        const abs = resolve(p)
+        try { return existsSync(abs) ? realpathSync(abs) : abs } catch { return abs }
+      }
+      const targetRaw = resolve(candidatePath)
+      const targetCanon = safeCanon(candidatePath)
+      if (containsPath(dir, targetRaw) || containsPath(safeCanon(dir), targetCanon)) return true
       for (const entry of readEntries()) {
-        if (containsPath(entry.path, target)) return true
+        const entryRaw = resolve(entry.path)
+        const entryCanon = safeCanon(entry.path)
+        if (
+          containsPath(entryRaw, targetRaw) ||
+          containsPath(entryCanon, targetCanon) ||
+          containsPath(targetRaw, entryRaw) ||
+          containsPath(targetCanon, entryCanon)
+        ) {
+          return true
+        }
       }
       return false
     },

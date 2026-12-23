@@ -241,27 +241,40 @@ export function appendMessage(db, { sessionId, role, content, toolCalls, approva
  */
 export function buildLlmHistory(session, limit = 10) {
   const out = []
+  const dropPairedUser = () => {
+    if (out.length > 0 && out[out.length - 1].role === 'user') out.pop()
+  }
   for (const m of session?.messages || []) {
     if (m.bestOf) {
-      if (m.bestOf.rejected) continue
+      if (m.bestOf.rejected) {
+        dropPairedUser()
+        continue
+      }
       if (m.bestOf.adoptedId) {
         const adopted = m.bestOf.candidates?.find((c) => c.id === m.bestOf.adoptedId)
         if (adopted?.content) out.push({ role: 'assistant', content: adopted.content })
+        else dropPairedUser()
         continue
       }
       if (m.bestOf.mergedContent) {
         out.push({ role: 'assistant', content: m.bestOf.mergedContent })
         continue
       }
-      // 尚未拍板的合参轮次不把占位提示或全部候选塞给下一轮
+      // 尚未拍板的合参轮次不把占位提示或候选塞给下一轮，同时丢弃对应提问避免悬空 user 轮
+      dropPairedUser()
       continue
     }
-    if (m.status === 'error') continue
+    if (m.status === 'error') {
+      dropPairedUser()
+      continue
+    }
     if (m.role === 'user' || m.role === 'assistant') {
       out.push({ role: m.role, content: m.content })
     }
   }
-  return out.slice(-limit)
+  const sliced = out.slice(-limit)
+  while (sliced.length > 0 && sliced[0].role === 'assistant') sliced.shift()
+  return sliced
 }
 
 /**
@@ -308,13 +321,23 @@ export function buildTurnContext({ db, dataDir, puStore, recipeStore, cangStore,
   const mountsMeta = []
   if (includeMounts && mountedIds.length > 0) {
     const available = listAvailableMounts({ db, recipeStore, cangStore })
+    let remainingBudget = DEFAULT_MOUNT_BUDGET
     for (const id of mountedIds) {
       const m = available.find((item) => item.id === id)
       if (!m) continue
       if (cangStore?.isBlockedForAi?.(m.path)) continue
-      mountsMeta.push({ name: m.name, kind: m.kind, keptChars: m.keptChars, originalChars: m.totalChars })
-      if (m.assembledText) {
-        parts.push(`## 临时挂载：${m.name}（${m.kind}）\n${m.assembledText}`)
+      if (remainingBudget <= 0) {
+        mountsMeta.push({ name: m.name, kind: m.kind, keptChars: 0, originalChars: m.totalChars })
+        continue
+      }
+      const rawText = m.assembledText || ''
+      const slice = rawText.length > remainingBudget ? rawText.slice(0, remainingBudget) : rawText
+      const keptChars = Math.min(m.keptChars, remainingBudget)
+      remainingBudget = Math.max(0, remainingBudget - slice.length)
+      mountsMeta.push({ name: m.name, kind: m.kind, keptChars, originalChars: m.totalChars })
+      if (slice) {
+        const suffix = rawText.length > slice.length ? '\n（已按总挂载预算截断）' : ''
+        parts.push(`## 临时挂载：${m.name}（${m.kind}）\n${slice}${suffix}`)
       }
     }
   }

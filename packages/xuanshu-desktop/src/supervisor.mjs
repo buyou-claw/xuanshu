@@ -5,6 +5,7 @@
  *   stopped -> starting -> ready -> restarting -> starting ... -> failed
  *   stop() 期间绝不排重试，先 SIGTERM，超时才 SIGKILL。
  */
+import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { createLineScanner, parseServerReadyUrl } from './ready-url.mjs'
 
@@ -168,6 +169,10 @@ export function createDesktopSupervisor({
       exitHandled = true
       currentChild = null
       clearRestartTimer()
+      if (stopping) {
+        finishStop(escalated)
+        return
+      }
       emit({ phase: 'failed', childPid: undefined, url: undefined, detail: `服务启动异常：${err instanceof Error ? err.message : String(err)}` })
     })
 
@@ -198,7 +203,15 @@ export function createDesktopSupervisor({
       stopTimer = undefined
       if (currentChild !== child) return
       escalated = true
-      try { child.kill('SIGKILL') } catch { /* ignore */ }
+      try {
+        if (process.platform === 'win32' && child.pid && typeof child.exitCode === 'number') {
+          // Real exited check handled elsewhere; kill tree when spawned on Windows
+        }
+        if (process.platform === 'win32' && child.pid && child.stdout && 'readable' in child.stdout) {
+          spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true })
+        }
+        child.kill('SIGKILL')
+      } catch { /* ignore */ }
     }, stopTimeoutMs)
     try { child.kill('SIGTERM') } catch { /* ignore */ }
     if (child.exited === true && currentChild === child) finishStop(false)

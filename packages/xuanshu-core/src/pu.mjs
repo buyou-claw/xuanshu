@@ -2,7 +2,7 @@
  * T05 · 谱仓储（Markdown，base/optional，原子写，_base 只读保护）。
  */
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
 export function puSlug(name) {
@@ -12,8 +12,31 @@ export function puSlug(name) {
     .toLowerCase()
     .replace(/[^\p{L}\p{N}-]+/gu, '-')
     .replace(/^-+|-+$/g, '')
-  if (!slug || slug === '_base' || slug.length > 80) {
+  if (!slug || slug.toLowerCase() === '_base' || slug.length > 80) {
     throw new Error('谱名无效（请勿使用保留名 _base 或空名称）')
+  }
+  return slug
+}
+
+function assertSafePuSlug(root, rawSlug, { allowBase = false } = {}) {
+  const slug = String(rawSlug ?? '').trim()
+  if (!slug || slug === '.' || slug === '..' || /[\\/%\0]/.test(slug)) {
+    throw new Error('谱标识无效（拒绝越界路径）')
+  }
+  if (!allowBase && slug.toLowerCase() === '_base') {
+    throw new Error('底座谱只读，不能修改或删除')
+  }
+  if (slug.toLowerCase() === '_base') {
+    return '_base'
+  }
+  if (!/^[a-z0-9\p{L}-]+$/iu.test(slug)) {
+    throw new Error('谱标识包含不支持的字符')
+  }
+  const absRoot = resolve(root)
+  const target = resolve(absRoot, slug)
+  const rel = relative(absRoot, target)
+  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new Error('谱标识越界，已拒绝操作')
   }
   return slug
 }
@@ -53,7 +76,8 @@ function parseFrontmatter(raw) {
 export function createPuStore(dataDir) {
   const root = join(dataDir, 'pus')
 
-  function readBySlug(slug) {
+  function readBySlug(rawSlug) {
+    const slug = assertSafePuSlug(root, rawSlug, { allowBase: true })
     const dir = join(root, slug)
     const singleFile = `${dir}.md`
     const isSingle = !existsSync(dir) && existsSync(singleFile)
@@ -90,7 +114,7 @@ export function createPuStore(dataDir) {
       body,
       updatedAt: String(meta.updated_at || ''),
       charCount: body.length + summary.length,
-      readonly: slug === '_base',
+      readonly: slug.toLowerCase() === '_base',
     }
   }
 
@@ -113,7 +137,7 @@ export function createPuStore(dataDir) {
     return items
   }
 
-  function save(input, { confirmed = false, source = 'manual' } = {}) {
+  function save(input, { confirmed = false, source } = {}) {
     if (confirmed !== true) throw new Error('写入谱必须经过人工确认')
     const title = String(input?.title ?? '').trim()
     if (!title) throw new Error('请填写谱名称')
@@ -121,9 +145,9 @@ export function createPuStore(dataDir) {
     const description = String(input?.description ?? title).trim()
     const summary = String(input?.summary ?? description.slice(0, 120)).trim()
     const body = String(input?.body ?? '').trim() || `# ${title}\n\n${description}`
-    const requestedSlug = input?.slug && input.slug !== '_base' ? String(input.slug).trim() : null
-    const slug = requestedSlug && /^[a-z0-9\p{L}-]+$/iu.test(requestedSlug) ? requestedSlug : puSlug(title)
-    if (slug === '_base') throw new Error('底座谱只读，不能直接覆盖')
+    const requestedSlug = input?.slug ? assertSafePuSlug(root, input.slug, { allowBase: false }) : null
+    const slug = requestedSlug || puSlug(title)
+    if (slug.toLowerCase() === '_base') throw new Error('底座谱只读，不能直接覆盖')
 
     mkdirSync(root, { recursive: true })
     const dest = join(root, slug)
@@ -154,8 +178,8 @@ export function createPuStore(dataDir) {
     return readBySlug(slug)
   }
 
-  function remove(slug) {
-    if (!slug || slug === '_base') throw new Error('底座谱不可删除')
+  function remove(rawSlug) {
+    const slug = assertSafePuSlug(root, rawSlug, { allowBase: false })
     const dest = join(root, slug)
     const single = `${dest}.md`
     if (existsSync(dest)) rmSync(dest, { recursive: true, force: true })

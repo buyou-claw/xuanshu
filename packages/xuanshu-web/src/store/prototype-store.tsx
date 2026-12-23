@@ -147,7 +147,7 @@ function mapBaziFromApi(res: any): BaziSnapshot {
     pattern: pillarsReady ? (s.pattern || '玄学底座已出盘') : '待启动底座出盘',
     currentDayun: s.birth?.place || s.birth?.zone || '—',
     currentLiunian: s.basis?.trueSolar ? `真太阳时 ${s.basis.trueSolar}` : `钟表时 ${s.birth?.time || ''}`,
-    updatedAt: (s.generatedAt || '').slice(0, 16).replace('T', ' '),
+    updatedAt: s.generatedAt ? formatLocalTime(s.generatedAt) : '',
     pillars: [
       toPillar('年柱', p?.year, meta.year),
       toPillar('月柱', p?.month, meta.month),
@@ -419,7 +419,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       setDigaoUpdatedAt(digaoRes.updatedAt ? formatLocalTime(digaoRes.updatedAt) : '尚未生成')
       setShiji(shijiRes.entries || [])
       setScanDirs(scanRes.dirs || [])
-      if (excludeRes?.rules) setExcludeRules(excludeRes.rules)
+      if (typeof excludeRes?.rules === 'string') setExcludeRules(excludeRes.rules)
       setMounts(mountRes.mounts || [])
       if (typeof mountRes.budget === 'number' && mountRes.budget > 0) setMountBudget(mountRes.budget)
       setTouchEntries(touchRes.entries || [])
@@ -526,7 +526,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
   const savePu = useCallback(
     async (item: PuItem) => {
       await api.savePu({
-        slug: item.slug?.startsWith('pu-') ? undefined : item.slug,
+        slug: item.slug || undefined,
         title: item.title,
         level: item.level,
         description: item.description,
@@ -633,13 +633,22 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
             },
             abortCtrl.signal,
           )
+        } catch (err) {
+          if ((err as any)?.name !== 'AbortError') {
+            throw err
+          }
         } finally {
           if (streamAbortRef.current === abortCtrl) streamAbortRef.current = null
           setStreaming(false)
           await loadSessionDetail(sessionId)
           const listRes = await api.listSessions()
           setSessions((prev) =>
-            (listRes.sessions || []).map((s: any) => prev.find((p) => p.id === s.id) ?? { ...s, defaultPus: s.checkedPus || [], defaultMounts: s.mountedIds || [], messages: [] }),
+            (listRes.sessions || []).map((s: any) => {
+              const existing = prev.find((p) => p.id === s.id)
+              return existing
+                ? { ...existing, title: s.title, updatedAt: s.updatedAt, group: s.group, turnCount: s.turnCount }
+                : { ...s, defaultPus: s.checkedPus || [], defaultMounts: s.mountedIds || [], turnCount: s.turnCount, messages: [] }
+            }),
           )
         }
         return
@@ -727,14 +736,16 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
           )
         }
       } finally {
-        streamAbortRef.current = null
+        if (streamAbortRef.current === abortCtrl) streamAbortRef.current = null
         setStreaming(false)
         await loadSessionDetail(sessionId)
         const listRes = await api.listSessions()
         setSessions((prev) =>
           (listRes.sessions || []).map((s: any) => {
             const existing = prev.find((p) => p.id === s.id)
-            return existing ? { ...existing, title: s.title, updatedAt: s.updatedAt, group: s.group } : { ...s, defaultPus: s.checkedPus || [], defaultMounts: s.mountedIds || [], messages: [] }
+            return existing
+              ? { ...existing, title: s.title, updatedAt: s.updatedAt, group: s.group, turnCount: s.turnCount }
+              : { ...s, defaultPus: s.checkedPus || [], defaultMounts: s.mountedIds || [], turnCount: s.turnCount, messages: [] }
           }),
         )
       }

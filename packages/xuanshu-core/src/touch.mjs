@@ -51,7 +51,14 @@ export function parseHuangliExportText(exportText, fallbackDate) {
   const ganzhi = findVal('干支')
   const yiRaw = findVal('宜')
   const jiRaw = findVal('忌')
-  const cleanEnTag = (s) => String(s || '').replace(/\s*\(good\)/gi, '（吉）').replace(/\s*\(bad\)/gi, '（凶）').replace(/\s*\(neutral\)/gi, '（平）').replace(/\(\(([^)]+)\)([^)]+)\)/g, '($1$2)').trim()
+  const cleanEnTag = (s) =>
+    String(s || '')
+      .replace(/\s*[（(]good[）)]/gi, '（吉）')
+      .replace(/\s*[（(]bad[）)]/gi, '（凶）')
+      .replace(/\s*[（(]neutral[）)]/gi, '（平）')
+      .replace(/（\(([^)]+)\)([^）]*)）/g, '（$1$2）')
+      .replace(/\(\(([^)]+)\)([^)]*)\)/g, '($1$2)')
+      .trim()
   const jianchu = cleanEnTag(findVal('建除十二神'))
   const zhishen = cleanEnTag(findVal('黄黑道值神'))
   const chongsha = cleanEnTag(findVal('冲煞'))
@@ -150,6 +157,10 @@ export function updateSchedule(db, id, patch) {
   return listSchedules(db).find((s) => s.id === id)
 }
 
+function safeParseJson(raw, fallback = {}) {
+  try { return JSON.parse(raw || '{}') } catch { return fallback }
+}
+
 export function listTouchEntries(db) {
   ensureDefaultSchedules(db)
   const schTimes = new Map(
@@ -168,7 +179,7 @@ export function listTouchEntries(db) {
       unread: r.unread === 1,
       deliveryStatus: r.delivery_status,
       deliveryDetail: r.delivery_error || (r.is_catchup === 1 ? '应用启动时自动补发（「补」）' : '已按时记录至触达账'),
-      skeleton: JSON.parse(r.skeleton_json || '{}'),
+      skeleton: safeParseJson(r.skeleton_json, {}),
       aiNote: r.ai_note || undefined,
       aiStatus: r.ai_status || 'off',
       aiFallbackReason: r.ai_status !== 'ok' ? (r.delivery_error || undefined) : undefined,
@@ -253,13 +264,16 @@ export async function generateTouchEntry({ db, dataDir, kind, targetDate, isCatc
     }
   } else {
     title = `晚省 · ${targetDate} 事实回看`
-    const consultCount = db.prepare('SELECT COUNT(*) AS c FROM sessions WHERE substr(updated_at, 1, 10) = ?').get(targetDate).c
+    const schRow = db.prepare("SELECT timezone FROM schedules WHERE kind = 'wansheng'").get()
+    const tz = schRow?.timezone || 'Asia/Shanghai'
+    const allSessions = db.prepare('SELECT title, updated_at FROM sessions ORDER BY updated_at DESC').all()
+    const dayConsults = allSessions.filter((s) => formatLocalInZone(s.updated_at, tz).slice(0, 10) === targetDate)
+    const consultCount = dayConsults.length
     const activeProjects = listShiji(db).filter((e) => !e.deleted && !e.frozen).length
     const pendingSediments = db.prepare("SELECT COUNT(*) AS c FROM sediment_drafts WHERE status = 'pending'").get().c
-    const dayConsults = db.prepare('SELECT title FROM sessions WHERE substr(updated_at, 1, 10) = ? ORDER BY updated_at DESC LIMIT 3').all(targetDate)
     skeleton = {
       facts: [
-        { label: '当日问事', value: `${consultCount} 场`, hint: dayConsults.map((s) => s.title).join('；') || '今日暂无问事' },
+        { label: '当日问事', value: `${consultCount} 场`, hint: dayConsults.slice(0, 3).map((s) => s.title).join('；') || '今日暂无问事' },
         { label: '活跃项目', value: `${activeProjects} 个` },
         { label: '待审沉淀', value: `${pendingSediments} 条` },
       ],
@@ -289,7 +303,7 @@ export async function generateTouchEntry({ db, dataDir, kind, targetDate, isCatc
 
   db.prepare('UPDATE schedules SET last_run_at = ?, last_status = ?, updated_at = ? WHERE kind = ?').run(
     now,
-    isCatchup ? 'catchup' : (aiStatus === 'failed' ? 'error' : 'ok'),
+    aiStatus === 'failed' ? 'error' : (isCatchup ? 'catchup' : 'ok'),
     now,
     kind,
   )
@@ -348,7 +362,8 @@ export async function runSchedulerTick({ db, dataDir, puStore, recipeStore }) {
         await refreshDigao({ db, dataDir, puStore, recipeList: recipeStore?.list?.() || [], useAi: digaoSch.ai_enabled === 1 })
         const now = new Date().toISOString()
         db.prepare('UPDATE schedules SET last_run_at = ?, last_status = ?, updated_at = ? WHERE kind = ?').run(now, 'ok', now, 'digao')
-      } catch {
+      } catch (err) {
+        console.warn(`[touch] 自动刷新底稿失败：${err instanceof Error ? err.message : String(err)}`)
         const now = new Date().toISOString()
         db.prepare('UPDATE schedules SET last_run_at = ?, last_status = ?, updated_at = ? WHERE kind = ?').run(now, 'error', now, 'digao')
       }

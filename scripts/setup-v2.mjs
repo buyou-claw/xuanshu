@@ -8,7 +8,7 @@
  *   node scripts/setup-v2.mjs                 # 准备隔离 home、校验制品并执行底座自检
  */
 import { createHash } from 'node:crypto'
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -21,7 +21,10 @@ const args = process.argv.slice(2)
 const dryRun = args.includes('--dry-run')
 const verifyOnly = args.includes('--verify-only')
 const homeIdx = args.indexOf('--home')
-const explicitHome = homeIdx !== -1 && args[homeIdx + 1] ? args[homeIdx + 1] : undefined
+const explicitHome =
+  homeIdx !== -1 && args[homeIdx + 1] && !args[homeIdx + 1].startsWith('--')
+    ? args[homeIdx + 1]
+    : undefined
 
 function defaultCacheDir() {
   if (process.env.XUANSHU_CACHE_DIR?.trim()) return process.env.XUANSHU_CACHE_DIR.trim()
@@ -43,6 +46,7 @@ function sha256File(filePath) {
 
 async function verifyArtifact(filePath, expected) {
   if (!existsSync(filePath)) return { ok: false, reason: `缺少文件：${filePath}` }
+  if (lstatSync(filePath).isSymbolicLink()) return { ok: false, reason: `拒绝符号链接制品：${filePath}` }
   const size = statSync(filePath).size
   if (size !== expected.size) return { ok: false, reason: `大小不匹配：实际 ${size}，期望 ${expected.size}` }
   const digest = await sha256File(filePath)

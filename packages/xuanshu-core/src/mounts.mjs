@@ -7,8 +7,9 @@ import { listProjects } from './shiji-digao.mjs'
 
 export const DEFAULT_MOUNT_BUDGET = 8000
 
-function safeReadSnippet(filePath, maxRead = 12_000) {
+function safeReadSnippet(filePath, cangStore, maxRead = 12_000) {
   if (!existsSync(filePath)) return ''
+  if (cangStore?.isBlockedForAi?.(filePath)) return ''
   try {
     return readFileSync(filePath, 'utf8').slice(0, maxRead)
   } catch {
@@ -69,9 +70,9 @@ export function listAvailableMounts({ db, recipeStore, cangStore, budget = DEFAU
   const projects = listProjects(db).filter((p) => !p.excluded)
   for (const proj of projects) {
     if (cangStore?.isBlockedForAi(proj.path)) continue
-    const readme = safeReadSnippet(join(proj.path, 'README.md'))
-    const context = safeReadSnippet(join(proj.path, 'CONTEXT.md'))
-    const pkgRaw = safeReadSnippet(join(proj.path, 'package.json'), 1500)
+    const readme = safeReadSnippet(join(proj.path, 'README.md'), cangStore)
+    const context = safeReadSnippet(join(proj.path, 'CONTEXT.md'), cangStore)
+    const pkgRaw = safeReadSnippet(join(proj.path, 'package.json'), cangStore, 1500)
     items.push(
       buildMountItem({
         id: `mnt-proj-${proj.id}`,

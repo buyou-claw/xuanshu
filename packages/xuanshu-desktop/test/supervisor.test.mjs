@@ -124,6 +124,23 @@ describe('xuanshu-desktop supervisor state machine', () => {
     expect(sup.getState().phase).toBe('stopped')
     expect(timers.pending()).toHaveLength(0)
   })
+
+  it('stop() 期间子进程触发 error 也能正常 resolve 不挂死', async () => {
+    const child = makeFakeChild(3002)
+    const timers = makeFakeTimers()
+    const sup = createDesktopSupervisor({
+      spawn: () => child,
+      serverEntry: 'packages/xuanshu-server/src/cli.mjs',
+      home: 'E:\\qa-home',
+      timers,
+      stopTimeoutMs: 250,
+    })
+    sup.start()
+    const stopping = sup.stop()
+    child.emit('error', new Error('mock spawn failure'))
+    expect(await stopping).toEqual({ stopped: true, forced: false })
+    expect(sup.getState().phase).toBe('stopped')
+  })
 })
 
 describe('xuanshu-desktop single-instance & notify-server', () => {

@@ -18,6 +18,7 @@ import {
   createRecipeStore,
   createSession,
   decideBestOf,
+  DEFAULT_MOUNT_BUDGET,
   deleteProvider,
   deleteSession,
   deleteShiji,
@@ -242,7 +243,10 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
       }
       if (pathname === '/api/pu' && method === 'POST') {
         const body = await readJsonBody(req)
-        const pu = puStore.save(body, { confirmed: body?.confirmed === true, source: body?.source || 'manual' })
+        const pu = puStore.save(body, {
+          confirmed: body?.confirmed === true,
+          source: body?.source === 'sediment' ? 'sediment' : (body?.source === 'manual' ? 'manual' : undefined),
+        })
         return sendJson(res, 200, { ok: true, pu })
       }
       if (pathname === '/api/pu/generate-preview' && method === 'POST') {
@@ -352,7 +356,7 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
       // ─── T08: 临时挂载 ───
       if (pathname === '/api/mounts' && method === 'GET') {
         const items = listAvailableMounts({ db, recipeStore, cangStore }).map(({ assembledText: _omit, ...rest }) => rest)
-        return sendJson(res, 200, { ok: true, budget: 8000, mounts: items })
+        return sendJson(res, 200, { ok: true, budget: DEFAULT_MOUNT_BUDGET, mounts: items })
       }
 
       // ─── T06: 问事会话与 SSE 流式对话 ───
@@ -362,6 +366,10 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
       }
       if (pathname === '/api/consult/sessions' && method === 'POST') {
         const body = await readJsonBody(req)
+        if (Array.isArray(body?.mountedIds) && body.mountedIds.length > 0) {
+          const mountCheck = validateMountedIds(body.mountedIds)
+          if (!mountCheck.ok) return sendJson(res, 403, { ok: false, message: mountCheck.message })
+        }
         return sendJson(res, 200, { ok: true, session: createSession(db, body) })
       }
       const sessChatMatch = /^\/api\/consult\/sessions\/([^/]+)\/chat$/.exec(pathname)
@@ -375,14 +383,15 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
 
         const checkedPus = Array.isArray(body?.checkedPus) ? body.checkedPus : session.checkedPus
         const mountedIds = Array.isArray(body?.mountedIds) ? body.mountedIds : session.mountedIds
-        const nextTitle = session.messages.length === 0 ? (prompt.length > 22 ? `${prompt.slice(0, 22)}…` : prompt) : undefined
-        updateSessionSelections(db, sessionId, { checkedPus, mountedIds, title: nextTitle })
 
-        // 校验物理边界：拒绝任何挂载指向藏库、凭据或 ~/.dsh（只允许已登记工作区与已导出配方）
+        // 校验物理边界必须在持久化会话选择之前执行
         const mountCheck = validateMountedIds(mountedIds)
         if (!mountCheck.ok) {
           return sendJson(res, 403, { ok: false, message: mountCheck.message })
         }
+
+        const nextTitle = session.messages.length === 0 ? (prompt.length > 22 ? `${prompt.slice(0, 22)}…` : prompt) : undefined
+        updateSessionSelections(db, sessionId, { checkedPus, mountedIds, title: nextTitle })
 
         appendMessage(db, { sessionId, role: 'user', content: prompt })
 
@@ -420,7 +429,8 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
 
         const history = buildLlmHistory(getSessionDetail(db, sessionId), 12)
         const ctrl = new AbortController()
-        req.on('close', () => ctrl.abort())
+        // Node 24: body 已读取完毕后 req 'close' 不再触发，必须监听 res 'close'
+        res.on('close', () => { if (!res.writableEnded) ctrl.abort() })
 
         let fullText = ''
         try {
@@ -432,10 +442,17 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
             signal: ctrl.signal,
             sessionId,
             onDelta: (chunk) => {
+              if (ctrl.signal.aborted) return
               fullText += chunk
               sendEvent('delta', { text: chunk })
             },
           })
+          if (ctrl.signal.aborted) {
+            if (fullText) {
+              appendMessage(db, { sessionId, role: 'assistant', content: `${fullText}\n\n（已停止生成）`, status: 'error', contextSnapshot: snapshot })
+            }
+            return
+          }
           const msgId = appendMessage(db, {
             sessionId,
             role: 'assistant',
@@ -445,6 +462,12 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
           sendEvent('done', { messageId: msgId })
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
+          if (ctrl.signal.aborted) {
+            if (fullText) {
+              appendMessage(db, { sessionId, role: 'assistant', content: `${fullText}\n\n（已停止生成）`, status: 'error', contextSnapshot: snapshot })
+            }
+            return
+          }
           const saved = appendMessage(db, {
             sessionId,
             role: 'assistant',
@@ -454,7 +477,7 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
           })
           sendEvent('error', { message: msg, messageId: saved })
         }
-        res.end()
+        if (!res.writableEnded) res.end()
         return
       }
       const sessBestOfMatch = /^\/api\/consult\/sessions\/([^/]+)\/bestof$/.exec(pathname)
@@ -471,7 +494,7 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
           return sendJson(res, 403, { ok: false, message: mountCheck.message })
         }
         const ctrl = new AbortController()
-        req.on('close', () => ctrl.abort())
+        res.on('close', () => { if (!res.writableEnded) ctrl.abort() })
         const result = await runBestOfRound({
           db,
           dataDir,
@@ -485,6 +508,7 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
           mountedIds,
           signal: ctrl.signal,
         })
+        if (ctrl.signal.aborted || res.writableEnded) return
         return sendJson(res, 200, { ok: true, ...result })
       }
       const bestOfDecideMatch = /^\/api\/bestof\/([^/]+)\/decide$/.exec(pathname)
@@ -500,7 +524,18 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
       const sessSedimentPlanMatch = /^\/api\/consult\/sessions\/([^/]+)\/sediment\/plan$/.exec(pathname)
       if (sessSedimentPlanMatch && method === 'POST') {
         const body = await readJsonBody(req)
-        return sendJson(res, 200, { ok: true, ...(await planSediment({ db, dataDir, puStore, sessionId: sessSedimentPlanMatch[1], targetSlug: body?.targetSlug })) })
+        const ctrl = new AbortController()
+        res.on('close', () => { if (!res.writableEnded) ctrl.abort() })
+        const plan = await planSediment({
+          db,
+          dataDir,
+          puStore,
+          sessionId: sessSedimentPlanMatch[1],
+          targetSlug: body?.targetSlug,
+          signal: ctrl.signal,
+        })
+        if (ctrl.signal.aborted || res.writableEnded) return
+        return sendJson(res, 200, { ok: true, ...plan })
       }
       const sedCommitMatch = /^\/api\/sediment\/([^/]+)\/commit$/.exec(pathname)
       if (sedCommitMatch && method === 'POST') {
@@ -515,6 +550,10 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
       }
       if (sessIdMatch && method === 'PATCH') {
         const body = await readJsonBody(req)
+        if (Array.isArray(body?.mountedIds) && body.mountedIds.length > 0) {
+          const mountCheck = validateMountedIds(body.mountedIds)
+          if (!mountCheck.ok) return sendJson(res, 403, { ok: false, message: mountCheck.message })
+        }
         return sendJson(res, 200, { ok: true, session: updateSessionSelections(db, sessIdMatch[1], body) })
       }
       if (sessIdMatch && method === 'DELETE') {
@@ -528,8 +567,12 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
       if (pathname === '/api/touch/generate' && method === 'POST') {
         const body = await readJsonBody(req)
         const kind = body?.kind === 'wansheng' ? 'wansheng' : 'rikke'
-        const targetDate = String(body?.date || new Date().toISOString().slice(0, 10))
-        const entry = await generateTouchEntry({ db, dataDir, kind, targetDate, isCatchup: false, aiEnabled: body?.aiEnabled !== false })
+        const sch = listSchedules(db).find((s) => s.kind === kind)
+        const tz = sch?.timezone || 'Asia/Shanghai'
+        const localToday = new Date().toLocaleDateString('sv-SE', { timeZone: tz })
+        const targetDate = String(body?.date || localToday)
+        const aiEnabled = body?.aiEnabled !== undefined ? body.aiEnabled !== false : Boolean(sch?.aiEnabled)
+        const entry = await generateTouchEntry({ db, dataDir, kind, targetDate, isCatchup: false, aiEnabled })
         return sendJson(res, 200, { ok: true, entry })
       }
       const touchReadMatch = /^\/api\/touch\/([^/]+)\/read$/.exec(pathname)
@@ -607,7 +650,11 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
       }
       if (pathname === '/api/data/backup' && method === 'POST') {
         const body = await readJsonBody(req)
-        try { db.exec('PRAGMA wal_checkpoint(PASSIVE)') } catch { /* ignore */ }
+        try {
+          db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+        } catch (err) {
+          console.warn(`[xuanshu-server] 备份前 WAL checkpoint 未完成：${err instanceof Error ? err.message : String(err)}`)
+        }
         return sendJson(res, 200, backupDataDir({ dataDir, targetDir: body?.targetDir }))
       }
 
