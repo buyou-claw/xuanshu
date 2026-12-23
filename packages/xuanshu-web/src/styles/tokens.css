@@ -1,0 +1,350 @@
+@import "tailwindcss";
+
+/*
+ * 玄枢 v2 设计令牌（现代东方克制工具风）
+ * ---------------------------------------------------------------------------
+ * 浅色：宣纸暖白 (#f7f5f0) + 玄青品牌主色 (#2f3a5c，承接 brand-mark-color.svg)
+ * 深色：墨玉炭灰 (#111317) + 浅靛星辉 (#a3b0e0)
+ * 语义色全部克制低饱和，且颜色绝不作为唯一区分手段（始终搭配文字标签）。
+ */
+
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  /* 表面层 */
+  --xs-bg-app: #f7f5f0;
+  --xs-bg-sidebar: #f0ede6;
+  --xs-bg-surface: #fdfcfa;
+  --xs-bg-subtle: #f2efe9;
+  --xs-bg-inset: #ebe7de;
+  --xs-bg-overlay: #fefdfb;
+  --xs-bg-mask: rgba(20, 22, 28, 0.34);
+  --xs-bg-hover: rgba(47, 58, 92, 0.055);
+  --xs-bg-active: rgba(47, 58, 92, 0.095);
+  --xs-bg-readonly: #f4f2ec;
+  --xs-bg-locked: #eceae3;
+  --xs-bg-skeleton: rgba(47, 58, 92, 0.075);
+
+  /* 描边与聚焦 */
+  --xs-border: rgba(34, 38, 48, 0.095);
+  --xs-border-strong: rgba(34, 38, 48, 0.17);
+  --xs-border-subtle: rgba(34, 38, 48, 0.055);
+  --xs-focus-ring: #2f3a5c;
+
+  /* 文字层 */
+  --xs-text-primary: #1a1d24;
+  --xs-text-secondary: #4e5462;
+  --xs-text-tertiary: #737988;
+  --xs-text-muted: #9398a4;
+  --xs-text-on-brand: #fdfcfa;
+  --xs-text-code: #2c3e68;
+
+  /* 品牌：玄青 */
+  --xs-brand: #2f3a5c;
+  --xs-brand-hover: #252e4a;
+  --xs-brand-soft: rgba(47, 58, 92, 0.09);
+  --xs-brand-border: rgba(47, 58, 92, 0.22);
+
+  /* 语义：底座(琥珀金) / 底稿(青黛) / 藏库(素墨无AI) / 谱级别 / 状态 */
+  --xs-baseplate-fg: #9a5814;
+  --xs-baseplate-bg: #fbf2e3;
+  --xs-baseplate-border: #ead2ac;
+
+  --xs-digao-fg: #2f5496;
+  --xs-digao-bg: #edf2fb;
+  --xs-digao-border: #cad8f0;
+
+  --xs-nonpu-fg: #285d86;
+  --xs-nonpu-bg: #eaf2f8;
+  --xs-nonpu-border: #c3d7e8;
+
+  --xs-noai-fg: #4a4a4c;
+  --xs-noai-bg: #efefe9;
+  --xs-noai-border: #d7d7d0;
+
+  --xs-success-fg: #23684a;
+  --xs-success-bg: #e9f5ef;
+  --xs-success-border: #bfe0cf;
+
+  --xs-warning-fg: #9b5b10;
+  --xs-warning-bg: #fcf4e4;
+  --xs-warning-border: #edd5a9;
+
+  --xs-danger-fg: #a1352b;
+  --xs-danger-bg: #fbedeb;
+  --xs-danger-border: #ecc6c2;
+
+  --xs-diff-add-bg: rgba(35, 104, 74, 0.1);
+  --xs-diff-add-fg: #1d583e;
+  --xs-diff-del-bg: rgba(161, 53, 43, 0.09);
+  --xs-diff-del-fg: #8c2c23;
+
+  /* 阴影（克制，宣纸层级） */
+  --xs-shadow-xs: 0 1px 2px rgba(26, 29, 36, 0.04);
+  --xs-shadow-sm: 0 2px 8px rgba(26, 29, 36, 0.055), 0 1px 2px rgba(26, 29, 36, 0.035);
+  --xs-shadow-lg: 0 18px 48px rgba(20, 22, 28, 0.14), 0 4px 12px rgba(20, 22, 28, 0.06);
+
+  /* 字体 */
+  --xs-font-sans: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+  --xs-font-serif: "Songti SC", "Noto Serif SC", "STSong", "FangSong", Georgia, serif;
+  --xs-font-mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, ui-monospace, monospace;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --xs-bg-app: #111317;
+  --xs-bg-sidebar: #16181e;
+  --xs-bg-surface: #1a1d24;
+  --xs-bg-subtle: #20242c;
+  --xs-bg-inset: #13151a;
+  --xs-bg-overlay: #1d2028;
+  --xs-bg-mask: rgba(0, 0, 0, 0.58);
+  --xs-bg-hover: rgba(255, 255, 255, 0.06);
+  --xs-bg-active: rgba(163, 176, 224, 0.14);
+  --xs-bg-readonly: #15171c;
+  --xs-bg-locked: #21242c;
+  --xs-bg-skeleton: rgba(255, 255, 255, 0.07);
+
+  --xs-border: rgba(255, 255, 255, 0.09);
+  --xs-border-strong: rgba(255, 255, 255, 0.17);
+  --xs-border-subtle: rgba(255, 255, 255, 0.05);
+  --xs-focus-ring: #a3b0e0;
+
+  --xs-text-primary: #eceef2;
+  --xs-text-secondary: #b1b6c2;
+  --xs-text-tertiary: #848a98;
+  --xs-text-muted: #656b78;
+  --xs-text-on-brand: #101218;
+  --xs-text-code: #b5c4f0;
+
+  --xs-brand: #a3b0e0;
+  --xs-brand-hover: #b8c3ea;
+  --xs-brand-soft: rgba(163, 176, 224, 0.14);
+  --xs-brand-border: rgba(163, 176, 224, 0.3);
+
+  --xs-baseplate-fg: #eab45b;
+  --xs-baseplate-bg: rgba(234, 180, 91, 0.12);
+  --xs-baseplate-border: rgba(234, 180, 91, 0.28);
+
+  --xs-digao-fg: #8ab0f2;
+  --xs-digao-bg: rgba(138, 176, 242, 0.12);
+  --xs-digao-border: rgba(138, 176, 242, 0.28);
+
+  --xs-nonpu-fg: #7cb9e8;
+  --xs-nonpu-bg: rgba(124, 185, 232, 0.12);
+  --xs-nonpu-border: rgba(124, 185, 232, 0.26);
+
+  --xs-noai-fg: #c9c9cb;
+  --xs-noai-bg: rgba(255, 255, 255, 0.06);
+  --xs-noai-border: rgba(255, 255, 255, 0.13);
+
+  --xs-success-fg: #6ac197;
+  --xs-success-bg: rgba(106, 193, 151, 0.12);
+  --xs-success-border: rgba(106, 193, 151, 0.28);
+
+  --xs-warning-fg: #ebb254;
+  --xs-warning-bg: rgba(235, 178, 84, 0.12);
+  --xs-warning-border: rgba(235, 178, 84, 0.28);
+
+  --xs-danger-fg: #e88479;
+  --xs-danger-bg: rgba(232, 132, 121, 0.13);
+  --xs-danger-border: rgba(232, 132, 121, 0.3);
+
+  --xs-diff-add-bg: rgba(106, 193, 151, 0.14);
+  --xs-diff-add-fg: #8fd4b2;
+  --xs-diff-del-bg: rgba(232, 132, 121, 0.14);
+  --xs-diff-del-fg: #f0a49b;
+
+  --xs-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --xs-shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.32);
+  --xs-shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.56);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+  }
+
+  body {
+    background-color: var(--xs-bg-app);
+    color: var(--xs-text-primary);
+    font-family: var(--xs-font-sans);
+    font-size: 14.5px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  * {
+    box-sizing: border-box;
+    border-color: var(--xs-border);
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--xs-focus-ring);
+    outline-offset: 2px;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--xs-font-mono);
+  }
+
+  .font-serif-xs {
+    font-family: var(--xs-font-serif);
+  }
+}
+
+/* 细腻滚动条 */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--xs-border-strong);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--xs-text-muted);
+}
+
+/* 骨架屏轻动画（尊重减少动态效果偏好） */
+@keyframes xs-shimmer {
+  0% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.55;
+  }
+}
+
+.xs-skeleton {
+  background: var(--xs-bg-skeleton);
+  border-radius: 8px;
+  animation: xs-shimmer 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xs-skeleton {
+    animation: none;
+  }
+}
+
+/* GFM Markdown 阅读排版 */
+.xs-markdown {
+  color: var(--xs-text-primary);
+  font-size: 14.5px;
+  line-height: 1.72;
+}
+.xs-markdown > *:first-child {
+  margin-top: 0;
+}
+.xs-markdown > *:last-child {
+  margin-bottom: 0;
+}
+.xs-markdown h1,
+.xs-markdown h2,
+.xs-markdown h3,
+.xs-markdown h4 {
+  color: var(--xs-text-primary);
+  font-weight: 600;
+  line-height: 1.38;
+  margin: 1.15em 0 0.5em;
+}
+.xs-markdown h1 { font-size: 1.28em; }
+.xs-markdown h2 { font-size: 1.14em; }
+.xs-markdown h3 { font-size: 1.04em; }
+.xs-markdown p {
+  margin: 0.6em 0;
+}
+.xs-markdown ul,
+.xs-markdown ol {
+  margin: 0.55em 0;
+  padding-left: 1.4em;
+}
+.xs-markdown ul { list-style: disc; }
+.xs-markdown ol { list-style: decimal; }
+.xs-markdown li {
+  margin: 0.25em 0;
+}
+.xs-markdown blockquote {
+  margin: 0.75em 0;
+  padding: 0.55em 0.9em;
+  border-left: 3px solid var(--xs-brand-border);
+  background: var(--xs-bg-subtle);
+  border-radius: 0 8px 8px 0;
+  color: var(--xs-text-secondary);
+}
+.xs-markdown code:not(pre code) {
+  font-family: var(--xs-font-mono);
+  font-size: 0.88em;
+  padding: 0.12em 0.42em;
+  border-radius: 6px;
+  background: var(--xs-bg-inset);
+  color: var(--xs-text-code);
+  border: 1px solid var(--xs-border-subtle);
+}
+.xs-markdown pre {
+  margin: 0.8em 0;
+  padding: 0.85em 1em;
+  border-radius: 10px;
+  background: var(--xs-bg-inset);
+  border: 1px solid var(--xs-border);
+  overflow-x: auto;
+  font-size: 0.86em;
+  line-height: 1.55;
+}
+.xs-markdown pre code {
+  color: var(--xs-text-primary);
+}
+.xs-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.85em 0;
+  font-size: 0.91em;
+  border: 1px solid var(--xs-border);
+  border-radius: 10px;
+  overflow: hidden;
+  display: block;
+  overflow-x: auto;
+}
+.xs-markdown thead {
+  background: var(--xs-bg-subtle);
+}
+.xs-markdown th,
+.xs-markdown td {
+  padding: 0.55em 0.85em;
+  border-bottom: 1px solid var(--xs-border-subtle);
+  text-align: left;
+  white-space: nowrap;
+}
+.xs-markdown tr:last-child td {
+  border-bottom: none;
+}
+.xs-markdown th {
+  font-weight: 600;
+  color: var(--xs-text-secondary);
+}
+.xs-markdown hr {
+  border: none;
+  border-top: 1px solid var(--xs-border);
+  margin: 1em 0;
+}
+.xs-markdown a {
+  color: var(--xs-brand);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
