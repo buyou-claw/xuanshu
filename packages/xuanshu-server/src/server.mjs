@@ -1,11 +1,5 @@
 /**
- * 玄枢 v2 本地 HTTP 服务（node:http 零重依赖，默认仅绑定 127.0.0.1）。
- *
- * 启动顺序硬门：
- *   1. 解析并校验隔离 home —— 指向真实 ~/.dsh 立即抛 HomeIsolationError，不建任何目录或文件；
- *   2. 创建 <dataDir> 与可读子目录（pu / cang / digao / bazi / skills）；
- *   3. 幂等初始化嵌入式 SQLite（schema_migrations + FTS5）；
- *   4. 挂载 /api/health、/api/meta 与可选的静态前端产物（SPA 回落 + 路径穿越拦截）。
+ * 玄枢 v2 本地 HTTP + SSE 服务（node:http，默认仅绑定 127.0.0.1）。
  */
 import http from 'node:http'
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
@@ -21,7 +15,9 @@ import {
   openXuanshuDb,
   resolveDataDir,
   resolveXuanshuHome,
+  runStartupCatchup,
 } from '@xuanshu/core'
+import { createApiRouter } from './routes.mjs'
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -38,12 +34,11 @@ const MIME_TYPES = {
 }
 
 function sendJson(res, statusCode, payload) {
-  const body = JSON.stringify(payload)
   res.writeHead(statusCode, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
   })
-  res.end(body)
+  res.end(JSON.stringify(payload))
 }
 
 function safeStaticPath(distDir, rawPathname) {
@@ -63,15 +58,14 @@ function safeStaticPath(distDir, rawPathname) {
   return { status: 200, path: candidate }
 }
 
-/**
- * 创建并启动玄枢 v2 本地服务。
- */
 export async function createXuanshuServer({
   home: explicitHome,
   host = DEFAULT_HOST,
   port = DEFAULT_SERVER_PORT,
+  horosaPort = HOROSA_PORT,
   dev = false,
   webDistDir,
+  enableScheduler = false,
   env = process.env,
   homedirPath,
   realHome,
@@ -89,6 +83,12 @@ export async function createXuanshuServer({
   // 3. 幂等初始化 SQLite
   const dbPath = join(dataDir, 'xuanshu.db')
   const dbHandle = openXuanshuDb({ dbPath })
+  const handleApi = createApiRouter({ db: dbHandle.db, dataDir, horosaPort })
+
+  // 4. 启动补课（仅在生产/CLI 模式默认开启，避免测试意外触发外网调用）
+  if (enableScheduler) {
+    runStartupCatchup({ db: dbHandle.db, dataDir }).catch(() => {})
+  }
 
   const startedAt = new Date().toISOString()
 
@@ -111,7 +111,7 @@ export async function createXuanshuServer({
         schemaVersion: dbHandle.schemaVersion,
         ftsEnabled: dbHandle.ftsEnabled,
         isolatedFromDsh: true,
-        horosaPort: HOROSA_PORT,
+        horosaPort,
         startedAt,
         timestamp: new Date().toISOString(),
       })
@@ -128,11 +128,8 @@ export async function createXuanshuServer({
     }
 
     if (pathname.startsWith('/api/')) {
-      return sendJson(res, 404, {
-        ok: false,
-        error: 'NOT_FOUND',
-        message: `未找到接口：${method} ${pathname}`,
-      })
+      handleApi(req, res, url)
+      return
     }
 
     if (webDistDir && existsSync(webDistDir)) {

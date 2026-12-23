@@ -1,0 +1,196 @@
+/**
+ * 玄枢 v2 前端 API 客户端（REST + SSE）。
+ */
+async function requestJson<T = any>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: {
+      'content-type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok || data?.ok === false) {
+    throw new Error(data?.message || `请求失败（HTTP ${res.status}）`)
+  }
+  return data as T
+}
+
+export const api = {
+  health: () => requestJson('/api/health'),
+  pickPath: (kind: 'file' | 'folder') =>
+    requestJson<{ ok: boolean; path?: string; cancelled?: boolean; message?: string }>('/api/system/pick-path', {
+      method: 'POST',
+      body: JSON.stringify({ kind }),
+    }),
+
+  // T02 AI 模型
+  listProviders: () => requestJson<{ providers: any[] }>('/api/providers'),
+  saveProvider: (payload: any) =>
+    requestJson<{ provider: any }>('/api/providers', { method: 'POST', body: JSON.stringify(payload) }),
+  setDefaultProvider: (id: string) =>
+    requestJson<{ provider: any }>(`/api/providers/${encodeURIComponent(id)}/default`, { method: 'POST' }),
+  probeProvider: (id: string) =>
+    requestJson<{ provider: any; ok: boolean; detail: string; latencyMs: number }>(
+      `/api/providers/${encodeURIComponent(id)}/probe`,
+      { method: 'POST' },
+    ),
+  deleteProvider: (id: string) =>
+    requestJson(`/api/providers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // T03 底座与八字
+  horosaStatus: () => requestJson('/api/horosa/status'),
+  getBazi: () => requestJson('/api/bazi'),
+  castBazi: (payload: any) =>
+    requestJson('/api/bazi/cast', { method: 'POST', body: JSON.stringify(payload) }),
+
+  // T04 藏库
+  listCang: () => requestJson<{ entries: any[] }>('/api/cang'),
+  registerCang: (payload: any) =>
+    requestJson<{ entry: any }>('/api/cang', { method: 'POST', body: JSON.stringify(payload) }),
+  updateCang: (id: string, payload: any) =>
+    requestJson<{ entry: any }>(`/api/cang/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  removeCang: (id: string) =>
+    requestJson(`/api/cang/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  openCang: (id: string, reveal = false) =>
+    requestJson(`/api/cang/${encodeURIComponent(id)}/${reveal ? 'reveal' : 'open'}`, { method: 'POST' }),
+
+  // T05 谱
+  listPus: () => requestJson<{ pus: any[]; base: any }>('/api/pu'),
+  savePu: (payload: any) =>
+    requestJson<{ pu: any }>('/api/pu', { method: 'POST', body: JSON.stringify({ ...payload, confirmed: true }) }),
+  deletePu: (slug: string) =>
+    requestJson(`/api/pu/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
+  rebuildPuSummary: (payload: { summary: string; body: string }) =>
+    requestJson<{ candidateSummary: string }>('/api/pu/rebuild-summary', { method: 'POST', body: JSON.stringify(payload) }),
+
+  // T07 扫描、事记与底稿
+  listScanDirs: () => requestJson<{ dirs: any[] }>('/api/scan-dirs'),
+  addScanDir: (name: string, path: string) =>
+    requestJson<{ dir: any }>('/api/scan-dirs', { method: 'POST', body: JSON.stringify({ name, path }) }),
+  removeScanDir: (id: string) =>
+    requestJson(`/api/scan-dirs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  triggerScan: () => requestJson<{ scannedCount: number; entries: any[] }>('/api/scan-dirs/scan', { method: 'POST' }),
+  listShiji: () => requestJson<{ entries: any[] }>('/api/shiji'),
+  deleteShiji: (id: string) => requestJson(`/api/shiji/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  restoreShiji: (id: string) => requestJson(`/api/shiji/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
+  getDigao: () => requestJson('/api/digao'),
+  refreshDigao: () => requestJson('/api/digao/refresh', { method: 'POST' }),
+
+  // T08 挂载
+  listMounts: () => requestJson<{ budget: number; mounts: any[] }>('/api/mounts'),
+
+  // T06 问事与 SSE
+  listSessions: (q = '') =>
+    requestJson<{ sessions: any[] }>(`/api/consult/sessions${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  getSession: (id: string) =>
+    requestJson<{ session: any }>(`/api/consult/sessions/${encodeURIComponent(id)}`),
+  createSession: (payload: any = {}) =>
+    requestJson<{ session: any }>('/api/consult/sessions', { method: 'POST', body: JSON.stringify(payload) }),
+  updateSession: (id: string, payload: any) =>
+    requestJson<{ session: any }>(`/api/consult/sessions/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteSession: (id: string) =>
+    requestJson(`/api/consult/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  async streamChat(
+    sessionId: string,
+    payload: { content: string; checkedPus?: string[]; mountedIds?: string[] },
+    handlers: {
+      onContext?: (snap: any) => void
+      onDelta?: (text: string) => void
+      onDone?: (info: any) => void
+      onError?: (msg: string) => void
+    },
+    signal?: AbortSignal,
+  ) {
+    const res = await fetch(`/api/consult/sessions/${encodeURIComponent(sessionId)}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    })
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}))
+      throw new Error(err?.message || `HTTP ${res.status}`)
+    }
+    const reader = res.body?.getReader()
+    if (!reader) return
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let currentEvent = 'message'
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split(/\r?\n/)
+      buffer = lines.pop() ?? ''
+      for (const line of lines) {
+        if (line.startsWith('event:')) {
+          currentEvent = line.slice(6).trim()
+        } else if (line.startsWith('data:')) {
+          const raw = line.slice(5).trim()
+          if (!raw) continue
+          try {
+            const data = JSON.parse(raw)
+            if (currentEvent === 'context') handlers.onContext?.(data)
+            else if (currentEvent === 'delta') handlers.onDelta?.(data.text || '')
+            else if (currentEvent === 'done') handlers.onDone?.(data)
+            else if (currentEvent === 'error') handlers.onError?.(data.message || '生成出错')
+          } catch { /* ignore malformed chunk */ }
+        }
+      }
+    }
+  },
+  runBestOf: (sessionId: string, payload: { content: string; laneCount: number; checkedPus?: string[]; mountedIds?: string[] }) =>
+    requestJson(`/api/consult/sessions/${encodeURIComponent(sessionId)}/bestof`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  decideBestOf: (runId: string, payload: { action: 'adopt' | 'merge' | 'reject'; candidateId?: string }) =>
+    requestJson(`/api/bestof/${encodeURIComponent(runId)}/decide`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  resolveApproval: (messageId: string, decision: 'allowed_once' | 'denied') =>
+    requestJson(`/api/messages/${encodeURIComponent(messageId)}/approval`, {
+      method: 'POST',
+      body: JSON.stringify({ decision }),
+    }),
+  planSediment: (sessionId: string, targetSlug: string) =>
+    requestJson(`/api/consult/sessions/${encodeURIComponent(sessionId)}/sediment/plan`, {
+      method: 'POST',
+      body: JSON.stringify({ targetSlug }),
+    }),
+  commitSediment: (draftId: string) =>
+    requestJson(`/api/sediment/${encodeURIComponent(draftId)}/commit`, {
+      method: 'POST',
+      body: JSON.stringify({ confirmed: true }),
+    }),
+
+  // T11 触达与定时
+  listTouch: () => requestJson<{ entries: any[] }>('/api/touch'),
+  generateTouch: (kind: 'rikke' | 'wansheng', date?: string) =>
+    requestJson<{ entry: any }>('/api/touch/generate', { method: 'POST', body: JSON.stringify({ kind, date }) }),
+  markTouchRead: (id: string) =>
+    requestJson(`/api/touch/${encodeURIComponent(id)}/read`, { method: 'POST' }),
+  listSchedules: () => requestJson<{ schedules: any[] }>('/api/schedules'),
+  updateSchedule: (id: string, patch: any) =>
+    requestJson(`/api/schedules/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+
+  // T13 配方
+  listRecipes: () => requestJson<{ recipes: any[] }>('/api/recipes'),
+  saveRecipe: (recipe: any) =>
+    requestJson<{ recipe: any }>('/api/recipes', { method: 'POST', body: JSON.stringify(recipe) }),
+  exportRecipe: (id: string) =>
+    requestJson<{ recipe: any }>(`/api/recipes/${encodeURIComponent(id)}/export`, { method: 'POST' }),
+
+  // T12 数据统计与备份
+  dataOverview: () => requestJson<{ dataDir: string; totalLabel: string; categories: any[] }>('/api/data/overview'),
+  backupData: (targetDir: string) =>
+    requestJson<{ backupRoot: string; copiedCount: number; shaFile: string }>('/api/data/backup', {
+      method: 'POST',
+      body: JSON.stringify({ targetDir }),
+    }),
+}

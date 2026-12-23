@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Check, RefreshCw, Save, Trash2 } from 'lucide-react'
+import { api } from '../../lib/api'
 import { usePrototype } from '../../store/prototype-store'
 import { useToast } from '../ui/ToastProvider'
 import { DiffViewer } from '../ui/DiffViewer'
@@ -131,11 +132,14 @@ export function PuEditDrawer() {
                 <Button
                   variant="outline"
                   size="xs"
-                  onClick={() =>
-                    setCandidateSummary(
-                      `${summary.replace(/。$/, '')}；并补充了书面边界与阶段复盘节奏。`,
-                    )
-                  }
+                  onClick={async () => {
+                    try {
+                      const res = await api.rebuildPuSummary({ summary, body })
+                      setCandidateSummary(res.candidateSummary)
+                    } catch (err) {
+                      pushToast({ tone: 'danger', title: '生成汇总失败', description: err instanceof Error ? err.message : String(err) })
+                    }
+                  }}
                 >
                   <RefreshCw className="h-3 w-3" />
                   重建汇总

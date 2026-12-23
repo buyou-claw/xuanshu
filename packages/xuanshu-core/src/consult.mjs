@@ -1,0 +1,283 @@
+/**
+ * T06 · 问事会话存储、全文检索与显式上下文装配（绝不把依据伪装成用户消息）。
+ */
+import { randomUUID } from 'node:crypto'
+import { readBaziSnapshot } from './bazi.mjs'
+import { readDigao } from './shiji-digao.mjs'
+import { listAvailableMounts, DEFAULT_MOUNT_BUDGET } from './mounts.mjs'
+
+function safeJsonParse(raw, fallback) {
+  try { return JSON.parse(raw) } catch { return fallback }
+}
+
+function dayGroupLabel(iso) {
+  const d = new Date(iso)
+  const now = new Date()
+  const dayStr = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`
+  const target = dayStr(d)
+  const today = dayStr(now)
+  const yest = dayStr(new Date(now.getTime() - 86_400_000))
+  if (target === today) return '今天'
+  if (target === yest) return '昨天'
+  return '更早'
+}
+
+export function formatTimeLabel(iso) {
+  const d = new Date(iso)
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  const grp = dayGroupLabel(iso)
+  if (grp === '今天') return `今天 ${hh}:${mm}`
+  if (grp === '昨天') return `昨天 ${hh}:${mm}`
+  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${hh}:${mm}`
+}
+
+export function listSessions(db, query = '') {
+  const q = String(query || '').trim()
+  let rows
+  if (!q) {
+    rows = db.prepare('SELECT * FROM sessions ORDER BY updated_at DESC').all()
+  } else {
+    const like = `%${q}%`
+    // 同时匹配标题、首句与正文（兼顾中文子串与 FTS）
+    rows = db
+      .prepare(`
+        SELECT DISTINCT s.*
+        FROM sessions s
+        LEFT JOIN messages m ON m.session_id = s.id
+        WHERE s.title LIKE ? OR m.content LIKE ?
+        ORDER BY s.updated_at DESC
+      `)
+      .all(like, like)
+  }
+
+  return rows.map((row) => {
+    const msgCount = db.prepare('SELECT COUNT(*) AS c FROM messages WHERE session_id = ?').get(row.id).c
+    return {
+      id: row.id,
+      title: row.title,
+      group: dayGroupLabel(row.updated_at),
+      updatedAt: formatTimeLabel(row.updated_at),
+      unread: row.unread === 1,
+      checkedPus: safeJsonParse(row.checked_pus_json, []),
+      mountedIds: safeJsonParse(row.mounted_items_json, []),
+      turnCount: Math.ceil(msgCount / 2),
+      createdAt: row.created_at,
+    }
+  })
+}
+
+export function createSession(db, { title = '新问事', checkedPus = [], mountedIds = [] } = {}) {
+  const now = new Date().toISOString()
+  const id = `sess-${randomUUID().slice(0, 8)}`
+  db.prepare(`
+    INSERT INTO sessions (id, kind, title, checked_pus_json, mounted_items_json, unread, archived, created_at, updated_at)
+    VALUES (?, 'consult', ?, ?, ?, 0, 0, ?, ?)
+  `).run(id, String(title).trim() || '新问事', JSON.stringify(checkedPus), JSON.stringify(mountedIds), now, now)
+  return getSessionDetail(db, id)
+}
+
+export function updateSessionSelections(db, sessionId, { checkedPus, mountedIds, title }) {
+  const existing = db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessionId)
+  if (!existing) throw new Error('未找到该问事会话')
+  const now = new Date().toISOString()
+  db.prepare(`
+    UPDATE sessions
+    SET title = ?, checked_pus_json = ?, mounted_items_json = ?, updated_at = ?
+    WHERE id = ?
+  `).run(
+    title !== undefined ? String(title).trim() || existing.title : existing.title,
+    checkedPus !== undefined ? JSON.stringify(checkedPus) : existing.checked_pus_json,
+    mountedIds !== undefined ? JSON.stringify(mountedIds) : existing.mounted_items_json,
+    now,
+    sessionId,
+  )
+  return getSessionDetail(db, sessionId)
+}
+
+export function deleteSession(db, sessionId) {
+  db.prepare('DELETE FROM sessions WHERE id = ?').run(sessionId)
+  return { removed: true }
+}
+
+export function getSessionDetail(db, sessionId) {
+  const row = db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessionId)
+  if (!row) return null
+  const msgRows = db
+    .prepare('SELECT * FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC')
+    .all(sessionId)
+  const snapRows = db
+    .prepare('SELECT * FROM context_snapshots WHERE session_id = ? ORDER BY created_at ASC')
+    .all(sessionId)
+  const snapByMsg = new Map(snapRows.filter((s) => s.message_id).map((s) => [s.message_id, s]))
+
+  const bestofRows = db
+    .prepare('SELECT * FROM bestof_runs WHERE session_id = ? ORDER BY created_at ASC')
+    .all(sessionId)
+  const bestofByMsg = new Map(bestofRows.map((b) => [b.user_message_id, b]))
+
+  const messages = msgRows.map((m) => {
+    const snap = snapByMsg.get(m.id)
+    const bo = bestofByMsg.get(m.id)
+    let bestOf
+    if (bo) {
+      const cands = db
+        .prepare('SELECT * FROM bestof_candidates WHERE run_id = ? ORDER BY lane_index ASC')
+        .all(bo.id)
+        .map((c) => ({
+          id: c.id,
+          laneLabel: `${['一路', '二路', '三路', '四路'][c.lane_index] || `第${c.lane_index + 1}路`} · ${c.model_label}`,
+          modelName: `${c.provider_label} / ${c.model_label}`,
+          status: c.status,
+          durationSec: c.duration_ms ? Number((c.duration_ms / 1000).toFixed(1)) : undefined,
+          content: c.content,
+          error: c.error_message || undefined,
+        }))
+      bestOf = {
+        id: bo.id,
+        judgeMode: bo.judge_mode === 'structured' ? '结构化判定' : '降级回落',
+        judgeSummary: bo.judge_reason || '',
+        recommendedId: safeJsonParse(bo.lanes_json, {}).recommendedId,
+        adoptedId: bo.adopted_candidate_id || undefined,
+        mergedContent: safeJsonParse(bo.lanes_json, {}).mergedContent || undefined,
+        rejected: bo.rejected === 1,
+        candidates: cands,
+      }
+    }
+
+    return {
+      id: m.id,
+      role: m.role,
+      content: m.content,
+      createdAt: formatTimeLabel(m.created_at),
+      status: m.status,
+      toolCalls: m.tool_calls_json ? safeJsonParse(m.tool_calls_json, undefined) : undefined,
+      approval: m.approval_json ? safeJsonParse(m.approval_json, undefined) : undefined,
+      bestOf,
+      contextSnapshot: snap
+        ? {
+            baseplateIncluded: snap.baseplate_included === 1,
+            digaoIncluded: snap.digao_included === 1,
+            puTitles: safeJsonParse(snap.pus_json, []),
+            mounts: safeJsonParse(snap.mounts_json, []),
+            budgetChars: snap.budget_chars,
+          }
+        : undefined,
+    }
+  })
+
+  return {
+    id: row.id,
+    title: row.title,
+    group: dayGroupLabel(row.updated_at),
+    updatedAt: formatTimeLabel(row.updated_at),
+    unread: row.unread === 1,
+    checkedPus: safeJsonParse(row.checked_pus_json, []),
+    mountedIds: safeJsonParse(row.mounted_items_json, []),
+    messages,
+  }
+}
+
+export function appendMessage(db, { sessionId, role, content, toolCalls, approval, status = 'done', contextSnapshot }) {
+  const now = new Date().toISOString()
+  const id = `msg-${randomUUID().slice(0, 8)}`
+  db.prepare(`
+    INSERT INTO messages (id, session_id, role, content, tool_calls_json, approval_json, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    sessionId,
+    role,
+    content,
+    toolCalls ? JSON.stringify(toolCalls) : null,
+    approval ? JSON.stringify(approval) : null,
+    status,
+    now,
+  )
+
+  if (contextSnapshot) {
+    db.prepare(`
+      INSERT INTO context_snapshots
+        (id, session_id, message_id, baseplate_included, digao_included, pus_json, mounts_json, kept_chars, budget_chars, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      `ctx-${randomUUID().slice(0, 8)}`,
+      sessionId,
+      id,
+      contextSnapshot.baseplateIncluded ? 1 : 0,
+      contextSnapshot.digaoIncluded ? 1 : 0,
+      JSON.stringify(contextSnapshot.puTitles || []),
+      JSON.stringify(contextSnapshot.mounts || []),
+      (contextSnapshot.mounts || []).reduce((sum, m) => sum + (m.keptChars || 0), 0),
+      contextSnapshot.budgetChars || DEFAULT_MOUNT_BUDGET,
+      now,
+    )
+  }
+
+  db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, sessionId)
+  return id
+}
+
+/**
+ * 请求期显式装配系统上下文（绝不混入用户历史消息）。
+ * 物理守卫：永不读取藏库与凭据目录。
+ */
+export function buildTurnContext({ db, dataDir, puStore, recipeStore, cangStore, checkedPus = [], mountedIds = [], includeMounts = true }) {
+  const parts = ['你是「玄枢」，只属于用户本人的个人 AI 中枢。回答直给结论、条理清晰、善用对比表与可执行建议，避免空泛套话。']
+  const baziRead = readBaziSnapshot(dataDir)
+  const baseplateIncluded = baziRead.state === 'ready'
+  if (baseplateIncluded) {
+    const s = baziRead.snapshot
+    const pillarLine = s.pillars
+      ? `年${s.pillars.year} 月${s.pillars.month} 日${s.pillars.day} 时${s.pillars.hour}`
+      : '待玄学底座计算四柱'
+    parts.push(`## 先天底座（八字）\n出生：${s.birth.date} ${s.birth.time}（${s.birth.place || s.birth.zone}）\n四柱：${pillarLine}${s.basis?.trueSolar ? `\n真太阳时：${s.basis.trueSolar}` : ''}`)
+  }
+
+  const digao = readDigao(dataDir)
+  const digaoIncluded = Boolean(digao?.rawMarkdown)
+  if (digaoIncluded) {
+    parts.push(`## 底稿（纯派生）\n${digao.rawMarkdown.slice(0, 2400)}`)
+  }
+
+  const puTitles = []
+  for (const slug of checkedPus) {
+    const pu = puStore.read(slug)
+    if (!pu || pu.readonly) continue
+    puTitles.push(pu.title)
+    parts.push(`## 谱：${pu.title}（${pu.level === 'base' ? '基础级' : '可选级'}）\n${pu.body.slice(0, 3000)}`)
+  }
+
+  const mountsMeta = []
+  if (includeMounts && mountedIds.length > 0) {
+    const available = listAvailableMounts({ db, recipeStore, cangStore })
+    for (const id of mountedIds) {
+      const m = available.find((item) => item.id === id)
+      if (!m) continue
+      mountsMeta.push({ name: m.name, kind: m.kind, keptChars: m.keptChars, originalChars: m.totalChars })
+      if (m.assembledText) {
+        parts.push(`## 临时挂载：${m.name}（${m.kind}）\n${m.assembledText}`)
+      }
+    }
+  }
+
+  return {
+    systemPrompt: parts.join('\n\n'),
+    snapshot: {
+      baseplateIncluded,
+      digaoIncluded,
+      puTitles,
+      mounts: mountsMeta,
+      budgetChars: DEFAULT_MOUNT_BUDGET,
+    },
+  }
+}
+
+export function resolveMessageApproval(db, messageId, decision) {
+  const row = db.prepare('SELECT * FROM messages WHERE id = ?').get(messageId)
+  if (!row || !row.approval_json) throw new Error('未找到该审批项')
+  const approval = safeJsonParse(row.approval_json, null)
+  approval.decision = decision === 'allowed_once' ? 'allowed_once' : 'denied'
+  db.prepare('UPDATE messages SET approval_json = ? WHERE id = ?').run(JSON.stringify(approval), messageId)
+  return approval
+}

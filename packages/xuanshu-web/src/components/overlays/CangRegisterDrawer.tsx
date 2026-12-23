@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { FileText, FolderOpen, Lock, Plus, X } from 'lucide-react'
+import { api } from '../../lib/api'
 import { usePrototype } from '../../store/prototype-store'
 import { useToast } from '../ui/ToastProvider'
 import { Badge, Banner, Button, Drawer, Input, Textarea } from '../ui/primitives'
@@ -75,23 +76,31 @@ export function CangRegisterDrawer() {
               variant="primary"
               size="sm"
               disabled={!canSubmit}
-              onClick={() => {
-                saveCang({
-                  id: editing?.id ?? `cang-${Date.now()}`,
-                  name: name.trim(),
-                  kind,
-                  path: pathTrimmed,
-                  tags,
-                  valid: true,
-                  verifiedAt: '刚刚',
-                  note: note.trim() || undefined,
-                })
-                pushToast({
-                  tone: 'success',
-                  title: editing ? '已更新登记' : '已登记至藏库',
-                  description: `${name.trim()}（仅保存本地指针）`,
-                })
-                close()
+              onClick={async () => {
+                try {
+                  await saveCang({
+                    id: editing?.id ?? `cang-${Date.now()}`,
+                    name: name.trim(),
+                    kind,
+                    path: pathTrimmed,
+                    tags,
+                    valid: true,
+                    verifiedAt: '刚刚',
+                    note: note.trim() || undefined,
+                  })
+                  pushToast({
+                    tone: 'success',
+                    title: editing ? '已更新登记' : '已登记至藏库',
+                    description: `${name.trim()}（仅保存本地指针）`,
+                  })
+                  close()
+                } catch (err) {
+                  pushToast({
+                    tone: 'danger',
+                    title: '登记失败',
+                    description: err instanceof Error ? err.message : String(err),
+                  })
+                }
               }}
             >
               {editing ? '保存更新' : '登记指针'}
@@ -110,10 +119,19 @@ export function CangRegisterDrawer() {
           <Button
             variant="outline"
             size="md"
-            onClick={() => {
-              setKind('file')
-              setPathValue('D:\\Books\\zhouyi-notes.pdf')
-              if (!name) setName('周易读书摘记')
+            onClick={async () => {
+              try {
+                const res = await api.pickPath('file')
+                if (res.ok && res.path) {
+                  setKind('file')
+                  setPathValue(res.path)
+                  if (!name) setName(res.path.split(/[\\/]/).pop() || '')
+                } else if (!res.cancelled && res.message) {
+                  pushToast({ tone: 'warning', title: '无法唤起选择框', description: res.message })
+                }
+              } catch (err) {
+                pushToast({ tone: 'warning', title: '选择失败', description: err instanceof Error ? err.message : String(err) })
+              }
             }}
           >
             <FileText className="h-4 w-4" />
@@ -122,10 +140,19 @@ export function CangRegisterDrawer() {
           <Button
             variant="outline"
             size="md"
-            onClick={() => {
-              setKind('folder')
-              setPathValue('E:\\Private\\Photos-Archive')
-              if (!name) setName('家庭影像本地收藏')
+            onClick={async () => {
+              try {
+                const res = await api.pickPath('folder')
+                if (res.ok && res.path) {
+                  setKind('folder')
+                  setPathValue(res.path)
+                  if (!name) setName(res.path.split(/[\\/]/).filter(Boolean).pop() || '')
+                } else if (!res.cancelled && res.message) {
+                  pushToast({ tone: 'warning', title: '无法唤起选择框', description: res.message })
+                }
+              } catch (err) {
+                pushToast({ tone: 'warning', title: '选择失败', description: err instanceof Error ? err.message : String(err) })
+              }
             }}
           >
             <FolderOpen className="h-4 w-4" />

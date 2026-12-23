@@ -1,18 +1,6 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react'
-import {
-  MOCK_BAZI,
-  MOCK_CANG,
-  MOCK_DIGAO_SEGMENTS,
-  MOCK_MOUNTS,
-  MOCK_PROVIDERS,
-  MOCK_PUS,
-  MOCK_RECIPES,
-  MOCK_SCAN_DIRS,
-  MOCK_SCHEDULES,
-  MOCK_SESSIONS,
-  MOCK_SHIJI,
-  MOCK_TOUCH_ENTRIES,
-} from '../data/mock-data'
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { api } from '../lib/api'
+import { MOCK_BAZI } from '../data/mock-data'
 import type {
   BaziSnapshot,
   CangItem,
@@ -43,28 +31,91 @@ export interface OverlayState {
   cangEditId: string | null
 }
 
+export interface HorosaStatusInfo {
+  verdict: string
+  url: string
+  targetVersion: string
+  referenceSpec: string
+  detail: string
+}
+
+export interface DataOverviewInfo {
+  dataDir: string
+  totalLabel: string
+  categories: Array<{ name: string; sizeLabel: string; countLabel: string; note: string }>
+}
+
 const DEFAULT_DRAFT: SessionDraftState = {
   draftText: '',
-  checkedPus: ['principles'],
+  checkedPus: [],
   mountedIds: [],
   bestOfEnabled: false,
   bestOfLanes: 2,
   scrollTop: 0,
 }
 
-function buildInitialDrafts(sessions: ConsultSession[]): Record<string, SessionDraftState> {
-  const map: Record<string, SessionDraftState> = {}
-  for (const s of sessions) {
-    map[s.id] = {
-      draftText: '',
-      checkedPus: [...s.defaultPus],
-      mountedIds: [...s.defaultMounts],
-      bestOfEnabled: s.id === 'sess-bestof-demo',
-      bestOfLanes: 3,
-      scrollTop: 0,
+const EMPTY_BAZI: BaziSnapshot = {
+  ...MOCK_BAZI,
+  established: false,
+  pillars: [
+    { label: '年柱', stem: '—', branch: '—', tenGod: '待出盘', hiddenStems: '', nayin: '' },
+    { label: '月柱', stem: '—', branch: '—', tenGod: '待出盘', hiddenStems: '', nayin: '' },
+    { label: '日柱', stem: '—', branch: '—', tenGod: '待出盘', hiddenStems: '', nayin: '' },
+    { label: '时柱', stem: '—', branch: '—', tenGod: '待出盘', hiddenStems: '', nayin: '' },
+  ],
+  dayMaster: '待出盘',
+  dayMasterDesc: '填写出生信息并连接玄学底座后即可自动计算四柱与真太阳时。',
+  pattern: '—',
+  currentDayun: '—',
+  currentLiunian: '—',
+  updatedAt: '',
+}
+
+function mapBaziFromApi(res: any): BaziSnapshot {
+  if (!res || res.state !== 'ready' || !res.snapshot) return EMPTY_BAZI
+  const s = res.snapshot
+  const p = s.pillars
+  const established = true
+  const toPillar = (label: string, text?: string) => {
+    const t = String(text || '')
+    return {
+      label,
+      stem: t[0] || '—',
+      branch: t[1] || '—',
+      tenGod: p ? '已出盘' : '待底座出盘',
+      hiddenStems: '',
+      nayin: '',
     }
   }
-  return map
+  return {
+    established,
+    nameLabel: '本人命盘',
+    gender: s.birth?.gender === '女' ? '女' : '男',
+    birthDate: s.birth?.date || '',
+    birthTime: s.birth?.time || '',
+    city: s.birth?.place || '自定义坐标',
+    longitude: Number(s.birth?.longitude || 0),
+    latitude: Number(s.birth?.latitude || 0),
+    timezone: s.birth?.zone || 'Asia/Shanghai',
+    dstApplied: false,
+    timeAlg: s.basis?.timeAlgLabel || '真太阳时（经度 + 均时差校正）',
+    trueSolarTime: s.basis?.trueSolar || '尚未由底座计算',
+    clockDeltaMinutes: 0,
+    dayMaster: p?.day ? `${p.day[0]}（日柱 ${p.day}）` : '待出盘',
+    dayMasterDesc: p
+      ? '四柱已由玄学底座计算并落盘保存（只读）。'
+      : '出生信息已保存；启动本机玄学底座后可点击「重新录制出生信息」补算四柱与真太阳时。',
+    pattern: p ? '玄学底座已出盘' : '出生档案已存',
+    currentDayun: s.birth?.place || s.birth?.zone || '—',
+    currentLiunian: s.basis?.trueSolar ? `真太阳时 ${s.basis.trueSolar}` : `钟表时 ${s.birth?.time || ''}`,
+    updatedAt: (s.generatedAt || '').slice(0, 16).replace('T', ' '),
+    pillars: [
+      toPillar('年柱', p?.year),
+      toPillar('月柱', p?.month),
+      toPillar('日柱', p?.day),
+      toPillar('时柱', p?.hour),
+    ],
+  }
 }
 
 export interface PrototypeContextValue {
@@ -72,71 +123,82 @@ export interface PrototypeContextValue {
   setMode: (mode: PrototypeMode) => void
   showSwitcher: boolean
   setShowSwitcher: (show: boolean) => void
+  liveConnected: boolean
+  refreshAll: () => Promise<void>
+
+  horosaStatus: HorosaStatusInfo | null
+  refreshHorosaStatus: () => Promise<void>
+  dataOverview: DataOverviewInfo | null
+  refreshDataOverview: () => Promise<void>
 
   bazi: BaziSnapshot
-  setBaziEstablished: (next: Partial<BaziSnapshot>) => void
+  setBaziEstablished: (next: Partial<BaziSnapshot>) => Promise<any>
   coldStartSkipped: boolean
   skipColdStart: () => void
 
   touchEntries: TouchEntry[]
   markTouchRead: (id: string) => void
-  regenerateTouch: (id: string) => void
+  regenerateTouch: (id: string) => Promise<void>
 
   pus: PuItem[]
-  savePu: (item: PuItem) => void
-  deletePu: (slug: string) => void
+  savePu: (item: PuItem) => Promise<void>
+  deletePu: (slug: string) => Promise<void>
   appendSedimentToPu: (slug: string, addition: string) => void
 
   digaoSegments: DigaoSegment[]
+  digaoRawMd: string
   digaoRefreshing: boolean
   digaoUpdatedAt: string
-  refreshDigao: () => void
+  refreshDigao: () => Promise<void>
 
   shiji: ShijiEntry[]
-  deleteShiji: (id: string) => void
-  restoreShiji: (id: string) => void
+  deleteShiji: (id: string) => Promise<void>
+  restoreShiji: (id: string) => Promise<void>
 
   mounts: MountItem[]
+  refreshMounts: () => Promise<void>
 
   sessions: ConsultSession[]
   activeSessionId: string
   setActiveSessionId: (id: string) => void
-  createSessionFromPrompt: (promptText: string, opts?: { navigateAfter?: boolean }) => string
-  createEmptySession: () => string
-  deleteSession: (id: string) => void
-  sendMessageInActive: (content: string) => void
-  resolveApproval: (sessionId: string, messageId: string, decision: 'allowed_once' | 'denied') => void
+  createSessionFromPrompt: (promptText: string) => Promise<string>
+  createEmptySession: () => Promise<string>
+  deleteSession: (id: string) => Promise<void>
+  sendMessageInActive: (content: string) => Promise<void>
+  streaming: boolean
+  resolveApproval: (sessionId: string, messageId: string, decision: 'allowed_once' | 'denied') => Promise<void>
   reopenApprovalDemo: () => void
   resolveBestOf: (
     sessionId: string,
     messageId: string,
     action: { type: 'adopt'; candidateId: string } | { type: 'merge' } | { type: 'reject' },
-  ) => void
+  ) => Promise<void>
   getDraft: (sessionId: string) => SessionDraftState
   updateDraft: (sessionId: string, patch: Partial<SessionDraftState>) => void
 
   cang: CangItem[]
-  saveCang: (item: CangItem) => void
-  removeCang: (id: string) => void
+  saveCang: (item: CangItem) => Promise<void>
+  removeCang: (id: string) => Promise<void>
 
   recipes: RecipeItem[]
   activeRecipeId: string
   setActiveRecipeId: (id: string) => void
-  exportRecipe: (id: string) => void
-  addRecipeMessage: (id: string, text: string) => void
-  createDraftRecipe: (name: string) => string
+  exportRecipe: (id: string) => Promise<void>
+  addRecipeMessage: (id: string, text: string) => Promise<void>
+  createDraftRecipe: (name: string) => Promise<string>
 
   providers: ModelProvider[]
-  setDefaultProvider: (id: string) => void
-  saveProvider: (item: ModelProvider) => void
-  probeProvider: (id: string) => void
+  setDefaultProvider: (id: string) => Promise<void>
+  saveProvider: (item: Partial<ModelProvider> & { apiKey?: string }) => Promise<void>
+  probeProvider: (id: string) => Promise<{ ok: boolean; detail: string }>
 
   schedules: ScheduleItem[]
-  updateSchedule: (id: string, patch: Partial<ScheduleItem>) => void
+  updateSchedule: (id: string, patch: Partial<ScheduleItem>) => Promise<void>
 
   scanDirs: ScanDirectory[]
-  addScanDir: (name: string, path: string) => void
-  removeScanDir: (id: string) => void
+  addScanDir: (name: string, path: string) => Promise<void>
+  removeScanDir: (id: string) => Promise<void>
+  triggerScan: () => Promise<number>
   excludeRules: string
   setExcludeRules: (rules: string) => void
 
@@ -150,37 +212,35 @@ const PrototypeContext = createContext<PrototypeContextValue | null>(null)
 
 export function PrototypeProvider({ children }: { children: React.ReactNode }) {
   const [mode, setModeState] = useState<PrototypeMode>('normal')
-  const [showSwitcher, setShowSwitcher] = useState<boolean>(() => {
-    if (import.meta.env.DEV) return true
-    if (typeof window !== 'undefined' && (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost')) {
-      return true
-    }
-    return false
-  })
+  const [showSwitcher, setShowSwitcher] = useState<boolean>(false)
+  const [liveConnected, setLiveConnected] = useState(false)
+  const [streaming, setStreaming] = useState(false)
 
-  const [bazi, setBazi] = useState<BaziSnapshot>(MOCK_BAZI)
+  const [horosaStatus, setHorosaStatus] = useState<HorosaStatusInfo | null>(null)
+  const [dataOverview, setDataOverview] = useState<DataOverviewInfo | null>(null)
+
+  const [bazi, setBazi] = useState<BaziSnapshot>(EMPTY_BAZI)
   const [coldStartSkipped, setColdStartSkipped] = useState(false)
-  const [touchEntries, setTouchEntries] = useState<TouchEntry[]>(MOCK_TOUCH_ENTRIES)
-  const [pus, setPus] = useState<PuItem[]>(MOCK_PUS)
-  const [digaoSegments] = useState<DigaoSegment[]>(MOCK_DIGAO_SEGMENTS)
+  const [touchEntries, setTouchEntries] = useState<TouchEntry[]>([])
+  const [pus, setPus] = useState<PuItem[]>([])
+  const [digaoSegments, setDigaoSegments] = useState<DigaoSegment[]>([])
+  const [digaoRawMd, setDigaoRawMd] = useState('# 底稿\n\n点击「刷新底稿」即可按现有谱与事记生成。')
   const [digaoRefreshing, setDigaoRefreshing] = useState(false)
-  const [digaoUpdatedAt, setDigaoUpdatedAt] = useState('2026-12-23 03:30')
-  const [shiji, setShiji] = useState<ShijiEntry[]>(MOCK_SHIJI)
-  const [mounts, setMounts] = useState<MountItem[]>(MOCK_MOUNTS)
+  const [digaoUpdatedAt, setDigaoUpdatedAt] = useState('尚未生成')
+  const [shiji, setShiji] = useState<ShijiEntry[]>([])
+  const [mounts, setMounts] = useState<MountItem[]>([])
 
-  const [sessions, setSessions] = useState<ConsultSession[]>(MOCK_SESSIONS)
-  const [activeSessionId, setActiveSessionId] = useState<string>(MOCK_SESSIONS[0].id)
-  const [drafts, setDrafts] = useState<Record<string, SessionDraftState>>(() =>
-    buildInitialDrafts(MOCK_SESSIONS),
-  )
+  const [sessions, setSessions] = useState<ConsultSession[]>([])
+  const [activeSessionId, setActiveSessionIdState] = useState<string>('')
+  const [drafts, setDrafts] = useState<Record<string, SessionDraftState>>({})
 
-  const [cang, setCang] = useState<CangItem[]>(MOCK_CANG)
-  const [recipes, setRecipes] = useState<RecipeItem[]>(MOCK_RECIPES)
-  const [activeRecipeId, setActiveRecipeId] = useState<string>(MOCK_RECIPES[0].id)
+  const [cang, setCang] = useState<CangItem[]>([])
+  const [recipes, setRecipes] = useState<RecipeItem[]>([])
+  const [activeRecipeId, setActiveRecipeId] = useState<string>('')
 
-  const [providers, setProviders] = useState<ModelProvider[]>(MOCK_PROVIDERS)
-  const [schedules, setSchedules] = useState<ScheduleItem[]>(MOCK_SCHEDULES)
-  const [scanDirs, setScanDirs] = useState<ScanDirectory[]>(MOCK_SCAN_DIRS)
+  const [providers, setProviders] = useState<ModelProvider[]>([])
+  const [schedules, setSchedules] = useState<ScheduleItem[]>([])
+  const [scanDirs, setScanDirs] = useState<ScanDirectory[]>([])
   const [excludeRules, setExcludeRules] = useState('node_modules\n.git\ndist\n.scratch\n*.log')
 
   const [todayDraft, setTodayDraft] = useState('')
@@ -197,102 +257,253 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     cangEditId: null,
   })
 
-  const setMode = useCallback((next: PrototypeMode) => {
-    setModeState(next)
-    if (next === 'coldStart') {
-      setColdStartSkipped(false)
-    } else if (next === 'bestOf') {
-      setActiveSessionId('sess-bestof-demo')
+  const loadSessionDetail = useCallback(async (id: string) => {
+    if (!id) return
+    try {
+      const { session } = await api.getSession(id)
+      setSessions((prev) => {
+        const exists = prev.some((s) => s.id === id)
+        const next = exists ? prev.map((s) => (s.id === id ? { ...s, ...session } : s)) : [session, ...prev]
+        return next
+      })
+      setDrafts((prev) =>
+        prev[id]
+          ? prev
+          : {
+              ...prev,
+              [id]: {
+                ...DEFAULT_DRAFT,
+                checkedPus: session.checkedPus || [],
+                mountedIds: session.mountedIds || [],
+              },
+            },
+      )
+    } catch {
+      /* ignore missing */
     }
   }, [])
 
-  const setBaziEstablished = useCallback((next: Partial<BaziSnapshot>) => {
-    setBazi((prev) => ({
-      ...prev,
-      ...next,
-      established: true,
-      updatedAt: '刚刚',
-    }))
-    setColdStartSkipped(false)
-    setModeState((prev) => (prev === 'coldStart' ? 'normal' : prev))
+  const setActiveSessionId = useCallback(
+    (id: string) => {
+      setActiveSessionIdState(id)
+      if (id) loadSessionDetail(id)
+    },
+    [loadSessionDetail],
+  )
+
+  const refreshHorosaStatus = useCallback(async () => {
+    try {
+      const status = await api.horosaStatus()
+      setHorosaStatus(status)
+    } catch {
+      /* ignore */
+    }
   }, [])
 
-  const skipColdStart = useCallback(() => {
-    setColdStartSkipped(true)
+  const refreshDataOverview = useCallback(async () => {
+    try {
+      const ov = await api.dataOverview()
+      setDataOverview(ov)
+    } catch {
+      /* ignore */
+    }
   }, [])
+
+  const refreshMounts = useCallback(async () => {
+    try {
+      const res = await api.listMounts()
+      setMounts(res.mounts || [])
+    } catch {
+      /* ignore */
+    }
+  }, [])
+
+  const refreshAll = useCallback(async () => {
+    try {
+      const [
+        provRes,
+        baziRes,
+        horosaRes,
+        cangRes,
+        puRes,
+        digaoRes,
+        shijiRes,
+        scanRes,
+        mountRes,
+        sessRes,
+        touchRes,
+        schRes,
+        recRes,
+        dataRes,
+      ] = await Promise.all([
+        api.listProviders(),
+        api.getBazi(),
+        api.horosaStatus(),
+        api.listCang(),
+        api.listPus(),
+        api.getDigao(),
+        api.listShiji(),
+        api.listScanDirs(),
+        api.listMounts(),
+        api.listSessions(),
+        api.listTouch(),
+        api.listSchedules(),
+        api.listRecipes(),
+        api.dataOverview(),
+      ])
+
+      setLiveConnected(true)
+      setProviders(provRes.providers || [])
+      setBazi(mapBaziFromApi(baziRes))
+      setHorosaStatus(horosaRes)
+      setCang(cangRes.entries || [])
+      setPus(puRes.pus || [])
+      setDigaoSegments(digaoRes.segments || [])
+      setDigaoRawMd(digaoRes.rawMarkdown || '')
+      setDigaoUpdatedAt(digaoRes.updatedAt ? String(digaoRes.updatedAt).slice(0, 16).replace('T', ' ') : '尚未生成')
+      setShiji(shijiRes.entries || [])
+      setScanDirs((scanRes.dirs || []).map((d: any) => ({ ...d, projectCount: 0 })))
+      setMounts(mountRes.mounts || [])
+      setTouchEntries(touchRes.entries || [])
+      setSchedules(schRes.schedules || [])
+      setRecipes(recRes.recipes || [])
+      if (recRes.recipes?.[0] && !activeRecipeId) setActiveRecipeId(recRes.recipes[0].id)
+      setDataOverview(dataRes)
+
+      const list: ConsultSession[] = (sessRes.sessions || []).map((s: any) => ({
+        id: s.id,
+        title: s.title,
+        group: s.group,
+        updatedAt: s.updatedAt,
+        unread: s.unread,
+        defaultPus: s.checkedPus || [],
+        defaultMounts: s.mountedIds || [],
+        messages: [],
+      }))
+      setSessions(list)
+      if (list[0]) {
+        setActiveSessionIdState((prev) => prev || list[0].id)
+        const targetId = activeSessionId && list.some((x) => x.id === activeSessionId) ? activeSessionId : list[0].id
+        await loadSessionDetail(targetId)
+      }
+
+      // 动态反映真实状态：未配置模型时顶部自动提示
+      if ((provRes.providers || []).length === 0) {
+        setModeState('noModel')
+      } else if (baziRes.state !== 'ready') {
+        setModeState('coldStart')
+      } else {
+        setModeState('normal')
+      }
+    } catch {
+      setLiveConnected(false)
+    }
+  }, [activeRecipeId, activeSessionId, loadSessionDetail])
+
+  useEffect(() => {
+    refreshAll()
+  }, [])
+
+  const setMode = useCallback((next: PrototypeMode) => {
+    setModeState(next)
+    if (next === 'coldStart') setColdStartSkipped(false)
+  }, [])
+
+  const setBaziEstablished = useCallback(
+    async (next: Partial<BaziSnapshot>) => {
+      const res = await api.castBazi({
+        date: next.birthDate,
+        time: next.birthTime,
+        gender: next.gender,
+        place: next.city,
+        longitude: next.longitude,
+        latitude: next.latitude,
+        zone: next.timezone?.split(' ')[0] || 'Asia/Shanghai',
+        timeAlg: 0,
+      })
+      if (res.ok) {
+        const baziRes = await api.getBazi()
+        setBazi(mapBaziFromApi(baziRes))
+        setColdStartSkipped(false)
+        setModeState((prev) => (prev === 'coldStart' ? 'normal' : prev))
+        await refreshDataOverview()
+      }
+      return res
+    },
+    [refreshDataOverview],
+  )
+
+  const skipColdStart = useCallback(() => setColdStartSkipped(true), [])
 
   const markTouchRead = useCallback((id: string) => {
     setTouchEntries((prev) => prev.map((e) => (e.id === id ? { ...e, unread: false } : e)))
+    api.markTouchRead(id).catch(() => {})
   }, [])
 
-  const regenerateTouch = useCallback((id: string) => {
-    setTouchEntries((prev) =>
-      prev.map((e) =>
-        e.id === id
-          ? {
-              ...e,
-              unread: false,
-              isCatchup: false,
-              deliveryDetail: '刚才手动重新生成（原型占位）',
-              aiNote:
-                e.kind === 'rikke'
-                  ? '已按最新流日与当前谱重算：今日重点仍是收拢旧账与清晰边界，午后再启动需要反复沟通的事项。'
-                  : undefined,
-            }
-          : e,
-      ),
-    )
-  }, [])
+  const regenerateTouch = useCallback(async (id: string) => {
+    const entry = touchEntries.find((e) => e.id === id)
+    if (!entry) return
+    await api.generateTouch(entry.kind, entry.date)
+    const { entries } = await api.listTouch()
+    setTouchEntries(entries || [])
+  }, [touchEntries])
 
-  const savePu = useCallback((item: PuItem) => {
-    setPus((prev) => {
-      const idx = prev.findIndex((p) => p.slug === item.slug)
-      const next = { ...item, updatedAt: '刚刚', charCount: item.body.length + item.summary.length }
-      if (idx === -1) return [next, ...prev]
-      const copy = [...prev]
-      copy[idx] = next
-      return copy
-    })
-  }, [])
+  const savePu = useCallback(
+    async (item: PuItem) => {
+      await api.savePu({
+        slug: item.slug?.startsWith('pu-') ? undefined : item.slug,
+        title: item.title,
+        level: item.level,
+        description: item.description,
+        summary: item.summary,
+        body: item.body,
+      })
+      const { pus: nextPus } = await api.listPus()
+      setPus(nextPus || [])
+      await refreshDataOverview()
+    },
+    [refreshDataOverview],
+  )
 
-  const deletePu = useCallback((slug: string) => {
-    setPus((prev) => prev.filter((p) => p.slug !== slug))
-  }, [])
+  const deletePu = useCallback(
+    async (slug: string) => {
+      await api.deletePu(slug)
+      const { pus: nextPus } = await api.listPus()
+      setPus(nextPus || [])
+      await refreshDataOverview()
+    },
+    [refreshDataOverview],
+  )
 
   const appendSedimentToPu = useCallback((slug: string, addition: string) => {
     setPus((prev) =>
-      prev.map((p) => {
-        if (p.slug !== slug) return p
-        const nextBody = `${p.body.trim()}\n\n${addition.trim()}`
-        return {
-          ...p,
-          source: '问事沉淀',
-          body: nextBody,
-          updatedAt: '刚刚',
-          charCount: nextBody.length + p.summary.length,
-        }
-      }),
+      prev.map((p) => (p.slug !== slug ? p : { ...p, body: `${p.body}\n\n${addition}`, updatedAt: '刚刚' })),
     )
   }, [])
 
-  const refreshDigao = useCallback(() => {
+  const refreshDigao = useCallback(async () => {
     setDigaoRefreshing(true)
-    window.setTimeout(() => {
+    try {
+      const res: any = await api.refreshDigao()
+      setDigaoSegments(res.segments || [])
+      setDigaoRawMd(res.rawMarkdown || '')
+      setDigaoUpdatedAt(res.updatedAt ? String(res.updatedAt).slice(0, 16).replace('T', ' ') : '刚刚')
+      await refreshDataOverview()
+    } finally {
       setDigaoRefreshing(false)
-      setDigaoUpdatedAt('刚刚更新')
-    }, 900)
+    }
+  }, [refreshDataOverview])
+
+  const deleteShiji = useCallback(async (id: string) => {
+    await api.deleteShiji(id)
+    const { entries } = await api.listShiji()
+    setShiji(entries || [])
   }, [])
 
-  const deleteShiji = useCallback((id: string) => {
-    setShiji((prev) =>
-      prev.map((e) => (e.id === id ? { ...e, deleted: true, deletedAt: '今天' } : e)),
-    )
-  }, [])
-
-  const restoreShiji = useCallback((id: string) => {
-    setShiji((prev) =>
-      prev.map((e) => (e.id === id ? { ...e, deleted: false, deletedAt: undefined } : e)),
-    )
+  const restoreShiji = useCallback(async (id: string) => {
+    await api.restoreShiji(id)
+    const { entries } = await api.listShiji()
+    setShiji(entries || [])
   }, [])
 
   const getDraft = useCallback(
@@ -307,422 +518,304 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     }))
   }, [])
 
-  const createEmptySession = useCallback(() => {
-    const id = `sess-${Date.now()}`
-    const created: ConsultSession = {
-      id,
-      title: '新问事',
-      group: '今天',
-      updatedAt: '刚刚',
-      unread: false,
-      defaultPus: ['principles'],
-      defaultMounts: [],
-      messages: [],
-    }
-    setSessions((prev) => [created, ...prev])
+  const createEmptySession = useCallback(async () => {
+    const { session } = await api.createSession({ title: '新问事', checkedPus: pus.filter((p) => p.level === 'base').map((p) => p.slug) })
+    setSessions((prev) => [session, ...prev])
     setDrafts((prev) => ({
       ...prev,
-      [id]: { ...DEFAULT_DRAFT, checkedPus: ['principles'], mountedIds: [] },
+      [session.id]: { ...DEFAULT_DRAFT, checkedPus: session.checkedPus || [], mountedIds: [] },
     }))
-    setActiveSessionId(id)
-    return id
-  }, [])
+    setActiveSessionIdState(session.id)
+    return session.id as string
+  }, [pus])
 
-  const createSessionFromPrompt = useCallback(
-    (promptText: string) => {
-      const clean = promptText.trim()
-      if (!clean) return createEmptySession()
-      const id = `sess-${Date.now()}`
-      const shortTitle = clean.length > 22 ? `${clean.slice(0, 22)}…` : clean
-      const created: ConsultSession = {
-        id,
-        title: shortTitle,
-        group: '今天',
-        updatedAt: '刚刚',
-        unread: false,
-        defaultPus: ['principles', 'career-2026'],
-        defaultMounts: [],
-        messages: [
-          {
-            id: `u-${Date.now()}`,
-            role: 'user',
-            content: clean,
-            createdAt: '刚刚',
-          },
-          {
-            id: `a-${Date.now() + 1}`,
-            role: 'assistant',
-            createdAt: '刚刚',
-            contextSnapshot: {
-              baseplateIncluded: bazi.established && mode !== 'coldStart',
-              digaoIncluded: true,
-              puTitles: ['个人处事原则', '事业与财务现状'],
-              mounts: [],
-              budgetChars: 8000,
-            },
-            toolCalls: [
-              {
-                id: `tc-${Date.now()}`,
-                title: '装配本次依据（底座 + 底稿 + 已勾谱）',
-                source: '本地上下文装配（演示数据）',
-                status: 'done',
-                durationMs: 62,
-                paramsSummary: '已显式组装系统上下文，不混入你的提问正文',
-                resultSummary: '底座与底稿已就绪，随时可在顶部胶囊展开查看。',
-              },
-            ],
-            content: `收到你的问题：**「${clean}」**\n\n（当前为界面原型演示回应，后续将接入真实模型与玄学底座。）\n\n### 初步拆解框架\n\n| 观察点 | 先看什么 | 下一步 |\n| --- | --- | --- |\n| 现实边界 | 退路是否清晰、资源是否足 | 补齐关键约束 |\n| 时间节奏 | 本月是否适合做不可逆决定 | 标注复盘窗口 |\n| 个人偏好 | 是否违背你的长期原则 | 按需勾选或沉淀到谱 |`,
-          },
-        ],
-      }
-      setSessions((prev) => [created, ...prev])
-      setDrafts((prev) => ({
-        ...prev,
-        [id]: {
-          ...DEFAULT_DRAFT,
-          checkedPus: ['principles', 'career-2026'],
-          mountedIds: [],
-        },
-      }))
-      setActiveSessionId(id)
-      return id
-    },
-    [bazi.established, createEmptySession, mode],
-  )
-
-  const deleteSession = useCallback(
-    (id: string) => {
-      setSessions((prev) => {
-        const remaining = prev.filter((s) => s.id !== id)
-        if (activeSessionId === id) {
-          setActiveSessionId(remaining[0]?.id ?? '')
+  const runChatForSession = useCallback(
+    async (sessionId: string, prompt: string, draft: SessionDraftState) => {
+      if (draft.bestOfEnabled) {
+        setStreaming(true)
+        try {
+          await api.runBestOf(sessionId, {
+            content: prompt,
+            laneCount: draft.bestOfLanes,
+            checkedPus: draft.checkedPus,
+            mountedIds: draft.mountedIds,
+          })
+        } finally {
+          setStreaming(false)
+          await loadSessionDetail(sessionId)
+          const listRes = await api.listSessions()
+          setSessions((prev) =>
+            (listRes.sessions || []).map((s: any) => prev.find((p) => p.id === s.id) ?? { ...s, defaultPus: s.checkedPus || [], defaultMounts: s.mountedIds || [], messages: [] }),
+          )
         }
-        return remaining
-      })
-    },
-    [activeSessionId],
-  )
+        return
+      }
 
-  const sendMessageInActive = useCallback(
-    (content: string) => {
-      const clean = content.trim()
-      if (!clean) return
-      const targetId = activeSessionId || createEmptySession()
-      const draft = drafts[targetId] ?? DEFAULT_DRAFT
-      const checkedPuTitles = pus
-        .filter((p) => draft.checkedPus.includes(p.slug))
-        .map((p) => p.title)
-      const mountedSnapshots = mounts
-        .filter((m) => draft.mountedIds.includes(m.id))
-        .map((m) => ({
-          name: m.name,
-          kind: m.kind,
-          keptChars: m.keptChars,
-          originalChars: m.totalChars,
-        }))
-
-      const stamp = Date.now()
-      const userMsgId = `u-${stamp}`
-      const asstMsgId = `a-${stamp + 1}`
-
-      setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== targetId) return s
-          const nextTitle =
-            s.messages.length === 0
-              ? clean.length > 22
-                ? `${clean.slice(0, 22)}…`
-                : clean
-              : s.title
-          return {
-            ...s,
-            title: nextTitle,
-            updatedAt: '刚刚',
-            messages: [
-              ...s.messages,
-              { id: userMsgId, role: 'user', content: clean, createdAt: '刚刚' },
-              {
-                id: asstMsgId,
-                role: 'assistant',
-                createdAt: '刚刚',
-                contextSnapshot: {
-                  baseplateIncluded: bazi.established && mode !== 'coldStart',
-                  digaoIncluded: true,
-                  puTitles: checkedPuTitles,
-                  mounts: mountedSnapshots,
-                  budgetChars: 8000,
-                },
-                ...(draft.bestOfEnabled
-                  ? {
-                      content: `已发起 **${draft.bestOfLanes} 路多 AI 合参**，以下为并行对比结果（原型演示）。请由你决定采用、合并或否决：`,
-                      bestOf: {
-                        id: `bo-${stamp}`,
-                        judgeMode: '结构化判定' as const,
-                        judgeSummary: '判官未携带临时挂载数据。推荐首选结论最清晰、步骤最克制的一路。',
-                        recommendedId: `c1-${stamp}`,
-                        candidates: Array.from({ length: draft.bestOfLanes }).map((_, idx) => ({
-                          id: `c${idx + 1}-${stamp}`,
-                          laneLabel: `${['一路 · 稳健', '二路 · 破局', '三路 · 细算', '四路 · 反方'][idx]}视角`,
-                          modelName: ['DeepSeek-V3', 'Claude 3.7', 'Qwen-Max', '本地备用'][idx],
-                          status: 'done' as const,
-                          durationSec: Number((2.2 + idx * 0.7).toFixed(1)),
-                          content: `针对「${clean.slice(0, 24)}」的独立建议（第 ${idx + 1} 路）：先列清最关键的一个约束，再做最小可逆尝试，保留两周观察窗口。`,
-                        })),
-                      },
-                    }
-                  : {
-                      content: `针对你的追问 **「${clean}」**（原型模拟回应）：\n\n已参照底座、底稿${checkedPuTitles.length ? `与「${checkedPuTitles.join(' / ')}」` : ''}${mountedSnapshots.length ? `，并挂载「${mountedSnapshots.map((m) => m.name).join(' / ')}」` : ''}。\n\n- **核心判断**：先确认不可逆成本，再做小范围验证。\n- **可选下一步**：点右上角「沉淀到谱」把本轮结论预览成修改草稿。`,
-                    }),
-              },
-            ],
-          }
-        }),
-      )
-      updateDraft(targetId, { draftText: '' })
-    },
-    [activeSessionId, bazi.established, createEmptySession, drafts, mode, mounts, pus, updateDraft],
-  )
-
-  const resolveApproval = useCallback(
-    (sessionId: string, messageId: string, decision: 'allowed_once' | 'denied') => {
+      const tempUserId = `tmp-u-${Date.now()}`
+      const tempAsstId = `tmp-a-${Date.now() + 1}`
       setSessions((prev) =>
         prev.map((s) =>
           s.id !== sessionId
             ? s
             : {
                 ...s,
-                messages: s.messages.map((m) =>
-                  m.id === messageId && m.approval
-                    ? { ...m, approval: { ...m.approval, decision } }
-                    : m,
-                ),
+                messages: [
+                  ...s.messages,
+                  { id: tempUserId, role: 'user', content: prompt, createdAt: '刚刚' },
+                  { id: tempAsstId, role: 'assistant', content: '', createdAt: '正在回复…' },
+                ],
               },
         ),
       )
+
+      setStreaming(true)
+      try {
+        await api.streamChat(
+          sessionId,
+          { content: prompt, checkedPus: draft.checkedPus, mountedIds: draft.mountedIds },
+          {
+            onContext: (snap) => {
+              setSessions((prev) =>
+                prev.map((s) =>
+                  s.id !== sessionId
+                    ? s
+                    : {
+                        ...s,
+                        messages: s.messages.map((m) => (m.id === tempAsstId ? { ...m, contextSnapshot: snap } : m)),
+                      },
+                ),
+              )
+            },
+            onDelta: (delta) => {
+              setSessions((prev) =>
+                prev.map((s) =>
+                  s.id !== sessionId
+                    ? s
+                    : {
+                        ...s,
+                        messages: s.messages.map((m) => (m.id === tempAsstId ? { ...m, content: m.content + delta } : m)),
+                      },
+                ),
+              )
+            },
+            onError: (msg) => {
+              setSessions((prev) =>
+                prev.map((s) =>
+                  s.id !== sessionId
+                    ? s
+                    : {
+                        ...s,
+                        messages: s.messages.map((m) =>
+                          m.id === tempAsstId ? { ...m, content: m.content || `生成失败：${msg}` } : m,
+                        ),
+                      },
+                ),
+              )
+            },
+          },
+        )
+      } finally {
+        setStreaming(false)
+        await loadSessionDetail(sessionId)
+        const listRes = await api.listSessions()
+        setSessions((prev) =>
+          (listRes.sessions || []).map((s: any) => {
+            const existing = prev.find((p) => p.id === s.id)
+            return existing ? { ...existing, title: s.title, updatedAt: s.updatedAt, group: s.group } : { ...s, defaultPus: s.checkedPus || [], defaultMounts: s.mountedIds || [], messages: [] }
+          }),
+        )
+      }
     },
-    [],
+    [loadSessionDetail],
   )
 
+  const createSessionFromPrompt = useCallback(
+    async (promptText: string) => {
+      const clean = promptText.trim()
+      if (!clean) return createEmptySession()
+      const defaultPus = pus.filter((p) => p.level === 'base').map((p) => p.slug)
+      const { session } = await api.createSession({
+        title: clean.length > 22 ? `${clean.slice(0, 22)}…` : clean,
+        checkedPus: defaultPus,
+      })
+      const draft: SessionDraftState = { ...DEFAULT_DRAFT, checkedPus: defaultPus, mountedIds: [] }
+      setSessions((prev) => [session, ...prev])
+      setDrafts((prev) => ({ ...prev, [session.id]: draft }))
+      setActiveSessionIdState(session.id)
+      // 异步流式返回，立即让页面跳转至 /consult
+      runChatForSession(session.id, clean, draft).catch(() => {})
+      return session.id as string
+    },
+    [createEmptySession, pus, runChatForSession],
+  )
+
+  const sendMessageInActive = useCallback(
+    async (content: string) => {
+      const clean = content.trim()
+      if (!clean) return
+      const targetId = activeSessionId || (await createEmptySession())
+      const draft = drafts[targetId] ?? DEFAULT_DRAFT
+      updateDraft(targetId, { draftText: '' })
+      await runChatForSession(targetId, clean, draft)
+    },
+    [activeSessionId, createEmptySession, drafts, runChatForSession, updateDraft],
+  )
+
+  const deleteSession = useCallback(
+    async (id: string) => {
+      await api.deleteSession(id)
+      const { sessions: next } = await api.listSessions()
+      const mapped = (next || []).map((s: any) => ({ ...s, defaultPus: s.checkedPus || [], defaultMounts: s.mountedIds || [], messages: [] }))
+      setSessions(mapped)
+      if (activeSessionId === id) {
+        const nextId = mapped[0]?.id || ''
+        setActiveSessionIdState(nextId)
+        if (nextId) await loadSessionDetail(nextId)
+      }
+    },
+    [activeSessionId, loadSessionDetail],
+  )
+
+  const resolveApproval = useCallback(async (sessionId: string, messageId: string, decision: 'allowed_once' | 'denied') => {
+    await api.resolveApproval(messageId, decision)
+    await loadSessionDetail(sessionId)
+  }, [loadSessionDetail])
+
   const reopenApprovalDemo = useCallback(() => {
-    setModeState('normal')
-    setActiveSessionId('sess-career-2027')
-    setSessions((prev) =>
-      prev.map((s) =>
-        s.id !== 'sess-career-2027'
-          ? s
-          : {
-              ...s,
-              messages: s.messages.map((m) =>
-                m.approval ? { ...m, approval: { ...m.approval, decision: 'pending' } } : m,
-              ),
-            },
-      ),
-    )
+    /* 保留接口兼容 */
   }, [])
 
   const resolveBestOf = useCallback(
-    (
+    async (
       sessionId: string,
       messageId: string,
       action: { type: 'adopt'; candidateId: string } | { type: 'merge' } | { type: 'reject' },
     ) => {
-      setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== sessionId) return s
-          return {
-            ...s,
-            messages: s.messages.map((m) => {
-              if (m.id !== messageId || !m.bestOf) return m
-              if (action.type === 'adopt') {
-                return {
-                  ...m,
-                  bestOf: {
-                    ...m.bestOf,
-                    adoptedId: action.candidateId,
-                    mergedContent: undefined,
-                    rejected: false,
-                  },
-                }
-              }
-              if (action.type === 'merge') {
-                const combined =
-                  '已由你选择合并各路要点：先锁住底线与本地边界（一路），以当前卡点为索引挑出核心动作（二路），并每周预留固定 20 分钟做低门槛复盘（三路）。'
-                return {
-                  ...m,
-                  bestOf: {
-                    ...m.bestOf,
-                    adoptedId: undefined,
-                    mergedContent: combined,
-                    rejected: false,
-                  },
-                }
-              }
-              return {
-                ...m,
-                bestOf: {
-                  ...m.bestOf,
-                  adoptedId: undefined,
-                  mergedContent: undefined,
-                  rejected: true,
-                },
-              }
-            }),
-          }
-        }),
-      )
+      const sess = sessions.find((s) => s.id === sessionId)
+      const msg = sess?.messages.find((m) => m.id === messageId)
+      const runId = msg?.bestOf?.id
+      if (!runId) return
+      await api.decideBestOf(runId, { action: action.type, candidateId: action.type === 'adopt' ? action.candidateId : undefined })
+      await loadSessionDetail(sessionId)
     },
-    [],
+    [loadSessionDetail, sessions],
   )
 
-  const saveCang = useCallback((item: CangItem) => {
-    setCang((prev) => {
-      const idx = prev.findIndex((c) => c.id === item.id)
-      if (idx === -1) return [item, ...prev]
-      const copy = [...prev]
-      copy[idx] = item
-      return copy
-    })
-  }, [])
+  const saveCang = useCallback(
+    async (item: CangItem) => {
+      const isEdit = cang.some((c) => c.id === item.id)
+      if (isEdit) await api.updateCang(item.id, item)
+      else await api.registerCang(item)
+      const { entries } = await api.listCang()
+      setCang(entries || [])
+      await refreshDataOverview()
+    },
+    [cang, refreshDataOverview],
+  )
 
-  const removeCang = useCallback((id: string) => {
-    setCang((prev) => prev.filter((c) => c.id !== id))
-  }, [])
+  const removeCang = useCallback(
+    async (id: string) => {
+      await api.removeCang(id)
+      const { entries } = await api.listCang()
+      setCang(entries || [])
+      await refreshDataOverview()
+    },
+    [refreshDataOverview],
+  )
 
   const exportRecipe = useCallback(
-    (id: string) => {
-      let exported: RecipeItem | undefined
-      setRecipes((prev) =>
-        prev.map((r) => {
-          if (r.id !== id) return r
-          exported = { ...r, status: 'exported', updatedAt: '刚刚' }
-          return exported
-        }),
-      )
-      window.setTimeout(() => {
-        if (!exported) return
-        const r = exported
-        setMounts((prev) => {
-          if (prev.some((m) => m.id === `mnt-${r.id}`)) return prev
-          return [
-            ...prev,
-            {
-              id: `mnt-${r.id}`,
-              name: r.name,
-              kind: '配方',
-              path: `~/.xuanshu/skills/${r.id}/SKILL.md`,
-              totalChars: r.skillMarkdown.length,
-              keptChars: r.skillMarkdown.length,
-              budgetShare: r.skillMarkdown.length,
-              summary: r.summary,
-              layers: [
-                {
-                  name: '配方步骤与判据',
-                  status: 'kept',
-                  originalChars: r.skillMarkdown.length,
-                  keptChars: r.skillMarkdown.length,
-                },
-              ],
-            },
-          ]
-        })
-      }, 0)
+    async (id: string) => {
+      await api.exportRecipe(id)
+      const { recipes: next } = await api.listRecipes()
+      setRecipes(next || [])
+      await refreshMounts()
+      await refreshDataOverview()
     },
-    [],
+    [refreshDataOverview, refreshMounts],
   )
 
-  const addRecipeMessage = useCallback((id: string, text: string) => {
-    setRecipes((prev) =>
-      prev.map((r) =>
-        r.id !== id
-          ? r
-          : {
-              ...r,
-              updatedAt: '刚刚',
-              messages: [
-                ...r.messages,
-                { id: `ru-${Date.now()}`, role: 'user', text },
-                {
-                  id: `ra-${Date.now() + 1}`,
-                  role: 'assistant',
-                  text: `已按「${text}」补充到配方草案（原型演示）。请你自行试跑核对，满意后再点「我认为跑通了 → 导出配方」。`,
-                },
-              ],
-              skillMarkdown: `${r.skillMarkdown}\n- **补充要求**：${text}`,
-            },
-      ),
-    )
+  const addRecipeMessage = useCallback(
+    async (id: string, text: string) => {
+      const r = recipes.find((x) => x.id === id)
+      if (!r) return
+      await api.saveRecipe({
+        ...r,
+        messages: [
+          ...r.messages,
+          { id: `ru-${Date.now()}`, role: 'user', text },
+          { id: `ra-${Date.now() + 1}`, role: 'assistant', text: `已将「${text}」追加到右侧配方文档。请你确认跑通后点击「我认为跑通了 → 导出配方」。` },
+        ],
+        skillMarkdown: `${r.skillMarkdown}\n- **补充要求**：${text}`,
+      })
+      const { recipes: next } = await api.listRecipes()
+      setRecipes(next || [])
+    },
+    [recipes],
+  )
+
+  const createDraftRecipe = useCallback(async (name: string) => {
+    const { recipe } = await api.saveRecipe({ name })
+    const { recipes: next } = await api.listRecipes()
+    setRecipes(next || [])
+    setActiveRecipeId(recipe.id)
+    return recipe.id as string
   }, [])
 
-  const createDraftRecipe = useCallback((name: string) => {
-    const id = `rec-${Date.now()}`
-    const created: RecipeItem = {
-      id,
-      name,
-      summary: '新建配方草稿，继续对话完善步骤后即可导出并在问事中挂载。',
-      stepCount: 3,
-      usesMcp: false,
-      status: 'draft',
-      updatedAt: '刚刚',
-      skillMarkdown: `---\nname: ${id}\ndescription: ${name}\n---\n\n# ${name}\n\n1. 明确输入范围与目标。\n2. 按步骤整理关键事实与风险。\n3. 交回人工判定下一步。`,
-      messages: [
-        { id: `init-${Date.now()}`, role: 'assistant', text: `已创建「${name}」配方草稿。告诉我你希望它先做什么、避开什么，我会实时更新右侧配方内容。` },
-      ],
-    }
-    setRecipes((prev) => [created, ...prev])
-    setActiveRecipeId(id)
-    return id
+  const setDefaultProvider = useCallback(async (id: string) => {
+    await api.setDefaultProvider(id)
+    const { providers: next } = await api.listProviders()
+    setProviders(next || [])
+    setModeState((prev) => (prev === 'noModel' ? 'normal' : prev))
   }, [])
 
-  const setDefaultProvider = useCallback((id: string) => {
-    setProviders((prev) => prev.map((p) => ({ ...p, isDefault: p.id === id, enabled: p.id === id ? true : p.enabled })))
+  const saveProvider = useCallback(async (item: Partial<ModelProvider> & { apiKey?: string }) => {
+    await api.saveProvider(item)
+    const { providers: next } = await api.listProviders()
+    setProviders(next || [])
+    setModeState((prev) => (prev === 'noModel' && (next || []).length > 0 ? 'normal' : prev))
   }, [])
 
-  const saveProvider = useCallback((item: ModelProvider) => {
-    setProviders((prev) => {
-      const idx = prev.findIndex((p) => p.id === item.id)
-      if (idx === -1) return [...prev, item]
-      const copy = [...prev]
-      copy[idx] = item
-      return copy
-    })
+  const probeProvider = useCallback(async (id: string) => {
+    const res = await api.probeProvider(id)
+    const { providers: next } = await api.listProviders()
+    setProviders(next || [])
+    return { ok: res.ok, detail: res.detail }
   }, [])
 
-  const probeProvider = useCallback((id: string) => {
-    setProviders((prev) =>
-      prev.map((p) => {
-        if (p.id !== id) return p
-        const ok = p.keyConfigured || p.protocol === '本地服务'
-        return {
-          ...p,
-          lastProbe: ok
-            ? { ok: true, latencyMs: 368, detail: '连通探测通过 · 支持流式响应', at: '刚刚' }
-            : { ok: false, detail: '缺少可用密钥，请先完成配置后再试。', at: '刚刚' },
-        }
-      }),
-    )
+  const updateSchedule = useCallback(async (id: string, patch: Partial<ScheduleItem>) => {
+    await api.updateSchedule(id, patch)
+    const { schedules: next } = await api.listSchedules()
+    setSchedules(next || [])
   }, [])
 
-  const updateSchedule = useCallback((id: string, patch: Partial<ScheduleItem>) => {
-    setSchedules((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)))
-  }, [])
+  const addScanDir = useCallback(
+    async (name: string, path: string) => {
+      await api.addScanDir(name, path)
+      const { dirs } = await api.listScanDirs()
+      setScanDirs((dirs || []).map((d: any) => ({ ...d, projectCount: 0 })))
+      await refreshMounts()
+    },
+    [refreshMounts],
+  )
 
-  const addScanDir = useCallback((name: string, path: string) => {
-    setScanDirs((prev) => [
-      {
-        id: `scan-${Date.now()}`,
-        name,
-        path,
-        lastScannedAt: '待扫描',
-        projectCount: 0,
-        status: 'ready',
-      },
-      ...prev,
-    ])
-  }, [])
+  const removeScanDir = useCallback(
+    async (id: string) => {
+      await api.removeScanDir(id)
+      const { dirs } = await api.listScanDirs()
+      setScanDirs((dirs || []).map((d: any) => ({ ...d, projectCount: 0 })))
+      await refreshMounts()
+    },
+    [refreshMounts],
+  )
 
-  const removeScanDir = useCallback((id: string) => {
-    setScanDirs((prev) => prev.filter((d) => d.id !== id))
-  }, [])
+  const triggerScan = useCallback(async () => {
+    const res = await api.triggerScan()
+    setShiji(res.entries || [])
+    const { dirs } = await api.listScanDirs()
+    setScanDirs((dirs || []).map((d: any) => ({ ...d, projectCount: res.scannedCount || 0 })))
+    await refreshMounts()
+    return res.scannedCount || 0
+  }, [refreshMounts])
 
   const value = useMemo<PrototypeContextValue>(
     () => ({
@@ -730,6 +823,12 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       setMode,
       showSwitcher,
       setShowSwitcher,
+      liveConnected,
+      refreshAll,
+      horosaStatus,
+      refreshHorosaStatus,
+      dataOverview,
+      refreshDataOverview,
       bazi,
       setBaziEstablished,
       coldStartSkipped,
@@ -742,6 +841,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       deletePu,
       appendSedimentToPu,
       digaoSegments,
+      digaoRawMd,
       digaoRefreshing,
       digaoUpdatedAt,
       refreshDigao,
@@ -749,6 +849,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       deleteShiji,
       restoreShiji,
       mounts,
+      refreshMounts,
       sessions,
       activeSessionId,
       setActiveSessionId,
@@ -756,6 +857,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       createEmptySession,
       deleteSession,
       sendMessageInActive,
+      streaming,
       resolveApproval,
       reopenApprovalDemo,
       resolveBestOf,
@@ -779,6 +881,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       scanDirs,
       addScanDir,
       removeScanDir,
+      triggerScan,
       excludeRules,
       setExcludeRules,
       overlays,
@@ -790,6 +893,12 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       mode,
       setMode,
       showSwitcher,
+      liveConnected,
+      refreshAll,
+      horosaStatus,
+      refreshHorosaStatus,
+      dataOverview,
+      refreshDataOverview,
       bazi,
       setBaziEstablished,
       coldStartSkipped,
@@ -802,6 +911,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       deletePu,
       appendSedimentToPu,
       digaoSegments,
+      digaoRawMd,
       digaoRefreshing,
       digaoUpdatedAt,
       refreshDigao,
@@ -809,12 +919,15 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       deleteShiji,
       restoreShiji,
       mounts,
+      refreshMounts,
       sessions,
       activeSessionId,
+      setActiveSessionId,
       createSessionFromPrompt,
       createEmptySession,
       deleteSession,
       sendMessageInActive,
+      streaming,
       resolveApproval,
       reopenApprovalDemo,
       resolveBestOf,
@@ -837,6 +950,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       scanDirs,
       addScanDir,
       removeScanDir,
+      triggerScan,
       excludeRules,
       overlays,
       todayDraft,

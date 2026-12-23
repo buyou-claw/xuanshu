@@ -13,7 +13,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react'
-import { MOCK_STORAGE_CATEGORIES } from '../data/mock-data'
+import { api } from '../lib/api'
 import { usePrototype } from '../store/prototype-store'
 import { useRouter } from '../router'
 import { useTheme, type ThemePreference } from '../theme'
@@ -65,6 +65,11 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
     scanDirs,
     addScanDir,
     removeScanDir,
+    triggerScan,
+    horosaStatus,
+    refreshHorosaStatus,
+    dataOverview,
+    refreshDataOverview,
     excludeRules,
     setExcludeRules,
     showSwitcher,
@@ -160,9 +165,17 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                         <Button
                           variant="outline"
                           size="xs"
-                          onClick={() => {
-                            probeProvider(prov.id)
-                            pushToast({ tone: 'info', title: `已执行「${prov.name}」连通探测（原型模拟）` })
+                          onClick={async () => {
+                            try {
+                              const res = await probeProvider(prov.id)
+                              pushToast({
+                                tone: res.ok ? 'success' : 'danger',
+                                title: res.ok ? `「${prov.name}」连通正常` : `「${prov.name}」探测失败`,
+                                description: res.detail,
+                              })
+                            } catch (err) {
+                              pushToast({ tone: 'danger', title: '探测出错', description: err instanceof Error ? err.message : String(err) })
+                            }
                           }}
                         >
                           <RefreshCw className="h-3 w-3" />
@@ -286,17 +299,26 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
                       <span className="text-[16px] font-semibold">horosa-skill</span>
-                      <Badge tone="baseplate">目标版本 v0.57.0</Badge>
-                      <Badge tone="success">回环就绪（原型）</Badge>
+                      <Badge tone="baseplate">目标版本 {horosaStatus?.targetVersion ?? 'v0.57.0'}</Badge>
+                      <Badge tone={horosaStatus?.verdict === 'horosa-ready' ? 'success' : 'warning'}>
+                        {horosaStatus?.verdict === 'horosa-ready'
+                          ? '回环就绪'
+                          : horosaStatus?.verdict === 'occupied-foreign'
+                            ? '端口被占用'
+                            : '未启动（空闲）'}
+                      </Badge>
                     </div>
                     <div className="font-mono text-[12px] text-[var(--xs-text-tertiary)]">
-                      http://127.0.0.1:8765/mcp
+                      {horosaStatus?.url ?? 'http://127.0.0.1:8765/mcp'} · {horosaStatus?.detail ?? '点击右侧探测'}
                     </div>
                   </div>
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => pushToast({ tone: 'success', title: '底座探测正常（原型占位）', description: '后续将接入真实本地托管服务与完整性校验。' })}
+                    onClick={async () => {
+                      await refreshHorosaStatus()
+                      pushToast({ tone: 'info', title: '已重新探测玄学底座' })
+                    }}
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
                     重新探测
@@ -338,12 +360,16 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                   variant="primary"
                   size="sm"
                   disabled={scanning}
-                  onClick={() => {
+                  onClick={async () => {
                     setScanning(true)
-                    window.setTimeout(() => {
+                    try {
+                      const count = await triggerScan()
+                      pushToast({ tone: 'success', title: '扫描完成', description: `已更新 ${count} 个项目的事记活动区间。` })
+                    } catch (err) {
+                      pushToast({ tone: 'danger', title: '扫描失败', description: err instanceof Error ? err.message : String(err) })
+                    } finally {
                       setScanning(false)
-                      pushToast({ tone: 'success', title: '扫描完成（原型占位）', description: '已刷新 3 个目录的活动区间。' })
-                    }, 800)
+                    }
                   }}
                 >
                   <RefreshCw className={cn('h-3.5 w-3.5', scanning && 'animate-spin')} />
@@ -426,7 +452,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
               </Banner>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {MOCK_STORAGE_CATEGORIES.map((cat) => (
+                {(dataOverview?.categories ?? []).map((cat) => (
                   <Card key={cat.name} className="p-4 flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-[14px] font-semibold text-[var(--xs-text-primary)]">{cat.name}</div>
@@ -570,13 +596,19 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
             <Button
               variant="primary"
               size="sm"
-              onClick={() => {
-                setBackupModalOpen(false)
-                pushToast({
-                  tone: 'success',
-                  title: '备份预览已完成（原型模拟）',
-                  description: `目标：${backupDir} · 已自动跳过 API 密钥`,
-                })
+              onClick={async () => {
+                try {
+                  const res = await api.backupData(backupDir)
+                  await refreshDataOverview()
+                  setBackupModalOpen(false)
+                  pushToast({
+                    tone: 'success',
+                    title: '已完成本地备份',
+                    description: `复制 ${res.copiedCount} 个文件至 ${res.backupRoot}（已排除密钥）`,
+                  })
+                } catch (err) {
+                  pushToast({ tone: 'danger', title: '备份失败', description: err instanceof Error ? err.message : String(err) })
+                }
               }}
             >
               开始备份

@@ -55,23 +55,31 @@ export function BaziWizardModal() {
     cityQuery.trim() === '' ? true : c.label.includes(cityQuery.trim()),
   )
 
-  const handleConfirm = () => {
-    setBaziEstablished({
-      gender,
-      birthDate,
-      birthTime,
-      city: manualCoord ? `自定义坐标 (${Number(lon).toFixed(2)}°E)` : selectedCity.label,
-      longitude: Number(lon) || selectedCity.longitude,
-      latitude: Number(lat) || selectedCity.latitude,
-      timezone: selectedCity.timezone,
-      timeAlg,
-    })
-    pushToast({
-      tone: 'success',
-      title: '已立起先天底座',
-      description: '原型模式下已更新命盘条与「档案 → 命盘」。',
-    })
-    close()
+  const handleConfirm = async () => {
+    try {
+      const res: any = await setBaziEstablished({
+        gender,
+        birthDate,
+        birthTime,
+        city: manualCoord ? `自定义坐标 (${Number(lon).toFixed(2)}°E)` : selectedCity.label,
+        longitude: Number(lon) || selectedCity.longitude,
+        latitude: Number(lat) || selectedCity.latitude,
+        timezone: selectedCity.timezone,
+        timeAlg,
+      })
+      if (res?.clarification) {
+        pushToast({ tone: 'warning', title: '底座需要你确认口径', description: res.message })
+        return
+      }
+      pushToast({
+        tone: res?.horosaUsed ? 'success' : 'info',
+        title: res?.horosaUsed ? '已立起先天底座' : '出生信息已保存',
+        description: res?.message || '已更新命盘条与「档案 → 命盘」。',
+      })
+      close()
+    } catch (err) {
+      pushToast({ tone: 'danger', title: '保存失败', description: err instanceof Error ? err.message : String(err) })
+    }
   }
 
   return (

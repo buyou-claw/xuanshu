@@ -258,6 +258,7 @@ export function ConsultPage() {
     createEmptySession,
     deleteSession,
     sendMessageInActive,
+    streaming,
     resolveApproval,
     resolveBestOf,
     getDraft,
@@ -761,11 +762,11 @@ export function ConsultPage() {
                 <Button
                   variant="primary"
                   size="sm"
-                  disabled={!draft.draftText.trim() || mode === 'noModel'}
+                  disabled={!draft.draftText.trim() || streaming}
                   onClick={handleSend}
                 >
                   <Send className="h-3.5 w-3.5" />
-                  发送
+                  {streaming ? '回复中…' : '发送'}
                 </Button>
               </div>
             </div>

@@ -7,12 +7,14 @@ import {
   Sparkles,
   SunMedium,
 } from 'lucide-react'
+import { api } from '../lib/api'
 import { usePrototype } from '../store/prototype-store'
 import { useRouter } from '../router'
+import { useToast } from '../components/ui/ToastProvider'
 import { Badge, Banner, Button, Card, EmptyState, Skeleton, Textarea, cn } from '../components/ui/primitives'
 
 /**
- * SLOT(T03/T06/T11): 今日首页 —— 精炼命盘条 / 冷启动柔和引导 / 一句开问 / 合并早晚时间轴。
+ * T03/T06/T11: 今日首页 —— 精炼命盘条 / 冷启动柔和引导 / 一句开问 / 合并早晚时间轴。
  */
 export function TodayPage() {
   const {
@@ -27,8 +29,10 @@ export function TodayPage() {
     setTodayDraft,
     createSessionFromPrompt,
     setOverlays,
+    refreshAll,
   } = usePrototype()
   const { navigate } = useRouter()
+  const { pushToast } = useToast()
 
   const showColdStartCard = (mode === 'coldStart' || !bazi.established) && !coldStartSkipped
 
@@ -241,15 +245,28 @@ export function TodayPage() {
                 <Skeleton className="h-3.5 w-5/6" />
               </Card>
             </div>
-          ) : mode === 'empty' ? (
+          ) : mode === 'empty' || touchEntries.length === 0 ? (
             <EmptyState
               icon={<SunMedium className="h-5 w-5" />}
               title="还没有今日的日课或晚省记录"
-              description="开启早间日课与晚间晚省后，每天会自动汇总黄历流日与当日活动事实。"
+              description="开启早间日课与晚间晚省后，每天会自动汇总黄历流日与当日活动事实，也可以现在立即生成一条。"
               action={
-                <Button variant="outline" size="sm" onClick={() => navigate('/settings/schedules')}>
-                  前往定时与通知
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={async () => {
+                      await api.generateTouch('rikke')
+                      await refreshAll()
+                      pushToast({ tone: 'success', title: '已生成今日日课' })
+                    }}
+                  >
+                    立即生成日课
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => navigate('/settings/schedules')}>
+                    前往定时与通知
+                  </Button>
+                </div>
               }
             />
           ) : (

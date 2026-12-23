@@ -1,0 +1,97 @@
+/**
+ * T10 · 沉淀闭环（生成结构化更新草稿 + diff 预览 + 人工确认后原子写谱）。
+ */
+import { randomUUID } from 'node:crypto'
+import { callProviderChat, getDefaultProviderWithSecret } from './providers.mjs'
+import { getSessionDetail } from './consult.mjs'
+
+export async function planSediment({ db, dataDir, puStore, sessionId, targetSlug }) {
+  const session = getSessionDetail(db, sessionId)
+  if (!session) throw new Error('未找到问事会话')
+  const pu = puStore.read(targetSlug)
+  if (!pu || pu.readonly) throw new Error('请选择一份可写的用户谱')
+
+  const transcript = session.messages
+    .slice(-8)
+    .map((m) => `${m.role === 'user' ? '用户' : '玄枢'}：${m.content.slice(0, 600)}`)
+    .join('\n')
+
+  let addition = `## 问事沉淀（${new Date().toISOString().slice(0, 10)} · ${session.title}）\n\n` +
+    (session.messages.filter((m) => m.role === 'assistant').pop()?.content.slice(0, 260) || transcript.slice(0, 260))
+
+  const provider = getDefaultProviderWithSecret(db, dataDir)
+  if (provider) {
+    try {
+      const res = await callProviderChat({
+        provider,
+        systemPrompt: '请从以下问事记录中提炼 2-4 条适合长期沉淀到个人谱的简洁 Markdown 要点（只输出新增段落本身，不加寒暄）。',
+        messages: [{ role: 'user', content: `目标谱：${pu.title}\n\n${transcript}` }],
+        stream: false,
+        timeoutMs: 15_000,
+        maxTokens: 400,
+      })
+      if (res.text.trim()) {
+        addition = `## 问事沉淀（${new Date().toISOString().slice(0, 10)}）\n\n${res.text.trim()}`
+      }
+    } catch {
+      /* 回落确定性摘录 */
+    }
+  }
+
+  const nextBody = `${pu.body.trim()}\n\n${addition.trim()}`
+  const diffLines = [
+    { type: 'context', text: `目标谱：${pu.title}` },
+    ...addition.split(/\r?\n/).map((line) => ({ type: 'add', text: line })),
+  ]
+
+  const draftId = `sed-${randomUUID().slice(0, 8)}`
+  const summary = {
+    targetSlug: pu.slug,
+    targetTitle: pu.title,
+    addedSections: 1,
+    replacedLines: 0,
+    unchangedSections: Math.max(1, pu.body.split(/^##\s+/m).length - 1),
+    beforeChars: pu.charCount,
+    afterChars: nextBody.length + pu.summary.length,
+    addition,
+    nextBody,
+    diffLines,
+  }
+
+  db.prepare(`
+    INSERT INTO sediment_drafts (id, session_id, target_pu_slug, summary_json, diff_text, status, created_at)
+    VALUES (?, ?, ?, ?, ?, 'pending', ?)
+  `).run(draftId, sessionId, pu.slug, JSON.stringify(summary), addition, new Date().toISOString())
+
+  return { draftId, ...summary }
+}
+
+export function commitSediment({ db, puStore, draftId, confirmed }) {
+  if (confirmed !== true) throw new Error('写入谱必须由人工显式确认')
+  const row = db.prepare('SELECT * FROM sediment_drafts WHERE id = ?').get(draftId)
+  if (!row) throw new Error('未找到沉淀草稿')
+  if (row.status === 'committed') throw new Error('该草稿已写入，请勿重复提交')
+
+  const summary = JSON.parse(row.summary_json)
+  const pu = puStore.read(row.target_pu_slug)
+  if (!pu || pu.readonly) throw new Error('目标谱不存在或为只读底座')
+
+  const saved = puStore.save(
+    {
+      slug: pu.slug,
+      title: pu.title,
+      level: pu.level,
+      description: pu.description,
+      summary: pu.summary,
+      body: summary.nextBody,
+    },
+    { confirmed: true, source: 'sediment' },
+  )
+
+  db.prepare("UPDATE sediment_drafts SET status = 'committed', committed_at = ? WHERE id = ?").run(
+    new Date().toISOString(),
+    draftId,
+  )
+
+  return { ok: true, pu: saved }
+}

@@ -13,7 +13,6 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react'
-import { MOCK_DIGAO_RAW_MD } from '../data/mock-data'
 import { usePrototype } from '../store/prototype-store'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
@@ -47,6 +46,7 @@ export function ArchivePage() {
     bazi,
     pus,
     digaoSegments,
+    digaoRawMd,
     digaoRefreshing,
     digaoUpdatedAt,
     refreshDigao,
@@ -159,7 +159,7 @@ export function ArchivePage() {
             ) : rawMdOpen ? (
               <Card className="p-5 bg-[var(--xs-bg-inset)]">
                 <pre className="whitespace-pre-wrap font-mono text-[13px] leading-relaxed text-[var(--xs-text-primary)]">
-                  {MOCK_DIGAO_RAW_MD}
+                  {digaoRawMd}
                 </pre>
               </Card>
             ) : (

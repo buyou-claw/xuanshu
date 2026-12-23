@@ -10,6 +10,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react'
+import { api } from '../lib/api'
 import { usePrototype } from '../store/prototype-store'
 import { useToast } from '../components/ui/ToastProvider'
 import {
@@ -202,9 +203,11 @@ export function CangPage() {
                       variant="ghost"
                       size="xs"
                       disabled={!item.valid}
-                      onClick={() =>
-                        pushToast({ tone: 'info', title: '用系统默认程序打开（原型占位）', description: item.path })
-                      }
+                      onClick={() => {
+                        api.openCang(item.id, false)
+                          .then(() => pushToast({ tone: 'success', title: '已调用系统打开', description: item.name }))
+                          .catch((err) => pushToast({ tone: 'danger', title: '打开失败', description: err instanceof Error ? err.message : String(err) }))
+                      }}
                     >
                       <ExternalLink className="h-3 w-3" />
                       打开
@@ -213,9 +216,11 @@ export function CangPage() {
                       variant="ghost"
                       size="xs"
                       disabled={!item.valid}
-                      onClick={() =>
-                        pushToast({ tone: 'info', title: '已在文件管理器显示（原型占位）', description: item.path })
-                      }
+                      onClick={() => {
+                        api.openCang(item.id, true)
+                          .then(() => pushToast({ tone: 'success', title: '已在文件管理器定位', description: item.name }))
+                          .catch((err) => pushToast({ tone: 'danger', title: '定位失败', description: err instanceof Error ? err.message : String(err) }))
+                      }}
                     >
                       定位
                     </Button>

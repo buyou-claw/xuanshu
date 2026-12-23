@@ -1,0 +1,361 @@
+/**
+ * T02 · AI 模型提供商管理、隔离凭据区与流式 LLM 客户端。
+ *
+ * 安全不变式：
+ *   - API 密钥写入独立 `<dataDir>/credentials/providers.json`（mode 0600），绝不入 SQLite、绝不进备份；
+ *   - 任何对外 API 返回只含 `keyConfigured` 与脱敏 `keyMask`，永不回显明文。
+ */
+import { randomUUID } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { writeFileAtomic } from './atomic.mjs'
+
+export function credentialsDir(dataDir) {
+  return join(dataDir, 'credentials')
+}
+
+export function credentialsFile(dataDir) {
+  return join(credentialsDir(dataDir), 'providers.json')
+}
+
+function readSecrets(dataDir) {
+  const file = credentialsFile(dataDir)
+  if (!existsSync(file)) return {}
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'))
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeSecrets(dataDir, secrets) {
+  writeFileAtomic(credentialsFile(dataDir), `${JSON.stringify(secrets, null, 2)}\n`, { mode: 0o600 })
+}
+
+export function maskSecret(secret) {
+  if (typeof secret !== 'string' || secret.trim() === '') return undefined
+  const s = secret.trim()
+  if (s.length <= 6) return '••••'
+  return `${s.slice(0, 3)}••••${s.slice(-4)}`
+}
+
+function toPublicProvider(row, secrets) {
+  const secret = secrets[row.credential_ref || row.id]
+  return {
+    id: row.id,
+    name: row.name,
+    protocol: row.kind,
+    baseUrl: row.base_url,
+    model: row.model,
+    isDefault: row.is_default === 1,
+    enabled: row.enabled === 1,
+    keyConfigured: Boolean(secret && String(secret).trim() !== ''),
+    keyMask: maskSecret(secret),
+    lastProbe: row.last_probe_at
+      ? {
+          ok: row.last_probe_ok === 1,
+          detail: row.last_probe_detail || '',
+          at: row.last_probe_at,
+        }
+      : undefined,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+export function listProviders(db, dataDir) {
+  const secrets = readSecrets(dataDir)
+  const rows = db
+    .prepare('SELECT * FROM providers ORDER BY is_default DESC, created_at ASC')
+    .all()
+  return rows.map((row) => toPublicProvider(row, secrets))
+}
+
+export function getDefaultProviderWithSecret(db, dataDir, preferredId) {
+  const secrets = readSecrets(dataDir)
+  let row = null
+  if (preferredId) {
+    row = db.prepare('SELECT * FROM providers WHERE id = ? AND enabled = 1').get(preferredId)
+  }
+  if (!row) {
+    row = db.prepare('SELECT * FROM providers WHERE is_default = 1 AND enabled = 1 LIMIT 1').get()
+  }
+  if (!row) {
+    row = db.prepare('SELECT * FROM providers WHERE enabled = 1 ORDER BY created_at ASC LIMIT 1').get()
+  }
+  if (!row) return null
+  return {
+    ...toPublicProvider(row, secrets),
+    apiKey: secrets[row.credential_ref || row.id] || '',
+  }
+}
+
+export function saveProvider(db, dataDir, input) {
+  if (!input || typeof input !== 'object') throw new Error('提供商配置无效')
+  const name = String(input.name ?? '').trim()
+  const protocol = String(input.protocol ?? 'OpenAI 兼容').trim()
+  const baseUrl = String(input.baseUrl ?? '').trim().replace(/\/+$/, '')
+  const model = String(input.model ?? '').trim()
+  if (!name || !baseUrl || !model) {
+    throw new Error('请填写名称、接口地址与模型名')
+  }
+
+  const now = new Date().toISOString()
+  const existing = input.id ? db.prepare('SELECT * FROM providers WHERE id = ?').get(input.id) : null
+  const id = existing ? existing.id : (input.id || `prov-${randomUUID().slice(0, 8)}`)
+  const credRef = existing?.credential_ref || id
+
+  const enabled = input.enabled !== false ? 1 : 0
+  const hasAny = db.prepare('SELECT COUNT(*) AS c FROM providers').get().c > 0
+  const isDefault = input.isDefault === true || (!existing && !hasAny) ? 1 : (existing?.is_default ?? 0)
+
+  if (isDefault === 1) {
+    db.prepare('UPDATE providers SET is_default = 0').run()
+  }
+
+  if (existing) {
+    db.prepare(`
+      UPDATE providers
+      SET name = ?, kind = ?, base_url = ?, model = ?, is_default = ?, enabled = ?, updated_at = ?
+      WHERE id = ?
+    `).run(name, protocol, baseUrl, model, isDefault, enabled, now, id)
+  } else {
+    db.prepare(`
+      INSERT INTO providers (id, name, kind, base_url, model, is_default, enabled, credential_ref, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, name, protocol, baseUrl, model, isDefault, enabled, credRef, now, now)
+  }
+
+  if (typeof input.apiKey === 'string' && input.apiKey.trim() !== '') {
+    const secrets = readSecrets(dataDir)
+    secrets[credRef] = input.apiKey.trim()
+    writeSecrets(dataDir, secrets)
+  }
+
+  const row = db.prepare('SELECT * FROM providers WHERE id = ?').get(id)
+  return toPublicProvider(row, readSecrets(dataDir))
+}
+
+export function setDefaultProvider(db, dataDir, id) {
+  const existing = db.prepare('SELECT * FROM providers WHERE id = ?').get(id)
+  if (!existing) throw new Error('未找到指定的模型提供商')
+  db.prepare('UPDATE providers SET is_default = 0').run()
+  db.prepare('UPDATE providers SET is_default = 1, enabled = 1, updated_at = ? WHERE id = ?').run(
+    new Date().toISOString(),
+    id,
+  )
+  return toPublicProvider(db.prepare('SELECT * FROM providers WHERE id = ?').get(id), readSecrets(dataDir))
+}
+
+export function deleteProvider(db, dataDir, id) {
+  const existing = db.prepare('SELECT * FROM providers WHERE id = ?').get(id)
+  if (!existing) return { removed: false }
+  db.prepare('DELETE FROM providers WHERE id = ?').run(id)
+  const secrets = readSecrets(dataDir)
+  delete secrets[existing.credential_ref || id]
+  writeSecrets(dataDir, secrets)
+  if (existing.is_default === 1) {
+    const next = db.prepare('SELECT id FROM providers WHERE enabled = 1 ORDER BY created_at ASC LIMIT 1').get()
+    if (next) db.prepare('UPDATE providers SET is_default = 1 WHERE id = ?').run(next.id)
+  }
+  return { removed: true }
+}
+
+function endpointForChat(provider) {
+  if (provider.protocol === 'Anthropic 原生') {
+    return `${provider.baseUrl}/v1/messages`
+  }
+  return provider.baseUrl.endsWith('/chat/completions')
+    ? provider.baseUrl
+    : `${provider.baseUrl}/chat/completions`
+}
+
+function buildHeaders(provider) {
+  if (provider.protocol === 'Anthropic 原生') {
+    return {
+      'content-type': 'application/json',
+      'anthropic-version': '2023-06-01',
+      ...(provider.apiKey ? { 'x-api-key': provider.apiKey } : {}),
+    }
+  }
+  return {
+    'content-type': 'application/json',
+    ...(provider.apiKey ? { authorization: `Bearer ${provider.apiKey}` } : {}),
+  }
+}
+
+/**
+ * 统一非流式/流式聊天请求（兼容 OpenAI 协议、本地 Ollama 与 Anthropic 原生）。
+ */
+export async function callProviderChat({
+  provider,
+  systemPrompt = '',
+  messages = [],
+  stream = false,
+  onDelta,
+  signal,
+  timeoutMs = 30_000,
+  jsonMode = false,
+  maxTokens = 2048,
+}) {
+  if (!provider) throw new Error('尚未配置可用的 AI 模型')
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(new Error(`请求超时（${timeoutMs}ms）`)), timeoutMs)
+  const onOuterAbort = () => controller.abort(signal.reason || new Error('已取消'))
+  if (signal) {
+    if (signal.aborted) onOuterAbort()
+    else signal.addEventListener('abort', onOuterAbort, { once: true })
+  }
+
+  try {
+    const url = endpointForChat(provider)
+    const isAnthropic = provider.protocol === 'Anthropic 原生'
+    const body = isAnthropic
+      ? {
+          model: provider.model,
+          max_tokens: maxTokens,
+          ...(systemPrompt ? { system: systemPrompt } : {}),
+          messages: messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role, content: m.content })),
+          stream,
+        }
+      : {
+          model: provider.model,
+          messages: [
+            ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+            ...messages,
+          ],
+          stream,
+          max_tokens: maxTokens,
+          ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+        }
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: buildHeaders(provider),
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    })
+
+    if (!res.ok) {
+      const errText = (await res.text().catch(() => '')).slice(0, 300)
+      throw new Error(`HTTP ${res.status}${errText ? `：${errText}` : ''}`)
+    }
+
+    const ct = res.headers.get('content-type') || ''
+    if (!stream || !ct.includes('text/event-stream')) {
+      const data = await res.json()
+      const text = isAnthropic
+        ? (data?.content || []).map((b) => b?.text || '').join('')
+        : (data?.choices?.[0]?.message?.content ?? '')
+      if (onDelta && text) onDelta(text)
+      return { text, raw: data }
+    }
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let full = ''
+
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split(/\r?\n/)
+      buffer = lines.pop() ?? ''
+
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue
+        const payload = line.slice(5).trim()
+        if (!payload || payload === '[DONE]') continue
+        let parsed
+        try {
+          parsed = JSON.parse(payload)
+        } catch {
+          continue
+        }
+        const delta = isAnthropic
+          ? parsed?.delta?.text ?? ''
+          : parsed?.choices?.[0]?.delta?.content ?? parsed?.choices?.[0]?.message?.content ?? ''
+        if (delta) {
+          full += delta
+          if (onDelta) onDelta(delta)
+        }
+      }
+    }
+
+    return { text: full }
+  } finally {
+    clearTimeout(timer)
+    if (signal) signal.removeEventListener('abort', onOuterAbort)
+  }
+}
+
+/**
+ * 真实最小连通探测，并将结果写回 providers 表（不含明文密钥）。
+ */
+export async function probeProvider(db, dataDir, id, { timeoutMs = 12_000 } = {}) {
+  const provider = getDefaultProviderWithSecret(db, dataDir, id)
+  if (!provider) throw new Error('未找到或未启用该模型提供商')
+  const startedAt = Date.now()
+  let ok = false
+  let detail = ''
+  try {
+    const res = await callProviderChat({
+      provider,
+      messages: [{ role: 'user', content: '回复 ok' }],
+      stream: false,
+      timeoutMs,
+      maxTokens: 16,
+    })
+    const latencyMs = Date.now() - startedAt
+    ok = true
+    detail = `连通正常 · 耗时 ${latencyMs}ms${res.text ? ` · 响应已收到` : ''}`
+  } catch (error) {
+    const latencyMs = Date.now() - startedAt
+    ok = false
+    detail = `探测失败（${latencyMs}ms）：${error instanceof Error ? error.message : String(error)}`
+  }
+
+  const now = new Date().toISOString()
+  db.prepare(
+    'UPDATE providers SET last_probe_at = ?, last_probe_ok = ?, last_probe_detail = ?, updated_at = ? WHERE id = ?',
+  ).run(now, ok ? 1 : 0, detail, now, id)
+
+  return {
+    provider: toPublicProvider(db.prepare('SELECT * FROM providers WHERE id = ?').get(id), readSecrets(dataDir)),
+    ok,
+    detail,
+    latencyMs: Date.now() - startedAt,
+  }
+}
+
+/**
+ * 结构化 JSON 输出尝试，失败时优雅降级返回 fallback。
+ */
+export async function completeJsonOrFallback({ provider, systemPrompt, prompt, validate, timeoutMs = 20_000 }) {
+  try {
+    const res = await callProviderChat({
+      provider,
+      systemPrompt,
+      messages: [{ role: 'user', content: prompt }],
+      jsonMode: provider?.protocol !== 'Anthropic 原生',
+      stream: false,
+      timeoutMs,
+    })
+    const trimmed = res.text.trim()
+    const match = trimmed.match(/\{[\s\S]*\}/)
+    if (!match) return { ok: false, mode: 'fallback', reason: '模型未返回 JSON 结构' }
+    const parsed = JSON.parse(match[0])
+    if (validate && !validate(parsed)) {
+      return { ok: false, mode: 'fallback', reason: 'JSON 字段校验未通过' }
+    }
+    return { ok: true, mode: 'structured', data: parsed }
+  } catch (error) {
+    return {
+      ok: false,
+      mode: 'fallback',
+      reason: error instanceof Error ? error.message : String(error),
+    }
+  }
+}

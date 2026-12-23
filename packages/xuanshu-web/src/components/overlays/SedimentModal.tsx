@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Check, Sparkles } from 'lucide-react'
+import { api } from '../../lib/api'
 import { usePrototype } from '../../store/prototype-store'
 import { useRouter } from '../../router'
 import { useToast } from '../ui/ToastProvider'
@@ -7,47 +8,64 @@ import { DiffViewer } from '../ui/DiffViewer'
 import type { DiffLine } from '../../types/prototype'
 import { Badge, Banner, Button, Modal } from '../ui/primitives'
 
-const ADDITION_TEXT = `## 2027 节奏锚点（来自问事沉淀）
-
-- 承接重项目前先书面明确范围与每周至少两天的深度留白。
-- 明年 6 月以「是否跑通首个付费样板」作为是否转向半自由顾问的复盘节点。`
-
 /**
- * SLOT(T10): 沉淀到谱确认弹窗（人工确认硬门：目标谱选择 + 段落统计 + 字数变化 + diff 预览）。
+ * T10: 沉淀到谱确认弹窗（真实生成草稿 + 差异预览 + 人工确认后原子落盘）。
  */
 export function SedimentModal() {
-  const { pus, sessions, appendSedimentToPu, overlays, setOverlays } = usePrototype()
+  const { pus, sessions, overlays, setOverlays, refreshAll } = usePrototype()
   const { navigate } = useRouter()
   const { pushToast } = useToast()
-  const [targetSlug, setTargetSlug] = useState(pus[0]?.slug ?? 'principles')
+  const [targetSlug, setTargetSlug] = useState('')
+  const [planning, setPlanning] = useState(false)
+  const [plan, setPlan] = useState<{
+    draftId: string
+    beforeChars: number
+    afterChars: number
+    addedSections: number
+    replacedLines: number
+    unchangedSections: number
+    diffLines: DiffLine[]
+  } | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
-  const sourceSession = sessions.find((s) => s.id === overlays.sedimentSessionId) ?? null
+  const sessionId = overlays.sedimentSessionId
+  const sourceSession = sessions.find((s) => s.id === sessionId) ?? null
+  const targetPu = pus.find((p) => p.slug === targetSlug) ?? pus[0]
+
   useEffect(() => {
-    if (overlays.sedimentSessionId && pus.length > 0 && !pus.some((p) => p.slug === targetSlug)) {
+    if (!sessionId) {
+      setPlan(null)
+      setError(null)
+      return
+    }
+    if (pus.length > 0 && (!targetSlug || !pus.some((p) => p.slug === targetSlug))) {
       setTargetSlug(pus[0].slug)
     }
-  }, [overlays.sedimentSessionId, pus, targetSlug])
+  }, [sessionId, pus, targetSlug])
 
-  const targetPu = pus.find((p) => p.slug === targetSlug) ?? pus[0]
-  const beforeLen = targetPu?.charCount ?? 0
-  const afterLen = beforeLen + ADDITION_TEXT.length
+  const close = () => {
+    setPlan(null)
+    setError(null)
+    setOverlays((prev) => ({ ...prev, sedimentSessionId: null }))
+  }
 
-  const diffLines: DiffLine[] = [
-    { type: 'context', text: `目标谱：${targetPu?.title ?? '—'}` },
-    { type: 'context', text: '## 当前关注' },
-    { type: 'remove', text: '- 未来两年优先积累可携带的独立作品与现金流缓冲，不盲目换赛道。' },
-    { type: 'add', text: '- 未来两年优先积累可携带的独立作品与现金流缓冲，先借位收口再半步试水。' },
-    { type: 'add', text: '' },
-    { type: 'add', text: '## 2027 节奏锚点（来自问事沉淀）' },
-    { type: 'add', text: '- 承接重项目前先书面明确范围与每周至少两天的深度留白。' },
-    { type: 'add', text: '- 明年 6 月以「是否跑通首个付费样板」作为是否转向半自由顾问的复盘节点。' },
-  ]
-
-  const close = () => setOverlays((prev) => ({ ...prev, sedimentSessionId: null }))
+  const generateDraft = async () => {
+    if (!sessionId || !targetPu) return
+    setPlanning(true)
+    setError(null)
+    try {
+      const res: any = await api.planSediment(sessionId, targetPu.slug)
+      setPlan(res)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setPlanning(false)
+    }
+  }
 
   return (
     <Modal
-      open={Boolean(overlays.sedimentSessionId)}
+      open={Boolean(sessionId)}
       onClose={close}
       widthClass="max-w-[620px]"
       title="沉淀到谱（确认写入）"
@@ -61,60 +79,90 @@ export function SedimentModal() {
           <Button variant="ghost" size="sm" onClick={close}>
             取消，不写入
           </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => {
-              if (!targetPu) return
-              appendSedimentToPu(targetPu.slug, ADDITION_TEXT)
-              close()
-              pushToast({
-                tone: 'success',
-                title: `已沉淀至「${targetPu.title}」`,
-                description: `本次新增 ${ADDITION_TEXT.length} 字（原型内存中已即时更新）。`,
-                action: {
-                  label: '去档案查看',
-                  onClick: () => navigate('/archive/pu'),
-                },
-              })
-            }}
-          >
-            <Check className="h-3.5 w-3.5" />
-            确认写入目标谱
-          </Button>
+          {!plan ? (
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!targetPu || planning}
+              onClick={generateDraft}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {planning ? '正在生成预览…' : '生成变更预览'}
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={async () => {
+                try {
+                  await api.commitSediment(plan.draftId)
+                  await refreshAll()
+                  close()
+                  pushToast({
+                    tone: 'success',
+                    title: `已沉淀至「${targetPu?.title ?? ''}」`,
+                    description: `字数 ${plan.beforeChars} → ${plan.afterChars}`,
+                    action: {
+                      label: '去档案查看',
+                      onClick: () => navigate('/archive/pu'),
+                    },
+                  })
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err))
+                }
+              }}
+            >
+              <Check className="h-3.5 w-3.5" />
+              确认写入目标谱
+            </Button>
+          )}
         </>
       }
     >
       <div className="space-y-4">
         <Banner tone="info" title="人工确认闸门">
-          玄枢绝不会自动改写你的谱。请先核对目标谱与下方差异内容。
+          玄枢绝不会自动改写你的谱。先选择目标谱生成差异预览，核对无误后再确认写入。
         </Banner>
 
-        <div>
-          <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">选择目标谱</label>
-          <select
-            value={targetSlug}
-            onChange={(e) => setTargetSlug(e.target.value)}
-            className="h-9 w-full rounded-[10px] border border-[var(--xs-border-strong)] bg-[var(--xs-bg-surface)] px-3 text-sm text-[var(--xs-text-primary)] focus:border-[var(--xs-brand)] focus:outline-none"
-          >
-            {pus.map((p) => (
-              <option key={p.slug} value={p.slug}>
-                {p.title}（{p.level === 'base' ? '基础输入级' : '可选输入级'}）
-              </option>
-            ))}
-          </select>
-        </div>
+        {error && <Banner tone="danger" title="操作未完成">{error}</Banner>}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge tone="success"><Sparkles className="h-3 w-3" />新增 2 段</Badge>
-          <Badge tone="warning">替换 1 行</Badge>
-          <Badge tone="neutral">未变 3 段</Badge>
-          <Badge tone="brand">
-            字数 {beforeLen} → {afterLen}（+{afterLen - beforeLen}）
-          </Badge>
-        </div>
+        {pus.length === 0 ? (
+          <Banner tone="warning" title="还没有可写入的用户谱">
+            请先前往「档案 → 谱」创建至少一份谱后再沉淀。
+          </Banner>
+        ) : (
+          <div>
+            <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">选择目标谱</label>
+            <select
+              value={targetPu?.slug ?? ''}
+              onChange={(e) => {
+                setTargetSlug(e.target.value)
+                setPlan(null)
+              }}
+              className="h-9 w-full rounded-[10px] border border-[var(--xs-border-strong)] bg-[var(--xs-bg-surface)] px-3 text-sm text-[var(--xs-text-primary)] focus:border-[var(--xs-brand)] focus:outline-none"
+            >
+              {pus.map((p) => (
+                <option key={p.slug} value={p.slug}>
+                  {p.title}（{p.level === 'base' ? '基础输入级' : '可选输入级'}）
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
-        <DiffViewer lines={diffLines} />
+        {plan && (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone="success"><Sparkles className="h-3 w-3" />新增 {plan.addedSections} 段</Badge>
+              <Badge tone="warning">替换 {plan.replacedLines} 行</Badge>
+              <Badge tone="neutral">未变 {plan.unchangedSections} 段</Badge>
+              <Badge tone="brand">
+                字数 {plan.beforeChars} → {plan.afterChars}（+{plan.afterChars - plan.beforeChars}）
+              </Badge>
+            </div>
+            <DiffViewer lines={plan.diffLines} />
+          </>
+        )}
       </div>
     </Modal>
   )

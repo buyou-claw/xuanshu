@@ -1,0 +1,106 @@
+/**
+ * T12 · 8 品类本地数据统计与一键备份（不跟随符号链接，硬排除 credentials/，附带逐文件 SHA256SUMS.txt）。
+ */
+import { createHash } from 'node:crypto'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { writeFileAtomic } from './atomic.mjs'
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
+function walkSafe(dir, maxFiles = 2000) {
+  const files = []
+  let totalBytes = 0
+  if (!existsSync(dir)) return { files, totalBytes }
+  const stack = [dir]
+  while (stack.length > 0 && files.length < maxFiles) {
+    const current = stack.pop()
+    let entries = []
+    try { entries = readdirSync(current, { withFileTypes: true }) } catch { continue }
+    for (const entry of entries) {
+      const full = join(current, entry.name)
+      try {
+        const st = lstatSync(full)
+        if (st.isSymbolicLink()) continue // 不跟随符号链接
+        if (st.isDirectory()) {
+          // 硬排除凭据目录
+          if (entry.name === 'credentials') continue
+          stack.push(full)
+        } else if (st.isFile()) {
+          files.push({ path: full, size: st.size })
+          totalBytes += st.size
+          if (files.length >= maxFiles) break
+        }
+      } catch { /* ignore unreadable */ }
+    }
+  }
+  return { files, totalBytes }
+}
+
+export function getDataOverview(dataDir) {
+  const buckets = [
+    { name: '谱', path: join(dataDir, 'pus'), note: 'Markdown 原文，随时可读' },
+    { name: '藏（登记表）', path: join(dataDir, 'cang'), note: '不含外部原文件体积' },
+    { name: '底稿', path: join(dataDir, 'digao'), note: '纯派生，可随时重建' },
+    { name: '配方与扩展', path: join(dataDir, 'skills'), note: '草稿与已导出配方' },
+    { name: '八字快照', path: join(dataDir, 'bazi'), note: '出生信息与只读盘面' },
+  ]
+  const dbPath = join(dataDir, 'xuanshu.db')
+  const dbBytes = existsSync(dbPath) ? lstatSync(dbPath).size : 0
+
+  const categories = buckets.map((b) => {
+    const walked = walkSafe(b.path)
+    return {
+      name: b.name,
+      bytes: walked.totalBytes,
+      sizeLabel: formatBytes(walked.totalBytes),
+      countLabel: `${walked.files.length} 个文件`,
+      note: b.note,
+    }
+  })
+  categories.push(
+    { name: '本地索引库', bytes: dbBytes, sizeLabel: formatBytes(dbBytes), countLabel: existsSync(dbPath) ? '1 份' : '0 份', note: '会话、事记、定时与全文检索' },
+    { name: '凭据与密钥', bytes: 0, sizeLabel: '已排除', countLabel: '不入备份', note: '独立存放于隔离凭据区' },
+  )
+  const totalBytes = categories.reduce((sum, c) => sum + c.bytes, 0)
+  return { dataDir, totalBytes, totalLabel: formatBytes(totalBytes), categories }
+}
+
+export function backupDataDir({ dataDir, targetDir }) {
+  const cleanTarget = String(targetDir || '').trim()
+  if (!cleanTarget) throw new Error('请选择目标备份目录')
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const backupRoot = join(cleanTarget, `xuanshu-backup-${stamp}`)
+  mkdirSync(backupRoot, { recursive: true })
+
+  const walked = walkSafe(dataDir, 5000)
+  const manifestLines = []
+  let copiedCount = 0
+
+  for (const file of walked.files) {
+    const rel = relative(dataDir, file.path)
+    // 二次硬守：绝不备份 credentials 目录下的任何文件
+    if (rel.split(/[\\/]/).includes('credentials')) continue
+    const dest = join(backupRoot, rel)
+    mkdirSync(join(dest, '..'), { recursive: true })
+    copyFileSync(file.path, dest)
+    const hash = createHash('sha256').update(readFileSync(dest)).digest('hex')
+    manifestLines.push(`${hash}  ${rel.replace(/\\/g, '/')}`)
+    copiedCount += 1
+  }
+
+  const shaFile = join(backupRoot, 'SHA256SUMS.txt')
+  writeFileAtomic(shaFile, `${manifestLines.join('\n')}\n`)
+  return {
+    ok: true,
+    backupRoot,
+    copiedCount,
+    totalBytes: walked.totalBytes,
+    shaFile,
+    excludedCredentials: true,
+  }
+}
