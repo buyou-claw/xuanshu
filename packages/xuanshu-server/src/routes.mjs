@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process'
 import {
   addProject,
   appendMessage,
+  BUILTIN_PROVIDER_TEMPLATES,
   backupDataDir,
   buildTurnContext,
   callProviderChat,
@@ -19,6 +20,7 @@ import {
   deleteProvider,
   deleteSession,
   deleteShiji,
+  ensureBuiltinProviders,
   ensureDefaultSchedules,
   generateTouchEntry,
   getDataOverview,
@@ -118,6 +120,7 @@ function openWithOs(targetPath, reveal = false) {
 }
 
 export function createApiRouter({ db, dataDir, horosaPort }) {
+  ensureBuiltinProviders(db)
   ensureDefaultSchedules(db)
   const cangStore = createCangStore(dataDir)
   const puStore = createPuStore(dataDir)
@@ -137,7 +140,11 @@ export function createApiRouter({ db, dataDir, horosaPort }) {
 
       // ─── T02: AI 模型提供商 ───
       if (pathname === '/api/providers' && method === 'GET') {
-        return sendJson(res, 200, { ok: true, providers: listProviders(db, dataDir) })
+        return sendJson(res, 200, {
+          ok: true,
+          providers: listProviders(db, dataDir),
+          templates: BUILTIN_PROVIDER_TEMPLATES,
+        })
       }
       if (pathname === '/api/providers' && method === 'POST') {
         const body = await readJsonBody(req)

@@ -2,7 +2,13 @@
  * T09 · 多 AI 合参（2–4 路并发 + 单路隔离 + 判官不带挂载 + 结构化校验失败回落首份 + 人拍板）。
  */
 import { randomUUID } from 'node:crypto'
-import { callProviderChat, completeJsonOrFallback, getDefaultProviderWithSecret, listProviders } from './providers.mjs'
+import {
+  callProviderChat,
+  completeJsonOrFallback,
+  getDefaultProviderWithSecret,
+  isProviderReady,
+  listProviders,
+} from './providers.mjs'
 import { buildTurnContext, appendMessage } from './consult.mjs'
 
 export async function runBestOfRound({
@@ -19,7 +25,7 @@ export async function runBestOfRound({
   signal,
 }) {
   const count = Math.min(4, Math.max(2, Number(laneCount) || 2))
-  const allEnabled = listProviders(db, dataDir).filter((p) => p.enabled)
+  const allEnabled = listProviders(db, dataDir).filter((p) => isProviderReady(p))
   if (allEnabled.length === 0) {
     throw new Error('尚未配置可用 AI 模型，请先前往「设置 → AI 模型」添加至少一个提供商。')
   }

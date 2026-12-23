@@ -18,7 +18,7 @@ import { usePrototype } from '../store/prototype-store'
 import { useRouter } from '../router'
 import { useTheme, type ThemePreference } from '../theme'
 import { useToast } from '../components/ui/ToastProvider'
-import type { SettingsTab } from '../types/prototype'
+import type { ModelProvider, SettingsTab } from '../types/prototype'
 import {
   Badge,
   Banner,
@@ -48,6 +48,287 @@ function tabFromPath(pathname: string): SettingsTab {
   return 'models'
 }
 
+const CUSTOM_MODEL_OPTION = '__custom__'
+
+const PROTOCOL_DEFAULTS: Record<ModelProvider['protocol'], { baseUrl: string; model: string }> = {
+  'OpenAI 兼容': { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1' },
+  'Anthropic 原生': { baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-4-20250514' },
+  '本地服务': { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:14b' },
+}
+
+function ProviderCard({
+  prov,
+  onSave,
+  onSetDefault,
+  onProbe,
+  onDelete,
+}: {
+  prov: ModelProvider
+  onSave: (patch: Partial<ModelProvider> & { apiKey?: string; clearKey?: boolean }) => Promise<void>
+  onSetDefault: (id: string) => Promise<void>
+  onProbe: (id: string) => Promise<{ ok: boolean; detail: string }>
+  onDelete: (id: string) => Promise<void>
+}) {
+  const { pushToast } = useToast()
+  const presets = prov.presetModels ?? []
+  const isPresetModel = presets.includes(prov.model)
+  const [keyDraft, setKeyDraft] = useState('')
+  const [editingKey, setEditingKey] = useState(false)
+  const [customModelMode, setCustomModelMode] = useState(presets.length > 0 && !isPresetModel)
+  const [modelDraft, setModelDraft] = useState(prov.model)
+  const [saving, setSaving] = useState(false)
+  const [probing, setProbing] = useState(false)
+
+  const ready = prov.keyConfigured || prov.protocol === '本地服务'
+  const showKeyForm = !ready || editingKey
+
+  const handleSaveKey = async () => {
+    const trimmed = keyDraft.trim()
+    if (!trimmed) {
+      pushToast({ tone: 'warning', title: '请输入 API 密钥' })
+      return
+    }
+    setSaving(true)
+    try {
+      await onSave({
+        id: prov.id,
+        model: (modelDraft || prov.model).trim() || prov.model,
+        apiKey: trimmed,
+      })
+      setKeyDraft('')
+      setEditingKey(false)
+      pushToast({ tone: 'success', title: `已保存「${prov.name}」密钥`, description: '密钥已写入独立凭据区，不会回显明文。' })
+    } catch (err) {
+      pushToast({ tone: 'danger', title: '保存失败', description: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleModelChange = async (nextModel: string) => {
+    const clean = nextModel.trim()
+    if (!clean || clean === prov.model) return
+    setSaving(true)
+    try {
+      await onSave({ id: prov.id, model: clean })
+      pushToast({ tone: 'success', title: `已切换「${prov.name}」模型`, description: clean })
+    } catch (err) {
+      pushToast({ tone: 'danger', title: '切换模型失败', description: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Card className="p-4 space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[15px] font-semibold">{prov.name}</span>
+            {prov.isDefault && ready && <Badge tone="brand">默认模型</Badge>}
+            {prov.builtin ? (
+              <Badge tone="neutral">内置模板</Badge>
+            ) : (
+              <Badge tone="neutral">{prov.protocol}</Badge>
+            )}
+            <Badge tone={ready ? 'success' : 'warning'}>
+              {prov.protocol === '本地服务' && !prov.keyConfigured
+                ? '本地免密钥'
+                : prov.keyConfigured
+                  ? `已配置 · ${prov.keyMask}`
+                  : '待填密钥'}
+            </Badge>
+          </div>
+          {prov.description && (
+            <div className="text-[12.5px] text-[var(--xs-text-secondary)]">{prov.description}</div>
+          )}
+          <div className="font-mono text-[12px] text-[var(--xs-text-tertiary)] truncate">
+            {prov.baseUrl}
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {ready && !prov.isDefault && (
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={async () => {
+                try {
+                  await onSetDefault(prov.id)
+                  pushToast({ tone: 'success', title: `已将「${prov.name}」设为默认模型` })
+                } catch (err) {
+                  pushToast({ tone: 'danger', title: '设置默认失败', description: err instanceof Error ? err.message : String(err) })
+                }
+              }}
+            >
+              设为默认
+            </Button>
+          )}
+          {prov.keyConfigured && (
+            <Button variant="ghost" size="xs" onClick={() => setEditingKey((v) => !v)}>
+              {editingKey ? '取消换密' : '更换密钥'}
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="xs"
+            disabled={probing || !ready}
+            onClick={async () => {
+              setProbing(true)
+              try {
+                const res = await onProbe(prov.id)
+                pushToast({
+                  tone: res.ok ? 'success' : 'danger',
+                  title: res.ok ? `「${prov.name}」连通正常` : `「${prov.name}」探测失败`,
+                  description: res.detail,
+                })
+              } catch (err) {
+                pushToast({ tone: 'danger', title: '探测出错', description: err instanceof Error ? err.message : String(err) })
+              } finally {
+                setProbing(false)
+              }
+            }}
+          >
+            <RefreshCw className={cn('h-3 w-3', probing && 'animate-spin')} />
+            一键探测
+          </Button>
+          {!prov.builtin && (
+            <Button
+              variant="ghost"
+              size="xs"
+              title="删除自定义提供商"
+              onClick={async () => {
+                try {
+                  await onDelete(prov.id)
+                  pushToast({ tone: 'success', title: `已删除「${prov.name}」` })
+                } catch (err) {
+                  pushToast({ tone: 'danger', title: '删除失败', description: err instanceof Error ? err.message : String(err) })
+                }
+              }}
+            >
+              <Trash2 className="h-3.5 w-3.5 text-[var(--xs-danger-fg)]" />
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* 模型选择与密钥直填区 */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-2.5 border-t border-[var(--xs-border)]">
+        <div className="flex items-center gap-2 min-w-0 sm:w-[240px] shrink-0">
+          <span className="text-[12px] text-[var(--xs-text-tertiary)] shrink-0">模型</span>
+          {presets.length > 0 && !customModelMode ? (
+            <select
+              value={isPresetModel ? prov.model : CUSTOM_MODEL_OPTION}
+              disabled={saving}
+              onChange={(e) => {
+                const val = e.target.value
+                if (val === CUSTOM_MODEL_OPTION) {
+                  setCustomModelMode(true)
+                  setModelDraft(prov.model)
+                  return
+                }
+                setModelDraft(val)
+                handleModelChange(val)
+              }}
+              className="h-8 flex-1 min-w-0 rounded-[9px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-2.5 font-mono text-[12px] text-[var(--xs-text-primary)] outline-none focus:border-[var(--xs-brand)]"
+            >
+              {presets.map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+              <option value={CUSTOM_MODEL_OPTION}>自定义模型…</option>
+            </select>
+          ) : (
+            <div className="flex flex-1 min-w-0 items-center gap-1.5">
+              <Input
+                value={modelDraft}
+                onChange={(e) => setModelDraft(e.target.value)}
+                onBlur={() => handleModelChange(modelDraft)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleModelChange(modelDraft)
+                }}
+                placeholder="输入模型 ID"
+                className="h-8 font-mono text-[12px]"
+              />
+              {presets.length > 0 && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => {
+                    setCustomModelMode(false)
+                    setModelDraft(presets[0])
+                    handleModelChange(presets[0])
+                  }}
+                >
+                  预设
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {showKeyForm ? (
+          <div className="flex flex-1 min-w-0 items-center gap-2">
+            <Input
+              type="password"
+              value={keyDraft}
+              onChange={(e) => setKeyDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleSaveKey()
+              }}
+              placeholder={prov.keyHint || '粘贴 API 密钥后回车保存'}
+              className="h-8 flex-1 min-w-0 text-[12.5px]"
+            />
+            <Button variant="primary" size="xs" disabled={saving || !keyDraft.trim()} onClick={handleSaveKey}>
+              {saving ? '保存中…' : '保存密钥'}
+            </Button>
+            {prov.keyConfigured && (
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={saving}
+                onClick={async () => {
+                  setSaving(true)
+                  try {
+                    await onSave({ id: prov.id, clearKey: true })
+                    setEditingKey(false)
+                    pushToast({ tone: 'info', title: `已清空「${prov.name}」密钥` })
+                  } catch (err) {
+                    pushToast({ tone: 'danger', title: '清空失败', description: err instanceof Error ? err.message : String(err) })
+                  } finally {
+                    setSaving(false)
+                  }
+                }}
+              >
+                清空
+              </Button>
+            )}
+          </div>
+        ) : (
+          <div className="flex-1 text-[12px] text-[var(--xs-text-tertiary)] sm:text-right">
+            密钥已安全隔离保存，改模型即时生效
+          </div>
+        )}
+      </div>
+
+      {prov.lastProbe && (
+        <div
+          className={cn(
+            'rounded-[10px] border px-3 py-2 text-[12.5px] flex items-center justify-between gap-2',
+            prov.lastProbe.ok
+              ? 'bg-[var(--xs-success-bg)]/70 border-[var(--xs-success-border)] text-[var(--xs-success-fg)]'
+              : 'bg-[var(--xs-danger-bg)]/70 border-[var(--xs-danger-border)] text-[var(--xs-danger-fg)]',
+          )}
+        >
+          <span className="truncate">
+            {prov.lastProbe.detail}
+            {prov.lastProbe.latencyMs ? `（${prov.lastProbe.latencyMs}ms）` : ''}
+          </span>
+          <span className="opacity-80 shrink-0">{prov.lastProbe.at.slice(0, 16).replace('T', ' ')}</span>
+        </div>
+      )}
+    </Card>
+  )
+}
+
 /**
  * SLOT(T02/T03/T07/T11/T12): 设置六子页（AI 模型 / 定时与通知 / 玄学底座 / 扫描目录 / 数据与备份 / 外观）。
  */
@@ -59,6 +340,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
     providers,
     setDefaultProvider,
     saveProvider,
+    deleteProvider,
     probeProvider,
     schedules,
     updateSchedule,
@@ -80,9 +362,11 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
 
   const [addModelOpen, setAddModelOpen] = useState(false)
   const [newProvName, setNewProvName] = useState('')
-  const [newProvUrl, setNewProvUrl] = useState('https://api.openai.com/v1')
-  const [newProvModel, setNewProvModel] = useState('gpt-4.1')
+  const [newProvProtocol, setNewProvProtocol] = useState<ModelProvider['protocol']>('OpenAI 兼容')
+  const [newProvUrl, setNewProvUrl] = useState(PROTOCOL_DEFAULTS['OpenAI 兼容'].baseUrl)
+  const [newProvModel, setNewProvModel] = useState(PROTOCOL_DEFAULTS['OpenAI 兼容'].model)
   const [newProvKey, setNewProvKey] = useState('')
+  const [addingModel, setAddingModel] = useState(false)
 
   const [backupModalOpen, setBackupModalOpen] = useState(false)
   const [backupDir, setBackupDir] = useState('E:\\Backups\\XuanShu')
@@ -130,77 +414,25 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                 <div>
                   <h1 className="font-serif-xs text-[24px] font-semibold">AI 模型</h1>
                   <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
-                    密钥保存在独立凭据区，界面永不回显明文，也不会进入备份包。
+                    已内置 DeepSeek、OpenAI 与 OpenCode Go 三个常用模板，填入密钥即可直接开聊；密钥保存在独立凭据区，永不回显明文、不进备份。
                   </p>
                 </div>
-                <Button variant="primary" size="sm" onClick={() => setAddModelOpen(true)}>
+                <Button variant="outline" size="sm" onClick={() => setAddModelOpen(true)}>
                   <Plus className="h-4 w-4" />
-                  添加提供商
+                  添加自定义
                 </Button>
               </header>
 
               <div className="space-y-3">
                 {providers.map((prov) => (
-                  <Card key={prov.id} className="p-4 space-y-3">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-[15px] font-semibold">{prov.name}</span>
-                          {prov.isDefault && <Badge tone="brand">默认模型</Badge>}
-                          <Badge tone="neutral">{prov.protocol}</Badge>
-                          <Badge tone={prov.keyConfigured ? 'success' : 'warning'}>
-                            {prov.keyConfigured ? `已配置密钥 · ${prov.keyMask}` : '未填密钥'}
-                          </Badge>
-                        </div>
-                        <div className="font-mono text-[12px] text-[var(--xs-text-tertiary)]">
-                          {prov.baseUrl} · {prov.model}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        {!prov.isDefault && (
-                          <Button variant="ghost" size="xs" onClick={() => setDefaultProvider(prov.id)}>
-                            设为默认
-                          </Button>
-                        )}
-                        <Button
-                          variant="outline"
-                          size="xs"
-                          onClick={async () => {
-                            try {
-                              const res = await probeProvider(prov.id)
-                              pushToast({
-                                tone: res.ok ? 'success' : 'danger',
-                                title: res.ok ? `「${prov.name}」连通正常` : `「${prov.name}」探测失败`,
-                                description: res.detail,
-                              })
-                            } catch (err) {
-                              pushToast({ tone: 'danger', title: '探测出错', description: err instanceof Error ? err.message : String(err) })
-                            }
-                          }}
-                        >
-                          <RefreshCw className="h-3 w-3" />
-                          一键探测
-                        </Button>
-                      </div>
-                    </div>
-
-                    {prov.lastProbe && (
-                      <div
-                        className={cn(
-                          'rounded-[10px] border px-3 py-2 text-[12.5px] flex items-center justify-between gap-2',
-                          prov.lastProbe.ok
-                            ? 'bg-[var(--xs-success-bg)]/70 border-[var(--xs-success-border)] text-[var(--xs-success-fg)]'
-                            : 'bg-[var(--xs-danger-bg)]/70 border-[var(--xs-danger-border)] text-[var(--xs-danger-fg)]',
-                        )}
-                      >
-                        <span>
-                          {prov.lastProbe.detail}
-                          {prov.lastProbe.latencyMs ? `（${prov.lastProbe.latencyMs}ms）` : ''}
-                        </span>
-                        <span className="opacity-80 shrink-0">{prov.lastProbe.at}</span>
-                      </div>
-                    )}
-                  </Card>
+                  <ProviderCard
+                    key={`${prov.id}-${prov.model}-${prov.keyConfigured ? '1' : '0'}`}
+                    prov={prov}
+                    onSave={saveProvider}
+                    onSetDefault={setDefaultProvider}
+                    onProbe={probeProvider}
+                    onDelete={deleteProvider}
+                  />
                 ))}
               </div>
             </>
@@ -529,37 +761,42 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
         </div>
       </div>
 
-      {/* 添加模型提供商弹窗 */}
+      {/* 添加自定义模型提供商弹窗 */}
       <Modal
         open={addModelOpen}
         onClose={() => setAddModelOpen(false)}
-        title="添加 AI 提供商"
-        subtitle="兼容 OpenAI 接口、Anthropic 原生接口与本机 Ollama 等服务。"
+        title="添加自定义 AI 提供商"
+        subtitle="用于接入第三方中转、Anthropic 原生接口或本机 Ollama 等服务。"
         footer={
           <>
             <Button variant="ghost" size="sm" onClick={() => setAddModelOpen(false)}>取消</Button>
             <Button
               variant="primary"
               size="sm"
-              onClick={() => {
-                saveProvider({
-                  id: `prov-${Date.now()}`,
-                  name: newProvName.trim() || '自定义模型',
-                  protocol: 'OpenAI 兼容',
-                  baseUrl: newProvUrl.trim(),
-                  model: newProvModel.trim(),
-                  isDefault: false,
-                  enabled: true,
-                  keyConfigured: Boolean(newProvKey.trim()),
-                  keyMask: newProvKey.trim() ? `••••${newProvKey.trim().slice(-4)}` : undefined,
-                })
-                setNewProvName('')
-                setNewProvKey('')
-                setAddModelOpen(false)
-                pushToast({ tone: 'success', title: '已添加提供商（原型模拟）' })
+              disabled={addingModel}
+              onClick={async () => {
+                setAddingModel(true)
+                try {
+                  await saveProvider({
+                    name: newProvName.trim() || '自定义模型',
+                    protocol: newProvProtocol,
+                    baseUrl: newProvUrl.trim(),
+                    model: newProvModel.trim(),
+                    enabled: true,
+                    apiKey: newProvKey.trim() || undefined,
+                  })
+                  setNewProvName('')
+                  setNewProvKey('')
+                  setAddModelOpen(false)
+                  pushToast({ tone: 'success', title: '已添加自定义提供商' })
+                } catch (err) {
+                  pushToast({ tone: 'danger', title: '添加失败', description: err instanceof Error ? err.message : String(err) })
+                } finally {
+                  setAddingModel(false)
+                }
               }}
             >
-              保存
+              {addingModel ? '保存中…' : '保存'}
             </Button>
           </>
         }
@@ -567,7 +804,24 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
         <div className="space-y-3.5">
           <div>
             <label className="mb-1 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">名称</label>
-            <Input value={newProvName} onChange={(e) => setNewProvName(e.target.value)} placeholder="如：主力 OpenAI" />
+            <Input value={newProvName} onChange={(e) => setNewProvName(e.target.value)} placeholder="如：本机 Ollama" />
+          </div>
+          <div>
+            <label className="mb-1 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">接口协议</label>
+            <select
+              value={newProvProtocol}
+              onChange={(e) => {
+                const next = e.target.value as ModelProvider['protocol']
+                setNewProvProtocol(next)
+                setNewProvUrl(PROTOCOL_DEFAULTS[next].baseUrl)
+                setNewProvModel(PROTOCOL_DEFAULTS[next].model)
+              }}
+              className="h-9 w-full rounded-[10px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-3 text-[13px] text-[var(--xs-text-primary)] outline-none focus:border-[var(--xs-brand)]"
+            >
+              <option value="OpenAI 兼容">OpenAI 兼容</option>
+              <option value="Anthropic 原生">Anthropic 原生</option>
+              <option value="本地服务">本地服务（免密钥，如 Ollama）</option>
+            </select>
           </div>
           <div>
             <label className="mb-1 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">接口地址</label>
@@ -578,8 +832,10 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
             <Input value={newProvModel} onChange={(e) => setNewProvModel(e.target.value)} className="font-mono text-[13px]" />
           </div>
           <div>
-            <label className="mb-1 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">API 密钥（保存后永不回显明文）</label>
-            <Input type="password" value={newProvKey} onChange={(e) => setNewProvKey(e.target.value)} placeholder="sk-..." />
+            <label className="mb-1 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">
+              API 密钥（保存后永不回显明文{newProvProtocol === '本地服务' ? '，可留空' : ''}）
+            </label>
+            <Input type="password" value={newProvKey} onChange={(e) => setNewProvKey(e.target.value)} placeholder={newProvProtocol === '本地服务' ? '本地服务可留空' : 'sk-...'} />
           </div>
         </div>
       </Modal>

@@ -1,0 +1,105 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  BUILTIN_PROVIDER_TEMPLATES,
+  credentialsFile,
+  deleteProvider,
+  ensureBuiltinProviders,
+  getDefaultProviderWithSecret,
+  listProviders,
+  openXuanshuDb,
+  probeProvider,
+  saveProvider,
+  setDefaultProvider,
+} from '../src/index.mjs'
+
+const tempDirs = []
+
+function makeEnv() {
+  const dir = mkdtempSync(join(tmpdir(), 'xuanshu-prov-'))
+  tempDirs.push(dir)
+  const dbHandle = openXuanshuDb({ dbPath: join(dir, 'xuanshu.db') })
+  return { dir, db: dbHandle.db, close: () => dbHandle.close() }
+}
+
+afterEach(() => {
+  for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true })
+})
+
+describe('内置 AI 模型模板（DeepSeek / OpenAI / OpenCode Go）', () => {
+  it('幂等预置 3 个内置模板，且未填密钥时不会被选作可用默认模型', async () => {
+    const env = makeEnv()
+    try {
+      ensureBuiltinProviders(env.db)
+      ensureBuiltinProviders(env.db)
+
+      const list = listProviders(env.db, env.dir)
+      expect(list.map((p) => p.name)).toEqual(['DeepSeek', 'OpenAI', 'OpenCode Go'])
+      expect(list.every((p) => p.builtin && !p.keyConfigured && !p.isDefault)).toBe(true)
+      expect(list.find((p) => p.id === 'builtin-opencode-go')?.baseUrl).toBe(
+        'https://opencode.ai/inference/go/openai/v1',
+      )
+      expect(list.find((p) => p.id === 'builtin-deepseek')?.presetModels).toContain('deepseek-chat')
+      expect(list.find((p) => p.id === 'builtin-openai')?.presetModels).toContain('gpt-4.1')
+      expect(BUILTIN_PROVIDER_TEMPLATES).toHaveLength(3)
+
+      expect(getDefaultProviderWithSecret(env.db, env.dir)).toBeNull()
+      await expect(probeProvider(env.db, env.dir, 'builtin-deepseek')).rejects.toThrow('API 密钥')
+      expect(() => setDefaultProvider(env.db, env.dir, 'builtin-openai')).toThrow('API 密钥')
+    } finally {
+      env.close()
+    }
+  })
+
+  it('向内置模板填入密钥后自动设为默认、隔离落盘且切换模型不丢密钥', () => {
+    const env = makeEnv()
+    try {
+      ensureBuiltinProviders(env.db)
+
+      const updated = saveProvider(env.db, env.dir, {
+        id: 'builtin-opencode-go',
+        apiKey: 'ocg-secret-value-4321',
+      })
+      expect(updated.keyConfigured).toBe(true)
+      expect(updated.isDefault).toBe(true)
+      expect(JSON.stringify(updated)).not.toContain('ocg-secret-value-4321')
+
+      // 切换模型时不传 apiKey，应保留原密钥
+      const switched = saveProvider(env.db, env.dir, {
+        id: 'builtin-opencode-go',
+        model: 'glm-5.3',
+      })
+      expect(switched.model).toBe('glm-5.3')
+      expect(switched.keyConfigured).toBe(true)
+      expect(getDefaultProviderWithSecret(env.db, env.dir)?.apiKey).toBe('ocg-secret-value-4321')
+
+      const rawSecrets = readFileSync(credentialsFile(env.dir), 'utf8')
+      expect(rawSecrets).toContain('ocg-secret-value-4321')
+
+      // 清空密钥后保留模板，但取消可用默认态
+      const cleared = saveProvider(env.db, env.dir, {
+        id: 'builtin-opencode-go',
+        clearKey: true,
+      })
+      expect(cleared.keyConfigured).toBe(false)
+      expect(cleared.isDefault).toBe(false)
+      expect(getDefaultProviderWithSecret(env.db, env.dir)).toBeNull()
+
+      // 内置模板不可删除，自定义提供商可正常删除
+      expect(() => deleteProvider(env.db, env.dir, 'builtin-deepseek')).toThrow('内置模板不可删除')
+      const custom = saveProvider(env.db, env.dir, {
+        name: '本地 Ollama',
+        protocol: '本地服务',
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        model: 'qwen2.5:14b',
+      })
+      expect(custom.isDefault).toBe(true)
+      expect(getDefaultProviderWithSecret(env.db, env.dir)?.id).toBe(custom.id)
+      expect(deleteProvider(env.db, env.dir, custom.id)).toEqual({ removed: true })
+    } finally {
+      env.close()
+    }
+  })
+})

@@ -230,6 +230,10 @@ export interface ModelProvider {
   model: string
   isDefault: boolean
   enabled: boolean
+  builtin?: boolean
+  presetModels?: string[]
+  description?: string
+  keyHint?: string
   keyConfigured: boolean
   keyMask?: string
   lastProbe?: { ok: boolean; latencyMs?: number; detail: string; at: string }

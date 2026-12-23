@@ -18,6 +18,10 @@ import type {
   TouchEntry,
 } from '../types/prototype'
 
+function hasReadyProvider(list: ModelProvider[]) {
+  return list.some((p) => p.enabled && (p.keyConfigured || p.protocol === '本地服务'))
+}
+
 export interface OverlayState {
   mingpanOpen: boolean
   baziWizardOpen: boolean
@@ -189,7 +193,8 @@ export interface PrototypeContextValue {
 
   providers: ModelProvider[]
   setDefaultProvider: (id: string) => Promise<void>
-  saveProvider: (item: Partial<ModelProvider> & { apiKey?: string }) => Promise<void>
+  saveProvider: (item: Partial<ModelProvider> & { apiKey?: string; clearKey?: boolean }) => Promise<void>
+  deleteProvider: (id: string) => Promise<void>
   probeProvider: (id: string) => Promise<{ ok: boolean; detail: string }>
 
   schedules: ScheduleItem[]
@@ -387,8 +392,8 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
         await loadSessionDetail(targetId)
       }
 
-      // 动态反映真实状态：未配置模型时顶部自动提示
-      if ((provRes.providers || []).length === 0) {
+      // 动态反映真实状态：没有已配置密钥的模型时顶部自动提示
+      if (!hasReadyProvider(provRes.providers || [])) {
         setModeState('noModel')
       } else if (baziRes.state !== 'ready') {
         setModeState('coldStart')
@@ -765,14 +770,26 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     await api.setDefaultProvider(id)
     const { providers: next } = await api.listProviders()
     setProviders(next || [])
-    setModeState((prev) => (prev === 'noModel' ? 'normal' : prev))
+    setModeState((prev) => (prev === 'noModel' && hasReadyProvider(next || []) ? 'normal' : prev))
   }, [])
 
-  const saveProvider = useCallback(async (item: Partial<ModelProvider> & { apiKey?: string }) => {
+  const saveProvider = useCallback(async (item: Partial<ModelProvider> & { apiKey?: string; clearKey?: boolean }) => {
     await api.saveProvider(item)
     const { providers: next } = await api.listProviders()
     setProviders(next || [])
-    setModeState((prev) => (prev === 'noModel' && (next || []).length > 0 ? 'normal' : prev))
+    setModeState((prev) => {
+      const ready = hasReadyProvider(next || [])
+      if (prev === 'noModel' && ready) return 'normal'
+      if (!ready) return 'noModel'
+      return prev
+    })
+  }, [])
+
+  const deleteProvider = useCallback(async (id: string) => {
+    await api.deleteProvider(id)
+    const { providers: next } = await api.listProviders()
+    setProviders(next || [])
+    if (!hasReadyProvider(next || [])) setModeState('noModel')
   }, [])
 
   const probeProvider = useCallback(async (id: string) => {
@@ -875,6 +892,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       providers,
       setDefaultProvider,
       saveProvider,
+      deleteProvider,
       probeProvider,
       schedules,
       updateSchedule,
@@ -944,6 +962,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       providers,
       setDefaultProvider,
       saveProvider,
+      deleteProvider,
       probeProvider,
       schedules,
       updateSchedule,

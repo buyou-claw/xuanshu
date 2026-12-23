@@ -10,6 +10,64 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomic } from './atomic.mjs'
 
+export const BUILTIN_PROVIDER_TEMPLATES = Object.freeze([
+  Object.freeze({
+    id: 'builtin-deepseek',
+    name: 'DeepSeek',
+    protocol: 'OpenAI 兼容',
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    presetModels: Object.freeze(['deepseek-chat', 'deepseek-reasoner']),
+    description: '高性价比中文对话与深度推理模型',
+    keyHint: 'sk-...（DeepSeek API Key）',
+  }),
+  Object.freeze({
+    id: 'builtin-openai',
+    name: 'OpenAI',
+    protocol: 'OpenAI 兼容',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4.1',
+    presetModels: Object.freeze(['gpt-4.1', 'gpt-4.1-mini', 'gpt-4o']),
+    description: '官方 OpenAI 接口',
+    keyHint: 'sk-...（OpenAI API Key）',
+  }),
+  Object.freeze({
+    id: 'builtin-opencode-go',
+    name: 'OpenCode Go',
+    protocol: 'OpenAI 兼容',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    model: 'deepseek-v4.1-flash',
+    presetModels: Object.freeze([
+      'deepseek-v4.1-flash',
+      'deepseek-v4-pro',
+      'glm-5.3',
+      'kimi-k3.1-pro',
+      'kimi-k3.2-flash',
+      'minimax-m4',
+      'step-5',
+    ]),
+    description: 'OpenCode Go 订阅网关（OpenAI 兼容对话模型）',
+    keyHint: 'OpenCode Go API Key',
+  }),
+])
+
+const BUILTIN_TEMPLATE_MAP = new Map(BUILTIN_PROVIDER_TEMPLATES.map((t) => [t.id, t]))
+
+export function isProviderReady(provider) {
+  return Boolean(provider && provider.enabled && (provider.keyConfigured || provider.protocol === '本地服务'))
+}
+
+export function ensureBuiltinProviders(db) {
+  const now = new Date().toISOString()
+  const stmt = db.prepare(`
+    INSERT OR IGNORE INTO providers (id, name, kind, base_url, model, is_default, enabled, credential_ref, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, 0, 1, ?, ?, ?)
+  `)
+  for (const tpl of BUILTIN_PROVIDER_TEMPLATES) {
+    stmt.run(tpl.id, tpl.name, tpl.protocol, tpl.baseUrl, tpl.model, tpl.id, now, now)
+  }
+}
+
 export function credentialsDir(dataDir) {
   return join(dataDir, 'credentials')
 }
@@ -42,6 +100,7 @@ export function maskSecret(secret) {
 
 function toPublicProvider(row, secrets) {
   const secret = secrets[row.credential_ref || row.id]
+  const tpl = BUILTIN_TEMPLATE_MAP.get(row.id)
   return {
     id: row.id,
     name: row.name,
@@ -50,6 +109,10 @@ function toPublicProvider(row, secrets) {
     model: row.model,
     isDefault: row.is_default === 1,
     enabled: row.enabled === 1,
+    builtin: Boolean(tpl),
+    presetModels: tpl ? [...tpl.presetModels] : [],
+    description: tpl?.description,
+    keyHint: tpl?.keyHint,
     keyConfigured: Boolean(secret && String(secret).trim() !== ''),
     keyMask: maskSecret(secret),
     lastProbe: row.last_probe_at
@@ -67,48 +130,81 @@ function toPublicProvider(row, secrets) {
 export function listProviders(db, dataDir) {
   const secrets = readSecrets(dataDir)
   const rows = db
-    .prepare('SELECT * FROM providers ORDER BY is_default DESC, created_at ASC')
+    .prepare('SELECT * FROM providers ORDER BY is_default DESC, rowid ASC')
     .all()
   return rows.map((row) => toPublicProvider(row, secrets))
 }
 
 export function getDefaultProviderWithSecret(db, dataDir, preferredId) {
   const secrets = readSecrets(dataDir)
-  let row = null
   if (preferredId) {
-    row = db.prepare('SELECT * FROM providers WHERE id = ? AND enabled = 1').get(preferredId)
+    const row = db.prepare('SELECT * FROM providers WHERE id = ? AND enabled = 1').get(preferredId)
+    if (!row) return null
+    return {
+      ...toPublicProvider(row, secrets),
+      apiKey: secrets[row.credential_ref || row.id] || '',
+    }
   }
-  if (!row) {
-    row = db.prepare('SELECT * FROM providers WHERE is_default = 1 AND enabled = 1 LIMIT 1').get()
+  const rows = db.prepare('SELECT * FROM providers WHERE enabled = 1 ORDER BY is_default DESC, rowid ASC').all()
+  for (const row of rows) {
+    const pub = toPublicProvider(row, secrets)
+    if (isProviderReady(pub)) {
+      return {
+        ...pub,
+        apiKey: secrets[row.credential_ref || row.id] || '',
+      }
+    }
   }
-  if (!row) {
-    row = db.prepare('SELECT * FROM providers WHERE enabled = 1 ORDER BY created_at ASC LIMIT 1').get()
-  }
-  if (!row) return null
-  return {
-    ...toPublicProvider(row, secrets),
-    apiKey: secrets[row.credential_ref || row.id] || '',
-  }
+  return null
 }
 
 export function saveProvider(db, dataDir, input) {
   if (!input || typeof input !== 'object') throw new Error('提供商配置无效')
-  const name = String(input.name ?? '').trim()
-  const protocol = String(input.protocol ?? 'OpenAI 兼容').trim()
-  const baseUrl = String(input.baseUrl ?? '').trim().replace(/\/+$/, '')
-  const model = String(input.model ?? '').trim()
+  const existing = input.id ? db.prepare('SELECT * FROM providers WHERE id = ?').get(input.id) : null
+  const name = String(input.name ?? existing?.name ?? '').trim()
+  const protocol = String(input.protocol ?? existing?.kind ?? 'OpenAI 兼容').trim()
+  const baseUrl = String(input.baseUrl ?? existing?.base_url ?? '').trim().replace(/\/+$/, '')
+  const model = String(input.model ?? existing?.model ?? '').trim()
   if (!name || !baseUrl || !model) {
     throw new Error('请填写名称、接口地址与模型名')
   }
 
   const now = new Date().toISOString()
-  const existing = input.id ? db.prepare('SELECT * FROM providers WHERE id = ?').get(input.id) : null
   const id = existing ? existing.id : (input.id || `prov-${randomUUID().slice(0, 8)}`)
   const credRef = existing?.credential_ref || id
+  const enabled = input.enabled !== undefined ? (input.enabled ? 1 : 0) : (existing?.enabled ?? 1)
 
-  const enabled = input.enabled !== false ? 1 : 0
-  const hasAny = db.prepare('SELECT COUNT(*) AS c FROM providers').get().c > 0
-  const isDefault = input.isDefault === true || (!existing && !hasAny) ? 1 : (existing?.is_default ?? 0)
+  const secrets = readSecrets(dataDir)
+  let secretsChanged = false
+  if (input.clearKey === true) {
+    if (credRef in secrets) {
+      delete secrets[credRef]
+      secretsChanged = true
+    }
+  } else if (typeof input.apiKey === 'string' && input.apiKey.trim() !== '') {
+    secrets[credRef] = input.apiKey.trim()
+    secretsChanged = true
+  }
+  if (secretsChanged) writeSecrets(dataDir, secrets)
+
+  const hasSecret = Boolean(secrets[credRef] && String(secrets[credRef]).trim() !== '')
+  const willBeReady = enabled === 1 && (hasSecret || protocol === '本地服务')
+
+  const otherReadyDefault = db
+    .prepare('SELECT * FROM providers WHERE is_default = 1 AND enabled = 1 AND id != ? LIMIT 1')
+    .get(id)
+  const hasReadyDefault = otherReadyDefault
+    ? isProviderReady(toPublicProvider(otherReadyDefault, secrets))
+    : false
+
+  let isDefault = existing?.is_default ?? 0
+  if (input.isDefault === true) {
+    isDefault = 1
+  } else if (input.clearKey === true && !willBeReady) {
+    isDefault = 0
+  } else if (willBeReady && !hasReadyDefault) {
+    isDefault = 1
+  }
 
   if (isDefault === 1) {
     db.prepare('UPDATE providers SET is_default = 0').run()
@@ -127,19 +223,17 @@ export function saveProvider(db, dataDir, input) {
     `).run(id, name, protocol, baseUrl, model, isDefault, enabled, credRef, now, now)
   }
 
-  if (typeof input.apiKey === 'string' && input.apiKey.trim() !== '') {
-    const secrets = readSecrets(dataDir)
-    secrets[credRef] = input.apiKey.trim()
-    writeSecrets(dataDir, secrets)
-  }
-
   const row = db.prepare('SELECT * FROM providers WHERE id = ?').get(id)
-  return toPublicProvider(row, readSecrets(dataDir))
+  return toPublicProvider(row, secrets)
 }
 
 export function setDefaultProvider(db, dataDir, id) {
   const existing = db.prepare('SELECT * FROM providers WHERE id = ?').get(id)
   if (!existing) throw new Error('未找到指定的模型提供商')
+  const pub = toPublicProvider(existing, readSecrets(dataDir))
+  if (!pub.keyConfigured && pub.protocol !== '本地服务') {
+    throw new Error('请先填写 API 密钥后再设为默认模型')
+  }
   db.prepare('UPDATE providers SET is_default = 0').run()
   db.prepare('UPDATE providers SET is_default = 1, enabled = 1, updated_at = ? WHERE id = ?').run(
     new Date().toISOString(),
@@ -149,6 +243,9 @@ export function setDefaultProvider(db, dataDir, id) {
 }
 
 export function deleteProvider(db, dataDir, id) {
+  if (BUILTIN_TEMPLATE_MAP.has(id)) {
+    throw new Error('内置模板不可删除，如需停用可清空密钥或关闭启用')
+  }
   const existing = db.prepare('SELECT * FROM providers WHERE id = ?').get(id)
   if (!existing) return { removed: false }
   db.prepare('DELETE FROM providers WHERE id = ?').run(id)
@@ -156,7 +253,8 @@ export function deleteProvider(db, dataDir, id) {
   delete secrets[existing.credential_ref || id]
   writeSecrets(dataDir, secrets)
   if (existing.is_default === 1) {
-    const next = db.prepare('SELECT id FROM providers WHERE enabled = 1 ORDER BY created_at ASC LIMIT 1').get()
+    const next = db.prepare('SELECT * FROM providers WHERE enabled = 1 ORDER BY rowid ASC').all()
+      .find((row) => isProviderReady(toPublicProvider(row, secrets)))
     if (next) db.prepare('UPDATE providers SET is_default = 1 WHERE id = ?').run(next.id)
   }
   return { removed: true }
@@ -297,6 +395,9 @@ export async function callProviderChat({
 export async function probeProvider(db, dataDir, id, { timeoutMs = 12_000 } = {}) {
   const provider = getDefaultProviderWithSecret(db, dataDir, id)
   if (!provider) throw new Error('未找到或未启用该模型提供商')
+  if (!provider.keyConfigured && provider.protocol !== '本地服务') {
+    throw new Error('请先填写 API 密钥后再探测')
+  }
   const startedAt = Date.now()
   let ok = false
   let detail = ''
