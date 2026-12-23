@@ -78,6 +78,7 @@ export async function runBestOfRound({
         stream: false,
         signal,
         timeoutMs: 25_000,
+        sessionId: `${sessionId}-lane-${idx}`,
       })
       const durationMs = Date.now() - started
       db.prepare('UPDATE bestof_candidates SET content = ?, status = ?, duration_ms = ? WHERE id = ?').run(
@@ -119,6 +120,7 @@ export async function runBestOfRound({
       prompt: judgePrompt,
       validate: (obj) => typeof obj?.recommendedId === 'string' && valid.some((v) => v.id === obj.recommendedId),
       timeoutMs: 15_000,
+      sessionId: `${sessionId}-judge`,
     })
     if (judged.ok) {
       judgeMode = 'structured'

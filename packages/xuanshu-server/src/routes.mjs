@@ -234,6 +234,7 @@ export function createApiRouter({ db, dataDir, horosaPort }) {
               stream: false,
               timeoutMs: 12_000,
               maxTokens: 160,
+              sessionId: 'xuanshu-pu-summary',
             })
             if (resChat.text.trim()) candidate = resChat.text.trim()
           } catch { /* 回落确定性摘录 */ }
@@ -368,6 +369,7 @@ export function createApiRouter({ db, dataDir, horosaPort }) {
             messages: history,
             stream: true,
             signal: ctrl.signal,
+            sessionId,
             onDelta: (chunk) => {
               fullText += chunk
               sendEvent('delta', { text: chunk })

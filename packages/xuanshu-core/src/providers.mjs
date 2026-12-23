@@ -269,16 +269,35 @@ function endpointForChat(provider) {
     : `${provider.baseUrl}/chat/completions`
 }
 
-function buildHeaders(provider) {
+function isOpenCodeGoEndpoint(provider) {
+  if (!provider) return false
+  if (provider.id === 'builtin-opencode-go') return true
+  try {
+    const parsed = new URL(provider.baseUrl)
+    return parsed.hostname === 'opencode.ai' && parsed.pathname.includes('/go')
+  } catch {
+    return false
+  }
+}
+
+function buildHeaders(provider, sessionId) {
+  const extra = isOpenCodeGoEndpoint(provider)
+    ? {
+        'x-opencode-session': sessionId || `xuanshu-${randomUUID()}`,
+        'user-agent': 'xuanshu-app/2.0',
+      }
+    : {}
   if (provider.protocol === 'Anthropic 原生') {
     return {
       'content-type': 'application/json',
       'anthropic-version': '2023-06-01',
+      ...extra,
       ...(provider.apiKey ? { 'x-api-key': provider.apiKey } : {}),
     }
   }
   return {
     'content-type': 'application/json',
+    ...extra,
     ...(provider.apiKey ? { authorization: `Bearer ${provider.apiKey}` } : {}),
   }
 }
@@ -296,6 +315,7 @@ export async function callProviderChat({
   timeoutMs = 30_000,
   jsonMode = false,
   maxTokens = 2048,
+  sessionId,
 }) {
   if (!provider) throw new Error('尚未配置可用的 AI 模型')
   const controller = new AbortController()
@@ -330,7 +350,7 @@ export async function callProviderChat({
 
     const res = await fetch(url, {
       method: 'POST',
-      headers: buildHeaders(provider),
+      headers: buildHeaders(provider, sessionId),
       body: JSON.stringify(body),
       signal: controller.signal,
     })
@@ -408,6 +428,7 @@ export async function probeProvider(db, dataDir, id, { timeoutMs = 12_000 } = {}
       stream: false,
       timeoutMs,
       maxTokens: 16,
+      sessionId: `xuanshu-probe-${provider.id}`,
     })
     const latencyMs = Date.now() - startedAt
     ok = true
@@ -434,7 +455,14 @@ export async function probeProvider(db, dataDir, id, { timeoutMs = 12_000 } = {}
 /**
  * 结构化 JSON 输出尝试，失败时优雅降级返回 fallback。
  */
-export async function completeJsonOrFallback({ provider, systemPrompt, prompt, validate, timeoutMs = 20_000 }) {
+export async function completeJsonOrFallback({
+  provider,
+  systemPrompt,
+  prompt,
+  validate,
+  timeoutMs = 20_000,
+  sessionId,
+}) {
   try {
     const res = await callProviderChat({
       provider,
@@ -443,6 +471,7 @@ export async function completeJsonOrFallback({ provider, systemPrompt, prompt, v
       jsonMode: provider?.protocol !== 'Anthropic 原生',
       stream: false,
       timeoutMs,
+      sessionId,
     })
     const trimmed = res.text.trim()
     const match = trimmed.match(/\{[\s\S]*\}/)

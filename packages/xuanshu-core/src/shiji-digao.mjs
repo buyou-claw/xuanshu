@@ -258,6 +258,7 @@ export async function refreshDigao({ db, dataDir, puStore, recipeList = [], useA
           stream: false,
           timeoutMs: 12_000,
           maxTokens: 200,
+          sessionId: `digao-${updatedAt.slice(0, 10)}`,
         })
         if (res.text.trim()) {
           segments.unshift({

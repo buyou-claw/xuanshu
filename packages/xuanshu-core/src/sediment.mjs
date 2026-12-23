@@ -29,6 +29,7 @@ export async function planSediment({ db, dataDir, puStore, sessionId, targetSlug
         stream: false,
         timeoutMs: 15_000,
         maxTokens: 400,
+        sessionId: `sediment-${sessionId}`,
       })
       if (res.text.trim()) {
         addition = `## 问事沉淀（${new Date().toISOString().slice(0, 10)}）\n\n${res.text.trim()}`

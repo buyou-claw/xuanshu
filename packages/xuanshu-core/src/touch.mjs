@@ -162,6 +162,7 @@ export async function generateTouchEntry({ db, dataDir, kind, targetDate, isCatc
             stream: false,
             timeoutMs: 12_000,
             maxTokens: 160,
+            sessionId: `touch-${kind}-${targetDate}`,
           })
           aiNote = res.text.trim()
           aiStatus = aiNote ? 'ok' : 'failed'

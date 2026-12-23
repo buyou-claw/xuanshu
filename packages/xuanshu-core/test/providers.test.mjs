@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   BUILTIN_PROVIDER_TEMPLATES,
+  callProviderChat,
   credentialsFile,
   deleteProvider,
   ensureBuiltinProviders,
@@ -100,6 +101,47 @@ describe('内置 AI 模型模板（DeepSeek / OpenAI / OpenCode Go）', () => {
       expect(deleteProvider(env.db, env.dir, custom.id)).toEqual({ removed: true })
     } finally {
       env.close()
+    }
+  })
+
+  it('向 OpenCode Go 发请求时附带 x-opencode-session 与 User-Agent，其他提供商不附带', async () => {
+    const captured = []
+    const origFetch = globalThis.fetch
+    globalThis.fetch = async (url, init) => {
+      captured.push({ url: String(url), headers: init?.headers || {} })
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    try {
+      await callProviderChat({
+        provider: {
+          id: 'builtin-opencode-go',
+          protocol: 'OpenAI 兼容',
+          baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+          model: 'deepseek-v4.1-flash',
+          apiKey: 'oc_sk_dummy',
+        },
+        messages: [{ role: 'user', content: 'hi' }],
+        sessionId: 'sess-abc-123',
+      })
+      await callProviderChat({
+        provider: {
+          id: 'builtin-deepseek',
+          protocol: 'OpenAI 兼容',
+          baseUrl: 'https://api.deepseek.com/v1',
+          model: 'deepseek-chat',
+          apiKey: 'sk-dummy',
+        },
+        messages: [{ role: 'user', content: 'hi' }],
+        sessionId: 'sess-abc-123',
+      })
+      expect(captured[0].headers['x-opencode-session']).toBe('sess-abc-123')
+      expect(captured[0].headers['user-agent']).toBe('xuanshu-app/2.0')
+      expect(captured[1].headers['x-opencode-session']).toBeUndefined()
+    } finally {
+      globalThis.fetch = origFetch
     }
   })
 })
