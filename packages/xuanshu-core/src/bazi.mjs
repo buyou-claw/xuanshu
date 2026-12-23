@@ -117,6 +117,32 @@ function extractTrueSolarFromText(text) {
   return match ? `${match[1]} ${match[2]}` : null
 }
 
+function parseExportTablePillars(exportText) {
+  if (typeof exportText !== 'string' || !exportText) return null
+  const rows = {}
+  for (const line of exportText.split(/\r?\n/)) {
+    const m = /^\|\s*(年柱|月柱|日柱|时柱)\s*\|\s*([甲乙丙丁戊己庚辛壬癸][子丑寅卯辰巳午未申酉戌亥])\s*\|\s*([^|]*)\|\s*([^|]*)\|\s*([^|]*)/.exec(line.trim())
+    if (!m) continue
+    const slot = { 年柱: 'year', 月柱: 'month', 日柱: 'day', 时柱: 'hour' }[m[1]]
+    rows[slot] = {
+      ganzi: m[2].trim(),
+      hiddenStems: m[3].trim(),
+      tenGod: m[4].trim(),
+      nayin: m[5].trim(),
+    }
+  }
+  if (!rows.year || !rows.month || !rows.day || !rows.hour) return null
+  return {
+    pillars: { year: rows.year.ganzi, month: rows.month.ganzi, day: rows.day.ganzi, hour: rows.hour.ganzi },
+    pillarMeta: {
+      year: { tenGod: rows.year.tenGod, hiddenStems: rows.year.hiddenStems, nayin: rows.year.nayin },
+      month: { tenGod: rows.month.tenGod, hiddenStems: rows.month.hiddenStems, nayin: rows.month.nayin },
+      day: { tenGod: rows.day.tenGod, hiddenStems: rows.day.hiddenStems, nayin: rows.day.nayin },
+      hour: { tenGod: rows.hour.tenGod, hiddenStems: rows.hour.hiddenStems, nayin: rows.hour.nayin },
+    },
+  }
+}
+
 export function parseHorosaBaziEnvelope(envelope) {
   if (!envelope || typeof envelope !== 'object') {
     return { ok: false, phase: 'invalid', message: '底座未返回有效的排盘结果。' }
@@ -136,6 +162,31 @@ export function parseHorosaBaziEnvelope(envelope) {
       message: envelope.error?.message || '玄学底座返回了排盘错误。',
     }
   }
+
+  const exportText =
+    typeof envelope.data?.export_snapshot?.export_text === 'string'
+      ? envelope.data.export_snapshot.export_text
+      : (typeof envelope.data?.snapshot_text === 'string' ? envelope.data.snapshot_text : '')
+
+  // v0.57.0+ 默认返回 export_snapshot.export_text（含四柱、藏干、十神、纳音、格局）
+  const fromExport = parseExportTablePillars(exportText)
+  if (fromExport) {
+    const patternMatch = /^格局[：:]\s*([^\n（(]+)/m.exec(exportText)
+    const dmMatch = /^(日主[^\n]+)/m.exec(exportText)
+    return {
+      ok: true,
+      phase: 'ok',
+      version: envelope.version || null,
+      pillars: fromExport.pillars,
+      pillarMeta: fromExport.pillarMeta,
+      pattern: patternMatch ? patternMatch[1].trim() : undefined,
+      dayMasterDesc: dmMatch ? dmMatch[1].trim() : undefined,
+      trueSolar: extractTrueSolarFromText(exportText),
+      snapshotText: exportText || undefined,
+    }
+  }
+
+  // 兼容 v0.40.1 旧结构 data.bazi.fourColumns
   const fc = envelope.data?.bazi?.fourColumns
   const year = pillarGanzi(fc?.year ?? envelope.data?.bazi?.year)
   const month = pillarGanzi(fc?.month ?? envelope.data?.bazi?.month)
@@ -160,8 +211,8 @@ export function parseHorosaBaziEnvelope(envelope) {
       day: extractMeta(fc?.day),
       hour: extractMeta(fc?.time ?? fc?.hour),
     },
-    trueSolar: extractTrueSolarFromText(envelope.data?.snapshot_text),
-    snapshotText: typeof envelope.data?.snapshot_text === 'string' ? envelope.data.snapshot_text : undefined,
+    trueSolar: extractTrueSolarFromText(exportText),
+    snapshotText: exportText || undefined,
   }
 }
 
@@ -216,11 +267,11 @@ export async function castOrSaveBazi(dataDir, input, { horosaPort, autoStart = f
     throw new Error('请填写正确的出生日期（YYYY-MM-DD）与时间（HH:mm）')
   }
 
-  let probe = await checkHorosaEndpoint({ port: horosaPort })
+  let probe = await checkHorosaEndpoint({ port: horosaPort, dataDir })
   if (probe.verdict === 'free' && autoStart) {
     const started = await startHorosaServe({ dataDir, port: horosaPort })
     if (started.ok) {
-      probe = await checkHorosaEndpoint({ port: horosaPort })
+      probe = await checkHorosaEndpoint({ port: horosaPort, dataDir })
     } else {
       probe = { ...probe, detail: started.detail }
     }
@@ -232,7 +283,7 @@ export async function castOrSaveBazi(dataDir, input, { horosaPort, autoStart = f
     if (!args.lat || !args.lon) {
       throw new Error('缺少有效的经纬度坐标，无法按真太阳时出盘。')
     }
-    const called = await callHorosaMcpTool({ name: HOROSA_BAZI_TOOL, port: horosaPort, args })
+    const called = await callHorosaMcpTool({ name: HOROSA_BAZI_TOOL, port: horosaPort, args, dataDir })
     if (called.ok && called.envelope) {
       const parsed = parseHorosaBaziEnvelope(called.envelope)
       if (parsed.phase === 'gate') {
@@ -245,6 +296,8 @@ export async function castOrSaveBazi(dataDir, input, { horosaPort, autoStart = f
           birth: { date, time: time.slice(0, 5), gender, place, longitude, latitude, zone, timeAlg },
           pillars: parsed.pillars,
           pillarMeta: parsed.pillarMeta,
+          pattern: parsed.pattern,
+          dayMasterDesc: parsed.dayMasterDesc,
           basis: {
             clock: time.slice(0, 5),
             trueSolar: parsed.trueSolar || undefined,

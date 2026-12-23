@@ -167,7 +167,7 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
 
       // ─── T03: 玄学底座与八字 ───
       if (pathname === '/api/horosa/status' && method === 'GET') {
-        return sendJson(res, 200, await checkHorosaEndpoint({ port: horosaPort }))
+        return sendJson(res, 200, await checkHorosaEndpoint({ port: horosaPort, dataDir }))
       }
       if (pathname === '/api/horosa/start' && method === 'POST') {
         return sendJson(res, 200, await startHorosaServe({ dataDir, port: horosaPort }))

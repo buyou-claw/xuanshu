@@ -138,9 +138,9 @@ export async function generateTouchEntry({ db, dataDir, kind, targetDate, isCatc
       yi: ['梳理账目', '书面沟通', '复核旧案'],
       ji: ['仓促承诺', '情绪化拍板'],
     }
-    const probe = await checkHorosaEndpoint()
+    const probe = await checkHorosaEndpoint({ dataDir })
     if (probe.verdict === 'horosa-ready') {
-      const hl = await callHorosaMcpTool({ name: HOROSA_HUANGLI_TOOL, args: { date: targetDate } })
+      const hl = await callHorosaMcpTool({ name: HOROSA_HUANGLI_TOOL, args: { date: targetDate }, dataDir })
       if (hl.ok && hl.envelope?.ok && hl.envelope?.data) {
         const d = hl.envelope.data
         skeleton = {

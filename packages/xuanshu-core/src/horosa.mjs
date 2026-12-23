@@ -9,11 +9,13 @@
  *   - 日志落 fd，避免断开管道导致 Python logging 崩溃。
  */
 import { spawn, spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { writeFileAtomic } from './atomic.mjs'
 import { HOROSA_PORT } from './constants.mjs'
 
 export const HOROSA_TARGET_VERSION = 'v0.57.0'
@@ -24,6 +26,46 @@ export const HOROSA_HUANGLI_TOOL = 'horosa_cn_huangli'
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
 const MANAGED_SERVES = new Map()
+const PORT_TOKENS = new Map()
+
+function tokenFilePath(dataDir) {
+  return dataDir ? join(dataDir, 'credentials', 'horosa-mcp.token') : null
+}
+
+function readLoopbackToken({ dataDir, port } = {}) {
+  const numericPort = Number(port ?? HOROSA_PORT)
+  if (PORT_TOKENS.has(numericPort)) return PORT_TOKENS.get(numericPort)
+  const file = tokenFilePath(dataDir)
+  if (file && existsSync(file)) {
+    try {
+      const tok = readFileSync(file, 'utf8').trim()
+      if (tok) {
+        PORT_TOKENS.set(numericPort, tok)
+        return tok
+      }
+    } catch { /* ignore */ }
+  }
+  return null
+}
+
+function ensureLoopbackToken({ dataDir, port } = {}) {
+  const existing = readLoopbackToken({ dataDir, port })
+  if (existing) return existing
+  const tok = randomBytes(24).toString('base64url')
+  const numericPort = Number(port ?? HOROSA_PORT)
+  PORT_TOKENS.set(numericPort, tok)
+  const file = tokenFilePath(dataDir)
+  if (file) {
+    try {
+      writeFileAtomic(file, `${tok}\n`, { mode: 0o600 })
+    } catch { /* ignore */ }
+  }
+  return tok
+}
+
+function authHeader(token) {
+  return token ? { authorization: `Bearer ${token}` } : {}
+}
 
 export function isLoopbackHost(host) {
   return LOOPBACK_HOSTS.has(String(host ?? '').trim().toLowerCase())
@@ -151,11 +193,18 @@ function isPortListening(host, port, timeoutMs = 600) {
   })
 }
 
-function probeHttp(host, port, path, timeoutMs = 1500) {
+function probeHttp(host, port, path, timeoutMs = 1500, token = null) {
   return new Promise((resolve) => {
     let settled = false
     const req = http.request(
-      { host, port, path, method: 'GET', agent: false, headers: { accept: 'application/json, text/event-stream' } },
+      {
+        host,
+        port,
+        path,
+        method: 'GET',
+        agent: false,
+        headers: { accept: 'application/json, text/event-stream', ...authHeader(token) },
+      },
       (res) => {
         let body = ''
         res.setEncoding('utf8')
@@ -179,8 +228,9 @@ function probeHttp(host, port, path, timeoutMs = 1500) {
   })
 }
 
-export async function checkHorosaEndpoint({ host = '127.0.0.1', port = HOROSA_PORT, path = HOROSA_MCP_PATH } = {}) {
+export async function checkHorosaEndpoint({ host = '127.0.0.1', port = HOROSA_PORT, path = HOROSA_MCP_PATH, dataDir } = {}) {
   const url = `http://${host}:${port}${path}`
+  const token = readLoopbackToken({ dataDir, port })
   const local = discoverLocalHorosaInstall()
   const installed = {
     ready: local.ok,
@@ -202,7 +252,7 @@ export async function checkHorosaEndpoint({ host = '127.0.0.1', port = HOROSA_PO
       detail: `拒绝非回环地址（${host}），玄学底座仅允许本机回环访问。`,
     }
   }
-  const resp = await probeHttp(host, port, path)
+  const resp = await probeHttp(host, port, path, 1500, token)
   if (resp.error) {
     if (resp.error === 'ECONNREFUSED') {
       return {
@@ -253,13 +303,17 @@ export async function checkHorosaEndpoint({ host = '127.0.0.1', port = HOROSA_PO
   }
 }
 
-async function mcpHandshake(url, timeoutMs = 4000) {
+async function mcpHandshake(url, timeoutMs = 4000, token = null) {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        ...authHeader(token),
+      },
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 1,
@@ -298,7 +352,7 @@ export async function startHorosaServe({
       return { ok: false, started: false, verdict: 'probe-failed', detail: '仅允许本机回环启动底座。' }
     }
 
-    const first = await checkHorosaEndpoint({ host, port })
+    const first = await checkHorosaEndpoint({ host, port, dataDir })
     if (first.verdict === 'horosa-ready') {
       return { ok: true, started: false, verdict: 'horosa-ready', url, installed: first.installed, detail: '玄学底座已在运行，直接复用。' }
     }
@@ -319,6 +373,8 @@ export async function startHorosaServe({
       logFd = openSync(logFile, 'a')
     } catch { /* ignore */ }
 
+    // v0.57.0+ 默认开启 HTTP 鉴权：通过环境变量注入每实例随机令牌（不落命令行、进凭据隔离区排除备份）
+    const token = ensureLoopbackToken({ dataDir, port })
     const args = ['--from', local.wheel, 'horosa-skill', 'serve', '--host', '127.0.0.1', '--port', String(port)]
     const childEnv = {
       ...process.env,
@@ -326,6 +382,7 @@ export async function startHorosaServe({
       HOROSA_SKILL_DATA_DIR: horosaDataDir,
       HOROSA_SKILL_HOST: '127.0.0.1',
       HOROSA_SKILL_PORT: String(port),
+      HOROSA_MCP_TOKEN: token,
     }
 
     let child
@@ -361,8 +418,8 @@ export async function startHorosaServe({
           detail: `底座进程提前退出（code=${exited.code ?? '-'}），请查看日志 ${logFile}`,
         }
       }
-      const probe = await checkHorosaEndpoint({ host, port })
-      if (probe.verdict === 'horosa-ready' && (await mcpHandshake(url))) {
+      const probe = await checkHorosaEndpoint({ host, port, dataDir })
+      if (probe.verdict === 'horosa-ready' && (await mcpHandshake(url, 4000, token))) {
         return {
           ok: true,
           started: true,
@@ -418,15 +475,20 @@ function parseSseOrJson(text) {
   try { return JSON.parse(text) } catch { return null }
 }
 
-export async function callHorosaMcpTool({ name, args = {}, host = '127.0.0.1', port = HOROSA_PORT, path = HOROSA_MCP_PATH, timeoutMs = 45_000 }) {
+export async function callHorosaMcpTool({ name, args = {}, host = '127.0.0.1', port = HOROSA_PORT, path = HOROSA_MCP_PATH, timeoutMs = 45_000, dataDir }) {
   if (!isLoopbackHost(host)) return { ok: false, error: 'NON_LOOPBACK_FORBIDDEN', detail: '仅允许本机回环调用。' }
   const url = `http://${host}:${port}${path}`
+  const token = readLoopbackToken({ dataDir, port })
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
     const initRes = await fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        ...authHeader(token),
+      },
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 1,
@@ -442,7 +504,7 @@ export async function callHorosaMcpTool({ name, args = {}, host = '127.0.0.1', p
 
     await fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'mcp-session-id': sessionId },
+      headers: { 'content-type': 'application/json', 'mcp-session-id': sessionId, ...authHeader(token) },
       body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }),
       signal: ctrl.signal,
     }).catch(() => {})
@@ -453,6 +515,7 @@ export async function callHorosaMcpTool({ name, args = {}, host = '127.0.0.1', p
         'content-type': 'application/json',
         accept: 'application/json, text/event-stream',
         'mcp-session-id': sessionId,
+        ...authHeader(token),
       },
       body: JSON.stringify({
         jsonrpc: '2.0',

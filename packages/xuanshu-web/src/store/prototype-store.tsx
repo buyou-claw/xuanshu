@@ -102,6 +102,19 @@ function mapBaziFromApi(res: any): BaziSnapshot {
       nayin: m?.nayin || '',
     }
   }
+  let clockDeltaMinutes = 0
+  if (s.birth?.time && s.basis?.trueSolar) {
+    const cm = /^(\d{2}):(\d{2})/.exec(String(s.birth.time))
+    const sm = /(\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(s.basis.trueSolar))
+    if (cm && sm) {
+      const clockMin = Number(cm[1]) * 60 + Number(cm[2])
+      const solarMin = Number(sm[1]) * 60 + Number(sm[2]) + Number(sm[3] || 0) / 60
+      let diff = Math.round(solarMin - clockMin)
+      if (diff > 720) diff -= 1440
+      if (diff < -720) diff += 1440
+      clockDeltaMinutes = diff
+    }
+  }
   return {
     established,
     pillarsReady,
@@ -118,14 +131,14 @@ function mapBaziFromApi(res: any): BaziSnapshot {
     dstApplied: false,
     timeAlg: s.basis?.timeAlgLabel || '真太阳时（经度 + 均时差校正）',
     trueSolarTime: s.basis?.trueSolar || '尚未计算',
-    clockDeltaMinutes: 0,
+    clockDeltaMinutes,
     dayMaster: pillarsReady ? `${p.day[0]}（日柱 ${p.day}）` : '待出盘',
     dayMasterDesc: pillarsReady
-      ? `四柱已由玄学底座${s.horosa?.version ? ` v${s.horosa.version}` : ''}计算并落盘保存（只读）。`
+      ? (s.dayMasterDesc || `四柱已由玄学底座${s.horosa?.version ? ` v${s.horosa.version}` : ''}计算并落盘保存（只读）。`)
       : (s.horosa?.note
           ? `出生信息已保存，但尚未完成出盘：${s.horosa.note}`
           : '出生信息已保存；点击「立即出盘」即可自动启动玄学底座并算出四柱与真太阳时。'),
-    pattern: pillarsReady ? '玄学底座已出盘' : '待启动底座出盘',
+    pattern: pillarsReady ? (s.pattern || '玄学底座已出盘') : '待启动底座出盘',
     currentDayun: s.birth?.place || s.birth?.zone || '—',
     currentLiunian: s.basis?.trueSolar ? `真太阳时 ${s.basis.trueSolar}` : `钟表时 ${s.birth?.time || ''}`,
     updatedAt: (s.generatedAt || '').slice(0, 16).replace('T', ' '),

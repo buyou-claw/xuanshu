@@ -55,6 +55,39 @@ describe('xuanshu-core · 八字排盘契约转换与信封解析', () => {
     expect(parsed.trueSolar).toBe('1994-05-18 09:44:22')
   })
 
+  it('从 v0.57.0 export_snapshot.export_text 解析四柱、藏干、十神、纳音、格局与真太阳时', () => {
+    const parsed = parseHorosaBaziEnvelope({
+      ok: true,
+      tool: 'bazi_birth',
+      version: '0.57.0',
+      data: {
+        export_snapshot: {
+          export_text: [
+            '钟表时间：1994-05-18 09:40:00　真太阳时：1994-05-18 09:44:13',
+            '| 柱 | 干支 | 藏干 | 十神 | 纳音 | 纳音长生 | 星运 | 自坐 | 空亡 |',
+            '| 年柱 | 甲戌 | 戊才、辛官、丁伤 | 比·才 | 山头火 | 墓 | 养 | 养 | 申酉 |',
+            '| 月柱 | 己巳 | 丙食、庚杀、戊才 | 财·食 | 大林木 | 病 | 病 | 临官 | 戌亥 |',
+            '| 日柱 | 甲辰 | 戊才、乙劫、癸印 | 日元·才 | 覆灯火 | 冠带 | 衰 | 衰 | 寅卯 |',
+            '| 时柱 | 己巳 | 丙食、庚杀、戊才 | 财·食 | 大林木 | 病 | 病 | 临官 | 戌亥 |',
+            '日主木：身弱（同党印比 23.1% · 异党 76.9%）',
+            '格局：食神格（月令食·本气暗藏）',
+          ].join('\n'),
+        },
+      },
+    })
+    expect(parsed.ok).toBe(true)
+    expect(parsed.version).toBe('0.57.0')
+    expect(parsed.pillars).toEqual({ year: '甲戌', month: '己巳', day: '甲辰', hour: '己巳' })
+    expect(parsed.pillarMeta.year).toEqual({
+      hiddenStems: '戊才、辛官、丁伤',
+      tenGod: '比·才',
+      nayin: '山头火',
+    })
+    expect(parsed.pattern).toBe('食神格')
+    expect(parsed.dayMasterDesc).toContain('身弱')
+    expect(parsed.trueSolar).toBe('1994-05-18 09:44:13')
+  })
+
   it('识别澄清闸拦截，不误报成有效四柱', () => {
     const gated = parseHorosaBaziEnvelope({
       ok: false,
