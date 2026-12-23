@@ -47,6 +47,8 @@ importers:
 
   packages/xuanshu-core: {}
 
+  packages/xuanshu-desktop: {}
+
   packages/xuanshu-host:
     dependencies:
       tz-lookup:
