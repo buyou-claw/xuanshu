@@ -77,7 +77,8 @@ export async function runBestOfRound({
         messages: [{ role: 'user', content: prompt }],
         stream: false,
         signal,
-        timeoutMs: 25_000,
+        timeoutMs: 60_000,
+        maxTokens: 4096,
         sessionId: `${sessionId}-lane-${idx}`,
       })
       const durationMs = Date.now() - started
@@ -129,7 +130,7 @@ export async function runBestOfRound({
       systemPrompt: '你是合参判官（不携带挂载上下文）。只输出 JSON：{"recommendedId":"候选id","reason":"一句推荐理由"}。',
       prompt: judgePrompt,
       validate: (obj) => typeof obj?.recommendedId === 'string' && valid.some((v) => v.id === obj.recommendedId),
-      timeoutMs: 15_000,
+      timeoutMs: 45_000,
       sessionId: `${sessionId}-judge`,
       signal,
     })

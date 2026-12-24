@@ -691,6 +691,22 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
                 ),
               )
             },
+            onReasoning: (info) => {
+              setSessions((prev) =>
+                prev.map((s) =>
+                  s.id !== sessionId
+                    ? s
+                    : {
+                        ...s,
+                        messages: s.messages.map((m) =>
+                          m.id === tempAsstId && !m.content
+                            ? { ...m, createdAt: '正在思考…', reasoningChars: info?.chars ?? m.reasoningChars ?? 0 }
+                            : m,
+                        ),
+                      },
+                ),
+              )
+            },
             onDelta: (delta) => {
               setSessions((prev) =>
                 prev.map((s) =>
@@ -698,7 +714,11 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
                     ? s
                     : {
                         ...s,
-                        messages: s.messages.map((m) => (m.id === tempAsstId ? { ...m, content: m.content + delta } : m)),
+                        messages: s.messages.map((m) =>
+                          m.id === tempAsstId
+                            ? { ...m, createdAt: '正在回复…', content: m.content + delta, reasoningChars: undefined }
+                            : m,
+                        ),
                       },
                 ),
               )
@@ -711,7 +731,9 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
                     : {
                         ...s,
                         messages: s.messages.map((m) =>
-                          m.id === tempAsstId ? { ...m, content: m.content || `生成失败：${msg}` } : m,
+                          m.id === tempAsstId
+                            ? { ...m, content: m.content || msg, error: msg, reasoningChars: undefined }
+                            : m,
                         ),
                       },
                 ),
@@ -722,6 +744,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
         )
       } catch (err) {
         if ((err as any)?.name !== 'AbortError') {
+          const msg = err instanceof Error ? err.message : String(err)
           setSessions((prev) =>
             prev.map((s) =>
               s.id !== sessionId
@@ -729,7 +752,9 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
                 : {
                     ...s,
                     messages: s.messages.map((m) =>
-                      m.id === tempAsstId ? { ...m, content: m.content || `生成失败：${err instanceof Error ? err.message : String(err)}` } : m,
+                      m.id === tempAsstId
+                        ? { ...m, content: m.content || `生成失败：${msg}`, error: msg, reasoningChars: undefined }
+                        : m,
                     ),
                   },
             ),

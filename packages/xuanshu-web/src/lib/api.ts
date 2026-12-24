@@ -42,6 +42,10 @@ export const api = {
   horosaStatus: () => requestJson('/api/horosa/status'),
   startHorosa: () => requestJson('/api/horosa/start', { method: 'POST' }),
   getBazi: () => requestJson('/api/bazi'),
+  listCities: (q = '') =>
+    requestJson<{ cities: Array<{ label: string; longitude: number; latitude: number; timezone: string }> }>(
+      `/api/bazi/cities${q ? `?q=${encodeURIComponent(q)}` : ''}`,
+    ),
   castBazi: (payload: any) =>
     requestJson('/api/bazi/cast', { method: 'POST', body: JSON.stringify(payload) }),
   recastBazi: () => requestJson('/api/bazi/recast', { method: 'POST' }),
@@ -115,6 +119,7 @@ export const api = {
     payload: { content: string; checkedPus?: string[]; mountedIds?: string[] },
     handlers: {
       onContext?: (snap: any) => void
+      onReasoning?: (info: { chars?: number }) => void
       onDelta?: (text: string) => void
       onDone?: (info: any) => void
       onError?: (msg: string) => void
@@ -151,6 +156,7 @@ export const api = {
           try {
             const data = JSON.parse(raw)
             if (currentEvent === 'context') handlers.onContext?.(data)
+            else if (currentEvent === 'reasoning') handlers.onReasoning?.(data)
             else if (currentEvent === 'delta') handlers.onDelta?.(data.text || '')
             else if (currentEvent === 'done') handlers.onDone?.(data)
             else if (currentEvent === 'error') handlers.onError?.(data.message || '生成出错')

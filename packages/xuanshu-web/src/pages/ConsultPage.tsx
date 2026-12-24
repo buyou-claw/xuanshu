@@ -582,7 +582,18 @@ export function ConsultPage() {
                       )}
 
                       <div className="rounded-[14px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-5 py-4 shadow-[var(--xs-shadow-xs)]">
-                        <MarkdownView content={msg.content} />
+                        {!msg.content && msg.id.startsWith('tmp-a-') ? (
+                          <div className="flex items-center gap-2.5 py-0.5 text-[13.5px] text-[var(--xs-text-tertiary)]">
+                            <span className="inline-block h-2 w-2 rounded-full bg-[var(--xs-brand)] animate-pulse" />
+                            <span>
+                              {msg.reasoningChars && msg.reasoningChars > 0
+                                ? `正在思考并组织回答…（已思考约 ${msg.reasoningChars} 字）`
+                                : '正在思考并组织回答…'}
+                            </span>
+                          </div>
+                        ) : (
+                          <MarkdownView content={msg.content} />
+                        )}
 
                         {msg.approval && (
                           <div className="mt-4 rounded-[12px] border border-[var(--xs-baseplate-border)] bg-[var(--xs-baseplate-bg)]/45 p-3.5 space-y-2.5">
@@ -644,27 +655,29 @@ export function ConsultPage() {
                         )}
                       </div>
 
-                      <div className="flex items-center gap-1 px-1">
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(msg.content).catch(() => {})
-                            pushToast({ tone: 'success', title: '已复制回应正文' })
-                          }}
-                        >
-                          <Copy className="h-3 w-3" />
-                          复制
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          onClick={() => setOverlays((p) => ({ ...p, sedimentSessionId: activeSession.id }))}
-                        >
-                          <ArchiveRestore className="h-3 w-3" />
-                          沉淀到谱
-                        </Button>
-                      </div>
+                      {msg.content && (
+                        <div className="flex items-center gap-1 px-1">
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(msg.content).catch(() => {})
+                              pushToast({ tone: 'success', title: '已复制回应正文' })
+                            }}
+                          >
+                            <Copy className="h-3 w-3" />
+                            复制
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => setOverlays((p) => ({ ...p, sedimentSessionId: activeSession.id }))}
+                          >
+                            <ArchiveRestore className="h-3 w-3" />
+                            沉淀到谱
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

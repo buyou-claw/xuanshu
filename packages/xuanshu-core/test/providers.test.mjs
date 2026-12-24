@@ -144,4 +144,92 @@ describe('内置 AI 模型模板（DeepSeek / OpenAI / OpenCode Go）', () => {
       globalThis.fetch = origFetch
     }
   })
+
+  it('流式聊天默认 max_tokens>=8192，正确提取 reasoning_content 与 finish_reason', async () => {
+    let sentBody = null
+    const origFetch = globalThis.fetch
+    globalThis.fetch = async (_url, init) => {
+      sentBody = JSON.parse(String(init?.body || '{}'))
+      const sse = [
+        'data: {"choices":[{"delta":{"role":"assistant","reasoning_content":"先看日主甲木"}}]}\n\n',
+        'data: {"choices":[{"delta":{"reasoning_content":"，再看丙午流年"}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"今年宜稳中求进"},"finish_reason":"length"}]}\n\n',
+        'data: [DONE]\n\n',
+      ].join('')
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(sse))
+          controller.close()
+        },
+      })
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      })
+    }
+    try {
+      const reasoningChunks = []
+      const deltas = []
+      const res = await callProviderChat({
+        provider: {
+          id: 'builtin-opencode-go',
+          protocol: 'OpenAI 兼容',
+          baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+          model: 'deepseek-v4.1-flash',
+          apiKey: 'oc_sk_dummy',
+        },
+        messages: [{ role: 'user', content: '分析 2026 运势' }],
+        stream: true,
+        onReasoning: (c) => reasoningChunks.push(c),
+        onDelta: (c) => deltas.push(c),
+      })
+      expect(sentBody.max_tokens).toBeGreaterThanOrEqual(8192)
+      expect(reasoningChunks.join('')).toBe('先看日主甲木，再看丙午流年')
+      expect(deltas.join('')).toBe('今年宜稳中求进')
+      expect(res.text).toBe('今年宜稳中求进')
+      expect(res.reasoningText).toBe('先看日主甲木，再看丙午流年')
+      expect(res.finishReason).toBe('length')
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
+
+  it('思考耗尽输出上限且无正文时返回空 text 与 finishReason=length', async () => {
+    const origFetch = globalThis.fetch
+    globalThis.fetch = async () => {
+      const sse = [
+        'data: {"choices":[{"delta":{"role":"assistant","reasoning_content":"长推理…"}}]}\n\n',
+        'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n',
+        'data: [DONE]\n\n',
+      ].join('')
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(sse))
+          controller.close()
+        },
+      })
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      })
+    }
+    try {
+      const res = await callProviderChat({
+        provider: {
+          id: 'builtin-opencode-go',
+          protocol: 'OpenAI 兼容',
+          baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+          model: 'deepseek-v4.1-flash',
+          apiKey: 'oc_sk_dummy',
+        },
+        messages: [{ role: 'user', content: '分析 2026 运势' }],
+        stream: true,
+      })
+      expect(res.text).toBe('')
+      expect(res.reasoningText).toBe('长推理…')
+      expect(res.finishReason).toBe('length')
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
 })

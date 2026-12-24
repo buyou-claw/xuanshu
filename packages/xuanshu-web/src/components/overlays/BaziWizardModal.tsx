@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Check, MapPin, Minus, Plus, Search } from 'lucide-react'
+import { api } from '../../lib/api'
 import { MOCK_CITIES } from '../../data/mock-data'
 import { usePrototype } from '../../store/prototype-store'
 import { useToast } from '../ui/ToastProvider'
@@ -26,6 +27,7 @@ export function BaziWizardModal() {
   const [gender, setGender] = useState<'男' | '女'>('男')
   const [birthDate, setBirthDate] = useState('1994-05-18')
   const [birthTime, setBirthTime] = useState('09:40')
+  const [cities, setCities] = useState(MOCK_CITIES)
   const [cityQuery, setCityQuery] = useState('')
   const [selectedCity, setSelectedCity] = useState(MOCK_CITIES[0])
   const [manualCoord, setManualCoord] = useState(false)
@@ -37,19 +39,43 @@ export function BaziWizardModal() {
 
   useEffect(() => {
     if (!overlays.baziWizardOpen) return
+    let cancelled = false
     setStep(1)
     setClarificationMessage(null)
     setSubmitting(false)
-    if (overlays.baziWizardPrefill) {
+    const applyPrefill = (cityList: typeof MOCK_CITIES) => {
+      if (!overlays.baziWizardPrefill) return
       setGender(bazi.gender)
       setBirthDate(bazi.birthDate)
       setBirthTime(bazi.birthTime)
-      const found = MOCK_CITIES.find((c) => c.label === bazi.city) ?? MOCK_CITIES[0]
-      setSelectedCity(found)
+      const found = cityList.find((c) => c.label === bazi.city)
+      if (found) {
+        setSelectedCity(found)
+        setManualCoord(false)
+      } else {
+        setManualCoord(true)
+        const fallbackCity = cityList.find((c) => c.timezone === bazi.timezone) ?? cityList[0]
+        if (fallbackCity) setSelectedCity(fallbackCity)
+      }
       setLon(String(bazi.longitude))
       setLat(String(bazi.latitude))
       setTimeAlgCode(timeAlgCodeFromLabel(bazi.timeAlg))
     }
+    applyPrefill(cities)
+    api.listCities()
+      .then((res) => {
+        if (cancelled || !Array.isArray(res?.cities) || res.cities.length === 0) return
+        setCities(res.cities)
+        if (overlays.baziWizardPrefill) {
+          const found = res.cities.find((c) => c.label === bazi.city)
+          if (found) {
+            setSelectedCity(found)
+            setManualCoord(false)
+          }
+        }
+      })
+      .catch(() => { /* fallback to built-in list */ })
+    return () => { cancelled = true }
   }, [overlays.baziWizardOpen, overlays.baziWizardPrefill, bazi])
 
   const close = () => setOverlays((prev) => ({ ...prev, baziWizardOpen: false }))
@@ -63,13 +89,17 @@ export function BaziWizardModal() {
     setBirthTime(`${nextH}:${nextM}`)
   }
 
-  const filteredCities = MOCK_CITIES.filter((c) =>
+  const filteredCities = cities.filter((c) =>
     cityQuery.trim() === '' ? true : c.label.includes(cityQuery.trim()),
   )
 
   const timeAlgLabel = TIME_ALG_OPTIONS.find((o) => o.code === timeAlgCode)?.label ?? TIME_ALG_OPTIONS[0].label
 
   const handleConfirm = async () => {
+    const parsedLon = Number(lon)
+    const parsedLat = Number(lat)
+    const safeLon = Number.isFinite(parsedLon) ? parsedLon : selectedCity.longitude
+    const safeLat = Number.isFinite(parsedLat) ? parsedLat : selectedCity.latitude
     setSubmitting(true)
     setClarificationMessage(null)
     try {
@@ -77,9 +107,9 @@ export function BaziWizardModal() {
         gender,
         birthDate,
         birthTime,
-        city: manualCoord ? `自定义坐标 (${Number(lon).toFixed(2)}°E)` : selectedCity.label,
-        longitude: Number(lon) || selectedCity.longitude,
-        latitude: Number(lat) || selectedCity.latitude,
+        city: manualCoord ? `自定义坐标 (${safeLon.toFixed(2)}°E)` : selectedCity.label,
+        longitude: safeLon,
+        latitude: safeLat,
         timezone: selectedCity.timezone,
         timeAlg: timeAlgLabel,
         timeAlgCode,
@@ -107,21 +137,31 @@ export function BaziWizardModal() {
       open={overlays.baziWizardOpen}
       onClose={close}
       widthClass="max-w-[560px]"
-      title={overlays.baziWizardPrefill ? '重新录制出生信息' : '立起你的先天底座'}
-      subtitle="录入只负责记录原始钟表时与地点，真太阳时由玄学底座统一计算。"
+      title={overlays.baziWizardPrefill ? '修改出生信息' : '立起你的先天底座'}
+      subtitle={
+        overlays.baziWizardPrefill
+          ? '可随时修正出生时刻、出生地点或时间口径；点击「确认更新」后才会重算命盘。'
+          : '录入只负责记录原始钟表时与地点，真太阳时由玄学底座统一计算。'
+      }
       footer={
         <div className="flex w-full items-center justify-between gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              skipColdStart()
-              close()
-              pushToast({ tone: 'info', title: '已先跳过', description: '你仍可随时空手问事，或在「档案 → 命盘」补录。' })
-            }}
-          >
-            先跳过，空手问事
-          </Button>
+          {overlays.baziWizardPrefill ? (
+            <Button variant="ghost" size="sm" onClick={close}>
+              取消
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                skipColdStart()
+                close()
+                pushToast({ tone: 'info', title: '已先跳过', description: '你仍可随时空手问事，或在「档案 → 命盘」补录。' })
+              }}
+            >
+              先跳过，空手问事
+            </Button>
+          )}
           <div className="flex items-center gap-2">
             {step > 1 && (
               <Button variant="secondary" size="sm" onClick={() => setStep((s) => (s - 1) as 1 | 2)}>
@@ -140,7 +180,7 @@ export function BaziWizardModal() {
                 onClick={handleConfirm}
               >
                 <Check className="h-3.5 w-3.5" />
-                {submitting ? '正在出盘…' : '确认立盘'}
+                {submitting ? '正在出盘…' : (overlays.baziWizardPrefill ? '确认更新' : '确认立盘')}
               </Button>
             )}
           </div>

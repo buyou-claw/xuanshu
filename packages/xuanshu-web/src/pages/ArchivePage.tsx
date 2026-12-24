@@ -67,7 +67,8 @@ export function ArchivePage() {
   const [puLevelFilter, setPuLevelFilter] = useState<'all' | 'base' | 'optional'>('all')
   const [shijiView, setShijiView] = useState<'active' | 'deleted'>('active')
   const [confirmShijiDeleteId, setConfirmShijiDeleteId] = useState<string | null>(null)
-  const [confirmRelogOpen, setConfirmRelogOpen] = useState(false)
+  const openEditBirthWizard = () =>
+    setOverlays((p) => ({ ...p, baziWizardOpen: true, baziWizardPrefill: true }))
 
   const filteredPus = useMemo(() => {
     const q = puQuery.trim().toLowerCase()
@@ -455,9 +456,9 @@ export function ArchivePage() {
                     {bazi.pillarsReady === false ? '立即出盘' : '重新出盘'}
                   </Button>
                 )}
-                <Button variant="outline" size="sm" onClick={() => setConfirmRelogOpen(true)}>
+                <Button variant="outline" size="sm" onClick={openEditBirthWizard}>
                   <RefreshCw className="h-3.5 w-3.5" />
-                  重新录制出生信息
+                  修改出生信息
                 </Button>
               </div>
             </div>
@@ -498,7 +499,7 @@ export function ArchivePage() {
                     createSessionFromPrompt(prompt)
                     navigate('/consult')
                   }}
-                  onRelog={() => setConfirmRelogOpen(true)}
+                  onRelog={openEditBirthWizard}
                 />
                 <Banner tone="readonly" title="双时口径说明">
                   出生地点：{bazi.city}（{bazi.longitude}°E, {bazi.latitude}°N），时区 {bazi.timezone}，计算口径：{bazi.timeAlg}。录入层不做手动换算，以玄学底座返回的真太阳时为准。
@@ -525,17 +526,6 @@ export function ArchivePage() {
         }
         confirmLabel="确认删除"
         danger
-      />
-
-      <ConfirmDialog
-        open={confirmRelogOpen}
-        onClose={() => setConfirmRelogOpen(false)}
-        onConfirm={() =>
-          setOverlays((p) => ({ ...p, baziWizardOpen: true, baziWizardPrefill: true }))
-        }
-        title="确认重新录制出生信息？"
-        description="向导会预填当前保存的出生时刻与地点，确认立盘后才会更新命盘。"
-        confirmLabel="打开向导"
       />
     </div>
   )

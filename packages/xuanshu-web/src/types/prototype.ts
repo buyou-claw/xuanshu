@@ -254,6 +254,7 @@ export interface ChatMessage {
   bestOf?: BestOfRound
   contextSnapshot?: ContextSnapshot
   error?: string
+  reasoningChars?: number
 }
 
 export interface ConsultSession {

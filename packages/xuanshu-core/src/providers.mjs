@@ -320,10 +320,11 @@ export async function callProviderChat({
   messages = [],
   stream = false,
   onDelta,
+  onReasoning,
   signal,
-  timeoutMs = 30_000,
+  timeoutMs = 90_000,
   jsonMode = false,
-  maxTokens = 2048,
+  maxTokens = 8192,
   sessionId,
 }) {
   if (!provider) throw new Error('尚未配置可用的 AI 模型')
@@ -375,14 +376,23 @@ export async function callProviderChat({
       const text = isAnthropic
         ? (data?.content || []).map((b) => b?.text || '').join('')
         : (data?.choices?.[0]?.message?.content ?? '')
+      const reasoningText = isAnthropic
+        ? (data?.content || []).map((b) => b?.thinking || '').join('')
+        : (data?.choices?.[0]?.message?.reasoning_content ?? data?.choices?.[0]?.message?.reasoning ?? '')
+      const finishReason = isAnthropic
+        ? (data?.stop_reason ?? null)
+        : (data?.choices?.[0]?.finish_reason ?? null)
+      if (onReasoning && reasoningText) onReasoning(reasoningText)
       if (onDelta && text) onDelta(text)
-      return { text, raw: data }
+      return { text, reasoningText, finishReason, raw: data }
     }
 
     const reader = res.body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
     let full = ''
+    let reasoningText = ''
+    let finishReason = null
 
     while (true) {
       const { value, done } = await reader.read()
@@ -401,6 +411,13 @@ export async function callProviderChat({
         } catch {
           continue
         }
+        const reasoningDelta = isAnthropic
+          ? (parsed?.delta?.thinking ?? '')
+          : (parsed?.choices?.[0]?.delta?.reasoning_content ?? parsed?.choices?.[0]?.delta?.reasoning ?? '')
+        if (reasoningDelta) {
+          reasoningText += reasoningDelta
+          if (onReasoning) onReasoning(reasoningDelta)
+        }
         const delta = isAnthropic
           ? parsed?.delta?.text ?? ''
           : parsed?.choices?.[0]?.delta?.content ?? parsed?.choices?.[0]?.message?.content ?? ''
@@ -408,10 +425,14 @@ export async function callProviderChat({
           full += delta
           if (onDelta) onDelta(delta)
         }
+        const fr = isAnthropic
+          ? (parsed?.delta?.stop_reason ?? parsed?.stop_reason)
+          : parsed?.choices?.[0]?.finish_reason
+        if (fr) finishReason = fr
       }
     }
 
-    return { text: full }
+    return { text: full, reasoningText, finishReason }
   } finally {
     clearTimeout(timer)
     if (signal) signal.removeEventListener('abort', onOuterAbort)

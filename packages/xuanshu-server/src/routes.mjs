@@ -265,8 +265,8 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
               messages: [{ role: 'user', content: `谱名：${title}\n\n原始素材：\n${rawInput.slice(0, 4000)}` }],
               stream: false,
               jsonMode: provider.protocol !== 'Anthropic 原生',
-              timeoutMs: 20_000,
-              maxTokens: 1000,
+              timeoutMs: 45_000,
+              maxTokens: 3000,
               sessionId: 'xuanshu-pu-create-preview',
             })
             const m = resChat.text.match(/\{[\s\S]*\}/)
@@ -293,8 +293,8 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
               systemPrompt: '用 1-2 句朴实中文概括这段个人谱的核心事实（不超过 90 字）。',
               messages: [{ role: 'user', content: rawBody.slice(0, 2500) }],
               stream: false,
-              timeoutMs: 25_000,
-              maxTokens: 1024,
+              timeoutMs: 45_000,
+              maxTokens: 2048,
               sessionId: 'xuanshu-pu-summary',
             })
             if (resChat.text.trim()) candidate = resChat.text.trim()
@@ -433,14 +433,27 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
         res.on('close', () => { if (!res.writableEnded) ctrl.abort() })
 
         let fullText = ''
+        let reasoningChars = 0
+        let lastReasoningEmit = 0
         try {
-          await callProviderChat({
+          const chatRes = await callProviderChat({
             provider,
             systemPrompt,
             messages: history,
             stream: true,
             signal: ctrl.signal,
+            timeoutMs: 120_000,
+            maxTokens: 8192,
             sessionId,
+            onReasoning: (chunk) => {
+              if (ctrl.signal.aborted) return
+              reasoningChars += chunk.length
+              const nowMs = Date.now()
+              if (lastReasoningEmit === 0 || nowMs - lastReasoningEmit >= 300) {
+                lastReasoningEmit = nowMs
+                sendEvent('reasoning', { chars: reasoningChars })
+              }
+            },
             onDelta: (chunk) => {
               if (ctrl.signal.aborted) return
               fullText += chunk
@@ -453,13 +466,32 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
             }
             return
           }
-          const msgId = appendMessage(db, {
-            sessionId,
-            role: 'assistant',
-            content: fullText || '（模型未返回正文）',
-            contextSnapshot: snapshot,
-          })
-          sendEvent('done', { messageId: msgId })
+          if (!fullText) {
+            const emptyErrMsg = chatRes?.finishReason === 'length'
+              ? '模型在思考阶段用尽了单次输出上限，未能输出正文。请重试，或将问题拆得更具体一些。'
+              : `模型未返回正文内容（结束原因：${chatRes?.finishReason || 'unknown'}）。请稍后重试。`
+            const msgId = appendMessage(db, {
+              sessionId,
+              role: 'assistant',
+              content: emptyErrMsg,
+              status: 'error',
+              contextSnapshot: snapshot,
+            })
+            sendEvent('error', { message: emptyErrMsg, messageId: msgId })
+          } else {
+            if (chatRes?.finishReason === 'length') {
+              const tail = '\n\n（输出已达单次上限，内容可能未完，可发送「继续」接上。）'
+              fullText += tail
+              sendEvent('delta', { text: tail })
+            }
+            const msgId = appendMessage(db, {
+              sessionId,
+              role: 'assistant',
+              content: fullText,
+              contextSnapshot: snapshot,
+            })
+            sendEvent('done', { messageId: msgId, finishReason: chatRes?.finishReason ?? null })
+          }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
           if (ctrl.signal.aborted) {
@@ -615,8 +647,8 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
               messages: [{ role: 'user', content: `当前配方名：${recipe.name}\n\n当前 SKILL.md：\n${recipe.skillMarkdown}\n\n用户指令：${prompt}` }],
               stream: false,
               jsonMode: provider.protocol !== 'Anthropic 原生',
-              timeoutMs: 25_000,
-              maxTokens: 1500,
+              timeoutMs: 45_000,
+              maxTokens: 4096,
               sessionId: `recipe-${recipe.id}`,
             })
             const m = resChat.text.match(/\{[\s\S]*\}/)

@@ -38,6 +38,17 @@ export function TodayPage() {
 
   const showColdStartCard = (mode === 'coldStart' || !bazi.established) && !coldStartSkipped
 
+  const now = new Date()
+  const weekdayLabel = `星期${'日一二三四五六'[now.getDay()]}`
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  const todayRikke = touchEntries.find((e) => e.kind === 'rikke' && e.date === todayIso)
+  const liuriRaw = todayRikke?.skeleton?.liuri?.split(' · ')[0]?.split(/[：:]/)[0]?.replace(/流日$/, '').trim()
+  const ganzhiLabel = liuriRaw && !/^\d{4}-\d{2}-\d{2}$/.test(liuriRaw) && liuriRaw.length <= 20 ? ` · ${liuriRaw}` : ''
+  const todayDateHeader = `${now.getFullYear()} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${weekdayLabel}${ganzhiLabel}`
+
+  const openEditBirthWizard = () =>
+    setOverlays((p) => ({ ...p, baziWizardOpen: true, baziWizardPrefill: true }))
+
   const submitQuickAsk = () => {
     const clean = todayDraft.trim()
     if (!clean) return
@@ -53,7 +64,7 @@ export function TodayPage() {
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <div className="text-[12.5px] font-medium tracking-wide text-[var(--xs-text-tertiary)]">
-              2026 年 12 月 23 日 · 星期三 · 丙午年 庚子月 壬午日
+              {todayDateHeader}
             </div>
             <h1 className="mt-1.5 font-serif-xs text-[30px] font-semibold leading-tight tracking-tight text-[var(--xs-text-primary)]">
               今日
@@ -172,6 +183,9 @@ export function TodayPage() {
                 <Sparkles className="h-3.5 w-3.5" />
                 立即出盘
               </Button>
+              <Button variant="outline" size="sm" onClick={openEditBirthWizard}>
+                修改出生信息
+              </Button>
               <Button variant="ghost" size="sm" onClick={() => setOverlays((p) => ({ ...p, mingpanOpen: true }))}>
                 查看详情
               </Button>
@@ -198,6 +212,7 @@ export function TodayPage() {
               createSessionFromPrompt(prompt)
               navigate('/consult')
             }}
+            onRelog={openEditBirthWizard}
             onOpenArchive={() => navigate('/archive/mingpan')}
           />
         )}

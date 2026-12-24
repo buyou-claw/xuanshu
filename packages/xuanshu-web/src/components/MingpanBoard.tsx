@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ChevronRight, Compass, RefreshCw, Sparkles } from 'lucide-react'
+import { ChevronRight, Compass, Pencil, RefreshCw, Sparkles } from 'lucide-react'
 import type { BaziDayunStep, BaziDayunYear, BaziPillar, BaziSnapshot } from '../types/prototype'
 import { Badge, Button, Card, cn } from './ui/primitives'
 
@@ -187,7 +187,8 @@ export function MingpanBoard({
           )}
           {onRelog && (
             <Button variant="outline" size="xs" onClick={onRelog}>
-              重新录制
+              <Pencil className="h-3 w-3" />
+              修改出生信息
             </Button>
           )}
           {onOpenArchive && (
