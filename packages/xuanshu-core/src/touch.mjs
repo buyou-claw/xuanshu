@@ -3,6 +3,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { callHorosaMcpTool, checkHorosaEndpoint, HOROSA_HUANGLI_TOOL } from './horosa.mjs'
+import { resolveNotifyChannel, sendDesktopNotification } from './notify.mjs'
 import { callProviderChat, getDefaultProviderWithSecret } from './providers.mjs'
 import { listShiji, refreshDigao } from './shiji-digao.mjs'
 
@@ -211,7 +212,7 @@ export function markTouchRead(db, id) {
   return { ok: true }
 }
 
-export async function generateTouchEntry({ db, dataDir, horosaPort, kind, targetDate, isCatchup = false, preserveCatchup = false, aiEnabled = true }) {
+export async function generateTouchEntry({ db, dataDir, horosaPort, kind, targetDate, isCatchup = false, preserveCatchup = false, aiEnabled = true, notify, sendNotify = true }) {
   const now = new Date().toISOString()
   let title
   let skeleton
@@ -304,6 +305,31 @@ export async function generateTouchEntry({ db, dataDir, horosaPort, kind, target
   const id = `touch-${kind}-${targetDate}`
   const existingRow = db.prepare('SELECT is_catchup FROM touch_ledger WHERE id = ?').get(id)
   const effectiveCatchup = preserveCatchup && existingRow?.is_catchup === 1 ? true : Boolean(isCatchup)
+
+  const schForNotify = db.prepare('SELECT notify_enabled FROM schedules WHERE kind = ?').get(kind)
+  if (sendNotify && schForNotify?.notify_enabled === 1 && resolveNotifyChannel(notify) !== 'off') {
+    const notifyBody =
+      kind === 'rikke'
+        ? (aiNote || skeleton?.liuri || '今日日课已生成，点开查看。')
+        : (skeleton?.facts?.map((f) => `${f.label} ${f.value}`).join(' · ') || '晚间事实回看已生成。')
+    const notifyRes = await sendDesktopNotification({
+      title: `${effectiveCatchup ? '【补】' : ''}${title}`,
+      body: notifyBody,
+      ...notify,
+    })
+    if (notifyRes.delivered) {
+      deliveryStatus = 'delivered'
+      if (!deliveryError) {
+        deliveryError = notifyRes.channel === 'desktop-loopback' ? '已送达桌面壳系统通知' : '已发送系统原生通知'
+      }
+    } else if (notifyRes.channel !== 'off') {
+      deliveryStatus = deliveryStatus === 'delivered' ? 'delivered' : 'failed'
+      deliveryError = deliveryError
+        ? `${deliveryError}；桌面通知未送达（${notifyRes.reason}）`
+        : `桌面通知未送达（${notifyRes.reason}）`
+    }
+  }
+
   db.prepare('DELETE FROM touch_ledger WHERE id = ?').run(id)
   db.prepare(`
     INSERT INTO touch_ledger
@@ -338,7 +364,7 @@ export async function generateTouchEntry({ db, dataDir, horosaPort, kind, target
  *   - 幂等：同一日期已有记录不会重复生成；
  *   - 超过计划时刻且今天未生成时触发（启动补课标 isCatchup=true）。
  */
-export async function runStartupCatchup({ db, dataDir, horosaPort, isCatchup = true }) {
+export async function runStartupCatchup({ db, dataDir, horosaPort, notify, isCatchup = true }) {
   ensureDefaultSchedules(db)
   const schedules = db.prepare('SELECT * FROM schedules WHERE enabled = 1 AND kind IN (?, ?)').all('rikke', 'wansheng')
   const created = []
@@ -355,6 +381,7 @@ export async function runStartupCatchup({ db, dataDir, horosaPort, isCatchup = t
         targetDate: date,
         isCatchup,
         aiEnabled: sch.ai_enabled === 1,
+        notify,
       })
       created.push(entry)
     }
@@ -362,8 +389,8 @@ export async function runStartupCatchup({ db, dataDir, horosaPort, isCatchup = t
   return created
 }
 
-export async function runSchedulerTick({ db, dataDir, horosaPort, puStore, recipeStore }) {
-  const created = await runStartupCatchup({ db, dataDir, horosaPort, isCatchup: false })
+export async function runSchedulerTick({ db, dataDir, horosaPort, notify, puStore, recipeStore }) {
+  const created = await runStartupCatchup({ db, dataDir, horosaPort, notify, isCatchup: false })
   const digaoSch = db.prepare('SELECT * FROM schedules WHERE enabled = 1 AND kind = ?').get('digao')
   if (digaoSch && puStore) {
     const { date, hhmm } = nowInZone(digaoSch.timezone)

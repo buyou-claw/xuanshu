@@ -92,9 +92,26 @@ export interface BaziDetail {
   }
 }
 
+export interface BaziProfileSummary {
+  id: string
+  label: string
+  relation: string
+  gender: '男' | '女'
+  birthDate: string
+  birthTime: string
+  place: string
+  dayPillar: string
+  pillarsReady: boolean
+  updatedAt: string
+  active: boolean
+}
+
 export interface BaziSnapshot {
   established: boolean
   pillarsReady?: boolean
+  profileId?: string
+  label?: string
+  relation?: string
   horosaVersion?: string
   horosaNote?: string
   detail?: BaziDetail

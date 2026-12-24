@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { api } from '../lib/api'
 import { formatLocalTime } from '../lib/format'
 import type {
+  BaziProfileSummary,
   BaziSnapshot,
   CangItem,
   ConsultSession,
@@ -26,6 +27,7 @@ export interface OverlayState {
   mingpanOpen: boolean
   baziWizardOpen: boolean
   baziWizardPrefill: boolean
+  baziWizardIsNew?: boolean
   touchDetailId: string | null
   mountDrawerOpen: boolean
   sedimentSessionId: string | null
@@ -136,7 +138,10 @@ function mapBaziFromApi(res: any): BaziSnapshot {
     horosaVersion: s.horosa?.version || undefined,
     horosaNote: s.horosa?.note || undefined,
     detail: s.detail || undefined,
-    nameLabel: '本人命盘',
+    profileId: s.profile?.id || undefined,
+    label: s.profile?.label || '本人',
+    relation: s.profile?.relation || '本人',
+    nameLabel: s.profile?.label ? `${s.profile.label}命盘` : '本人命盘',
     gender: s.birth?.gender === '女' ? '女' : '男',
     birthDate: s.birth?.date || '',
     birthTime: s.birth?.time || '',
@@ -173,6 +178,7 @@ export interface PrototypeContextValue {
   showSwitcher: boolean
   setShowSwitcher: (show: boolean) => void
   liveConnected: boolean
+  notifyChannel: 'desktop-loopback' | 'os-native' | 'off'
   refreshAll: () => Promise<void>
 
   horosaStatus: HorosaStatusInfo | null
@@ -182,8 +188,12 @@ export interface PrototypeContextValue {
   refreshDataOverview: () => Promise<void>
 
   bazi: BaziSnapshot
-  setBaziEstablished: (next: Partial<BaziSnapshot> & { timeAlgCode?: number }) => Promise<any>
-  recastBazi: () => Promise<any>
+  baziProfiles: BaziProfileSummary[]
+  activeBaziProfileId: string | null
+  setBaziEstablished: (next: Partial<BaziSnapshot> & { timeAlgCode?: number; isNew?: boolean }) => Promise<any>
+  recastBazi: (profileId?: string) => Promise<any>
+  switchBaziProfile: (profileId: string) => Promise<any>
+  deleteBaziProfile: (profileId: string) => Promise<any>
   coldStartSkipped: boolean
   skipColdStart: () => void
 
@@ -269,6 +279,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
   const [mode, setModeState] = useState<PrototypeMode>('normal')
   const [showSwitcher, setShowSwitcher] = useState<boolean>(false)
   const [liveConnected, setLiveConnected] = useState(false)
+  const [notifyChannel, setNotifyChannel] = useState<'desktop-loopback' | 'os-native' | 'off'>('off')
   const [streaming, setStreaming] = useState(false)
   const streamAbortRef = useRef<AbortController | null>(null)
 
@@ -276,6 +287,8 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
   const [dataOverview, setDataOverview] = useState<DataOverviewInfo | null>(null)
 
   const [bazi, setBazi] = useState<BaziSnapshot>(EMPTY_BAZI)
+  const [baziProfiles, setBaziProfiles] = useState<BaziProfileSummary[]>([])
+  const [activeBaziProfileId, setActiveBaziProfileId] = useState<string | null>(null)
   const [coldStartSkipped, setColdStartSkipped] = useState(false)
   const [touchEntries, setTouchEntries] = useState<TouchEntry[]>([])
   const [pus, setPus] = useState<PuItem[]>([])
@@ -385,6 +398,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
   const refreshAll = useCallback(async () => {
     try {
       const [
+        healthRes,
         provRes,
         baziRes,
         horosaRes,
@@ -401,6 +415,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
         recRes,
         dataRes,
       ] = await Promise.all([
+        api.health(),
         api.listProviders(),
         api.getBazi(),
         api.horosaStatus(),
@@ -419,8 +434,11 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       ])
 
       setLiveConnected(true)
+      if (healthRes?.notifyChannel) setNotifyChannel(healthRes.notifyChannel)
       setProviders(provRes.providers || [])
       setBazi(mapBaziFromApi(baziRes))
+      setBaziProfiles(Array.isArray(baziRes.profiles) ? baziRes.profiles : [])
+      setActiveBaziProfileId(baziRes.activeId ?? null)
       setHorosaStatus(horosaRes)
       setCang(cangRes.entries || [])
       setPus(puRes.pus || [])
@@ -479,7 +497,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const setBaziEstablished = useCallback(
-    async (next: Partial<BaziSnapshot> & { timeAlgCode?: number }) => {
+    async (next: Partial<BaziSnapshot> & { timeAlgCode?: number; isNew?: boolean }) => {
       const algCode =
         typeof next.timeAlgCode === 'number'
           ? (next.timeAlgCode === 1 ? 1 : 0)
@@ -487,6 +505,10 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
             ? 1
             : 0
       const res = await api.castBazi({
+        profileId: next.profileId,
+        label: next.label,
+        relation: next.relation,
+        isNew: next.isNew === true,
         date: next.birthDate,
         time: next.birthTime,
         gender: next.gender,
@@ -499,6 +521,8 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       if (res.ok) {
         const baziRes = await api.getBazi()
         setBazi(mapBaziFromApi(baziRes))
+        setBaziProfiles(Array.isArray(baziRes.profiles) ? baziRes.profiles : [])
+        setActiveBaziProfileId(baziRes.activeId ?? null)
         setColdStartSkipped(false)
         setModeState((prev) => (prev === 'coldStart' ? 'normal' : prev))
         await refreshHorosaStatus()
@@ -509,14 +533,36 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     [refreshDataOverview, refreshHorosaStatus],
   )
 
-  const recastBazi = useCallback(async () => {
-    const res = await api.recastBazi()
+  const recastBazi = useCallback(async (profileId?: string) => {
+    const res = await api.recastBazi(profileId)
     const baziRes = await api.getBazi()
     setBazi(mapBaziFromApi(baziRes))
+    setBaziProfiles(Array.isArray(baziRes.profiles) ? baziRes.profiles : [])
+    setActiveBaziProfileId(baziRes.activeId ?? null)
     await refreshHorosaStatus()
     await refreshDataOverview()
     return res
   }, [refreshDataOverview, refreshHorosaStatus])
+
+  const switchBaziProfile = useCallback(async (profileId: string) => {
+    const res = await api.switchBaziProfile(profileId)
+    const baziRes = await api.getBazi()
+    setBazi(mapBaziFromApi(baziRes))
+    setBaziProfiles(Array.isArray(baziRes.profiles) ? baziRes.profiles : [])
+    setActiveBaziProfileId(baziRes.activeId ?? null)
+    await refreshDataOverview()
+    return res
+  }, [refreshDataOverview])
+
+  const deleteBaziProfile = useCallback(async (profileId: string) => {
+    const res = await api.deleteBaziProfile(profileId)
+    const baziRes = await api.getBazi()
+    setBazi(mapBaziFromApi(baziRes))
+    setBaziProfiles(Array.isArray(baziRes.profiles) ? baziRes.profiles : [])
+    setActiveBaziProfileId(baziRes.activeId ?? null)
+    await refreshDataOverview()
+    return res
+  }, [refreshDataOverview])
 
   const skipColdStart = useCallback(() => setColdStartSkipped(true), [])
 
@@ -995,6 +1041,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       showSwitcher,
       setShowSwitcher,
       liveConnected,
+      notifyChannel,
       refreshAll,
       horosaStatus,
       refreshHorosaStatus,
@@ -1002,8 +1049,12 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       dataOverview,
       refreshDataOverview,
       bazi,
+      baziProfiles,
+      activeBaziProfileId,
       setBaziEstablished,
       recastBazi,
+      switchBaziProfile,
+      deleteBaziProfile,
       coldStartSkipped,
       skipColdStart,
       touchEntries,
@@ -1071,6 +1122,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       setMode,
       showSwitcher,
       liveConnected,
+      notifyChannel,
       refreshAll,
       horosaStatus,
       refreshHorosaStatus,
@@ -1078,8 +1130,12 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       dataOverview,
       refreshDataOverview,
       bazi,
+      baziProfiles,
+      activeBaziProfileId,
       setBaziEstablished,
       recastBazi,
+      switchBaziProfile,
+      deleteBaziProfile,
       coldStartSkipped,
       skipColdStart,
       touchEntries,

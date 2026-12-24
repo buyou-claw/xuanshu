@@ -362,6 +362,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
   const { pushToast } = useToast()
   const {
     providers,
+    notifyChannel,
     setDefaultProvider,
     saveProvider,
     deleteProvider,
@@ -469,11 +470,41 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
           {/* ─── 2. 定时与通知 ─── */}
           {activeTab === 'schedules' && (
             <>
-              <header>
-                <h1 className="font-serif-xs text-[24px] font-semibold">定时与通知</h1>
-                <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
-                  错过计划时刻后，下次启动会自动补发并显式标注「补」。
-                </p>
+              <header className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h1 className="font-serif-xs text-[24px] font-semibold">定时与通知</h1>
+                  <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
+                    错过计划时刻后，下次启动会自动补发并显式标注「补」。当前通知通道：
+                    <strong className="ml-1 text-[var(--xs-text-primary)]">
+                      {notifyChannel === 'desktop-loopback'
+                        ? '桌面壳系统通知'
+                        : notifyChannel === 'os-native'
+                          ? '系统原生通知'
+                          : '未启用'}
+                    </strong>
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={async () => {
+                    try {
+                      const res = await api.testNotify()
+                      pushToast({
+                        tone: res.delivered ? 'success' : 'warning',
+                        title: res.delivered ? '已发送测试通知' : '测试通知未送达',
+                        description: res.delivered
+                          ? `通道：${res.channel === 'desktop-loopback' ? '桌面壳回环端点' : '系统原生通知'}`
+                          : (res.reason || '请检查系统通知权限或桌面壳连接。'),
+                      })
+                    } catch (err) {
+                      pushToast({ tone: 'danger', title: '发送失败', description: err instanceof Error ? err.message : String(err) })
+                    }
+                  }}
+                >
+                  <Bell className="h-3.5 w-3.5" />
+                  发送测试通知
+                </Button>
               </header>
               <div className="space-y-3.5">
                 {schedules.map((sch) => (

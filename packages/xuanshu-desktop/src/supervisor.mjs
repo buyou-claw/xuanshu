@@ -41,6 +41,8 @@ export function createDesktopSupervisor({
   port = DEFAULT_SERVER_PORT,
   nodeBin = process.execPath,
   baseEnv = {},
+  notifyUrl,
+  notifyToken,
   timers = { setTimeout, clearTimeout },
   restart = {},
   stopTimeoutMs = DEFAULT_STOP_TIMEOUT_MS,
@@ -136,7 +138,14 @@ export function createDesktopSupervisor({
     try {
       child = spawn(invocation.command, invocation.args, {
         cwd: home,
-        env: { ...baseEnv, XUANSHU_HOME: resolve(home), XUANSHU_PORT: String(port) },
+        env: {
+          ...baseEnv,
+          XUANSHU_HOME: resolve(home),
+          XUANSHU_PORT: String(port),
+          ...(notifyUrl && notifyToken
+            ? { XUANSHU_NOTIFY_URL: String(notifyUrl), XUANSHU_NOTIFY_TOKEN: String(notifyToken) }
+            : {}),
+        },
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
       })

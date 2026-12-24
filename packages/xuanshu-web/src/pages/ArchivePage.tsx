@@ -46,7 +46,10 @@ export function ArchivePage() {
   const {
     mode,
     bazi,
+    baziProfiles,
     recastBazi,
+    switchBaziProfile,
+    deleteBaziProfile,
     pus,
     digaoSegments,
     digaoRawMd,
@@ -68,7 +71,9 @@ export function ArchivePage() {
   const [shijiView, setShijiView] = useState<'active' | 'deleted'>('active')
   const [confirmShijiDeleteId, setConfirmShijiDeleteId] = useState<string | null>(null)
   const openEditBirthWizard = () =>
-    setOverlays((p) => ({ ...p, baziWizardOpen: true, baziWizardPrefill: true }))
+    setOverlays((p) => ({ ...p, baziWizardOpen: true, baziWizardPrefill: true, baziWizardIsNew: false }))
+  const openAddBirthWizard = () =>
+    setOverlays((p) => ({ ...p, baziWizardOpen: true, baziWizardPrefill: false, baziWizardIsNew: true }))
 
   const filteredPus = useMemo(() => {
     const q = puQuery.trim().toLowerCase()
@@ -479,6 +484,24 @@ export function ArchivePage() {
               <>
                 <MingpanBoard
                   bazi={bazi}
+                  profiles={baziProfiles}
+                  onSwitchProfile={async (id) => {
+                    try {
+                      await switchBaziProfile(id)
+                      pushToast({ tone: 'success', title: '已切换当前命盘档案' })
+                    } catch (err) {
+                      pushToast({ tone: 'danger', title: '切换失败', description: err instanceof Error ? err.message : String(err) })
+                    }
+                  }}
+                  onAddProfile={openAddBirthWizard}
+                  onDeleteProfile={async (id) => {
+                    try {
+                      await deleteBaziProfile(id)
+                      pushToast({ tone: 'info', title: '已删除命盘档案' })
+                    } catch (err) {
+                      pushToast({ tone: 'danger', title: '删除失败', description: err instanceof Error ? err.message : String(err) })
+                    }
+                  }}
                   onRecast={async () => {
                     pushToast({ tone: 'info', title: '正在启动玄学底座并出盘…', description: '首次启动可能需要 10–30 秒。' })
                     try {

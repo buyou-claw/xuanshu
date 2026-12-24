@@ -42,13 +42,19 @@ export const api = {
   horosaStatus: () => requestJson('/api/horosa/status'),
   startHorosa: () => requestJson('/api/horosa/start', { method: 'POST' }),
   getBazi: () => requestJson('/api/bazi'),
+  listBaziProfiles: () => requestJson<{ activeId: string | null; profiles: any[] }>('/api/bazi/profiles'),
+  switchBaziProfile: (id: string) =>
+    requestJson('/api/bazi/profiles/switch', { method: 'POST', body: JSON.stringify({ id }) }),
+  deleteBaziProfile: (id: string) =>
+    requestJson(`/api/bazi/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   listCities: (q = '') =>
     requestJson<{ cities: Array<{ label: string; longitude: number; latitude: number; timezone: string }> }>(
       `/api/bazi/cities${q ? `?q=${encodeURIComponent(q)}` : ''}`,
     ),
   castBazi: (payload: any) =>
     requestJson('/api/bazi/cast', { method: 'POST', body: JSON.stringify(payload) }),
-  recastBazi: () => requestJson('/api/bazi/recast', { method: 'POST' }),
+  recastBazi: (profileId?: string) =>
+    requestJson('/api/bazi/recast', { method: 'POST', body: JSON.stringify(profileId ? { profileId } : {}) }),
 
   // T04 藏库
   listCang: () => requestJson<{ entries: any[] }>('/api/cang'),
@@ -210,6 +216,8 @@ export const api = {
     requestJson<{ entry: any }>('/api/touch/generate', { method: 'POST', body: JSON.stringify({ kind, date }) }),
   markTouchRead: (id: string) =>
     requestJson(`/api/touch/${encodeURIComponent(id)}/read`, { method: 'POST' }),
+  testNotify: () =>
+    requestJson<{ ok: boolean; delivered: boolean; channel: string; reason?: string }>('/api/touch/test-notify', { method: 'POST', body: JSON.stringify({}) }),
   listSchedules: () => requestJson<{ schedules: any[] }>('/api/schedules'),
   updateSchedule: (id: string, patch: any) =>
     requestJson(`/api/schedules/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),

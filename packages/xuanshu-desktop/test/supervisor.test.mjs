@@ -53,11 +53,26 @@ describe('xuanshu-desktop ready-url & invocation', () => {
     expect(parseServerReadyUrl('dsh web: http://127.0.0.1:19388')).toBeNull()
   })
 
-  it('构建命令绝不包含 dsh 且拒绝非回环 host', () => {
+  it('构建命令绝不包含 dsh 且拒绝非回环 host，并透传回环通知令牌环境变量', () => {
     const inv = buildServerInvocation({ serverEntry: 'packages/xuanshu-server/src/cli.mjs', home: 'E:\\home', port: 4322 })
     expect(inv.args.join(' ')).not.toMatch(/\bdsh\b/i)
     expect(inv.args).toContain('4322')
     expect(() => buildServerInvocation({ serverEntry: 'cli.mjs', home: 'E:\\home', host: '0.0.0.0' })).toThrow(/回环/)
+
+    let capturedEnv = null
+    const sup = createDesktopSupervisor({
+      spawn: (_cmd, _args, opts) => {
+        capturedEnv = opts.env
+        return makeFakeChild(4001)
+      },
+      serverEntry: 'packages/xuanshu-server/src/cli.mjs',
+      home: 'E:\\home',
+      notifyUrl: 'http://127.0.0.1:49999',
+      notifyToken: 'desk-tok',
+    })
+    sup.start()
+    expect(capturedEnv.XUANSHU_NOTIFY_URL).toBe('http://127.0.0.1:49999')
+    expect(capturedEnv.XUANSHU_NOTIFY_TOKEN).toBe('desk-tok')
   })
 })
 

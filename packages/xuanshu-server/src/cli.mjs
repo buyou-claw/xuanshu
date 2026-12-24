@@ -25,7 +25,8 @@ const dev = hasFlag('--dev') || process.env.XUANSHU_DEV === '1'
 const webDistDir = !dev && existsSync(DEFAULT_DIST) ? DEFAULT_DIST : undefined
 
 try {
-  const srv = await createXuanshuServer({ home: explicitHome, host, port, dev, webDistDir, enableScheduler: true })
+  const enableOsNotify = process.env.XUANSHU_DISABLE_OS_NOTIFY !== '1'
+  const srv = await createXuanshuServer({ home: explicitHome, host, port, dev, webDistDir, enableScheduler: true, enableOsNotify })
   console.log(
     `[xuanshu-server] 已就绪：${srv.url} | home=${srv.home} | dataDir=${srv.dataDir} | schema=v${srv.schemaVersion} | fts=${srv.ftsEnabled ? 'on' : 'off'}`,
   )

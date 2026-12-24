@@ -303,7 +303,10 @@ export function buildTurnContext({ db, dataDir, puStore, recipeStore, cangStore,
       curStep ? `当前大运：${curStep.gz}（${curStep.startYear}–${curStep.endYear}，${curStep.startAge}岁起）` : '',
       curYearObj ? `当前流年：${nowYear} ${curYearObj.gz}（虚岁${curYearObj.age}，小运${curYearObj.xiaoyun || '无'}）` : '',
     ].filter(Boolean)
-    parts.push(`## 先天底座（八字）\n出生：${s.birth.date} ${s.birth.time}（${s.birth.place || s.birth.zone}）\n四柱：${pillarLine}${s.basis?.trueSolar ? `\n真太阳时：${s.basis.trueSolar}` : ''}${extraLines.length ? `\n${extraLines.join('\n')}` : ''}`)
+    const profileLine = s.profile?.label && s.profile.label !== '本人'
+      ? `命主：${s.profile.label}${s.profile.relation ? `（${s.profile.relation}）` : ''}\n`
+      : ''
+    parts.push(`## 先天底座（八字）\n${profileLine}出生：${s.birth.date} ${s.birth.time}（${s.birth.place || s.birth.zone}）\n四柱：${pillarLine}${s.basis?.trueSolar ? `\n真太阳时：${s.basis.trueSolar}` : ''}${extraLines.length ? `\n${extraLines.join('\n')}` : ''}`)
   }
 
   const digao = readDigao(dataDir)

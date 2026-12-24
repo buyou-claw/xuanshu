@@ -16,14 +16,21 @@ function timeAlgCodeFromLabel(label?: string): number {
   return text.includes('直接') || text.includes('钟表') ? 1 : 0
 }
 
+const RELATION_OPTIONS = ['本人', '伴侣', '家人', '朋友', '同事', '其他']
+
 /**
- * SLOT(T03): 冷启动八字录入向导（含城市检索 / 手动经纬度 / 4 分钟微调 / 上游澄清闸演示）。
+ * SLOT(T03): 冷启动 / 新增 / 编辑八字录入向导（支持多人命盘档案、城市检索 / 手动经纬度 / 4 分钟微调 / 上游澄清闸）。
  */
 export function BaziWizardModal() {
   const { bazi, setBaziEstablished, skipColdStart, overlays, setOverlays } = usePrototype()
   const { pushToast } = useToast()
 
+  const isAddMode = Boolean(overlays.baziWizardIsNew)
+  const isEditMode = Boolean(overlays.baziWizardPrefill && !isAddMode)
+
   const [step, setStep] = useState<1 | 2 | 3>(1)
+  const [profileLabel, setProfileLabel] = useState('本人')
+  const [profileRelation, setProfileRelation] = useState('本人')
   const [gender, setGender] = useState<'男' | '女'>('男')
   const [birthDate, setBirthDate] = useState('1994-05-18')
   const [birthTime, setBirthTime] = useState('09:40')
@@ -43,7 +50,9 @@ export function BaziWizardModal() {
     setStep(1)
     setClarificationMessage(null)
     setSubmitting(false)
-    if (overlays.baziWizardPrefill) {
+    if (overlays.baziWizardPrefill && !overlays.baziWizardIsNew) {
+      setProfileLabel(bazi.label || '本人')
+      setProfileRelation(bazi.relation || '本人')
       setGender(bazi.gender)
       setBirthDate(bazi.birthDate)
       setBirthTime(bazi.birthTime)
@@ -60,6 +69,8 @@ export function BaziWizardModal() {
       setLat(String(bazi.latitude))
       setTimeAlgCode(timeAlgCodeFromLabel(bazi.timeAlg))
     } else {
+      setProfileLabel(overlays.baziWizardIsNew ? '' : '本人')
+      setProfileRelation(overlays.baziWizardIsNew ? '家人' : '本人')
       setGender('男')
       setBirthDate('1994-05-18')
       setBirthTime('09:40')
@@ -74,7 +85,7 @@ export function BaziWizardModal() {
       .then((res) => {
         if (cancelled || !Array.isArray(res?.cities) || res.cities.length === 0) return
         setCities(res.cities)
-        if (overlays.baziWizardPrefill) {
+        if (overlays.baziWizardPrefill && !overlays.baziWizardIsNew) {
           const found = res.cities.find((c) => c.label === bazi.city)
           if (found) {
             setSelectedCity(found)
@@ -90,9 +101,9 @@ export function BaziWizardModal() {
       .catch(() => { /* fallback to built-in list */ })
     return () => { cancelled = true }
     // 仅在弹窗打开或切换模式时初始化，避免后台刷新 bazi 引用时打断用户步骤
-  }, [overlays.baziWizardOpen, overlays.baziWizardPrefill])
+  }, [overlays.baziWizardOpen, overlays.baziWizardPrefill, overlays.baziWizardIsNew])
 
-  const close = () => setOverlays((prev) => ({ ...prev, baziWizardOpen: false }))
+  const close = () => setOverlays((prev) => ({ ...prev, baziWizardOpen: false, baziWizardIsNew: false }))
 
   const nudgeMinutes = (delta: number) => {
     const [hh, mm] = birthTime.split(':').map(Number)
@@ -126,6 +137,10 @@ export function BaziWizardModal() {
     setClarificationMessage(null)
     try {
       const res: any = await setBaziEstablished({
+        profileId: isEditMode ? bazi.profileId : undefined,
+        label: profileLabel.trim() || (isAddMode ? undefined : '本人'),
+        relation: profileRelation,
+        isNew: isAddMode,
         gender,
         birthDate,
         birthTime,
@@ -159,15 +174,17 @@ export function BaziWizardModal() {
       open={overlays.baziWizardOpen}
       onClose={close}
       widthClass="max-w-[560px]"
-      title={overlays.baziWizardPrefill ? '修改出生信息' : '立起你的先天底座'}
+      title={isAddMode ? '新增命盘档案' : isEditMode ? '修改出生信息' : '立起你的先天底座'}
       subtitle={
-        overlays.baziWizardPrefill
-          ? '可随时修正出生时刻、出生地点或时间口径；点击「确认更新」后才会重算命盘。'
-          : '录入只负责记录原始钟表时与地点，真太阳时由玄学底座统一计算。'
+        isAddMode
+          ? '可为伴侣、家人或合作方单独建盘，并随时在「今日」与「档案 → 命盘」一键切换。'
+          : isEditMode
+            ? '可随时修正出生时刻、出生地点或时间口径；点击「确认更新」后才会重算命盘。'
+            : '录入只负责记录原始钟表时与地点，真太阳时由玄学底座统一计算。'
       }
       footer={
         <div className="flex w-full items-center justify-between gap-2">
-          {overlays.baziWizardPrefill ? (
+          {isEditMode || isAddMode ? (
             <Button variant="ghost" size="sm" onClick={close}>
               取消
             </Button>
@@ -202,7 +219,7 @@ export function BaziWizardModal() {
                 onClick={handleConfirm}
               >
                 <Check className="h-3.5 w-3.5" />
-                {submitting ? '正在出盘…' : (overlays.baziWizardPrefill ? '确认更新' : '确认立盘')}
+                {submitting ? '正在出盘…' : (isEditMode ? '确认更新' : isAddMode ? '保存并切换' : '确认立盘')}
               </Button>
             )}
           </div>
@@ -239,6 +256,29 @@ export function BaziWizardModal() {
 
       {step === 1 && (
         <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">档案称呼</label>
+              <Input
+                value={profileLabel}
+                onChange={(e) => setProfileLabel(e.target.value)}
+                placeholder={isAddMode ? '如：伴侣、母亲、合作方' : '本人'}
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-[12.5px] font-medium text-[var(--xs-text-secondary)]">关系</label>
+              <select
+                value={profileRelation}
+                onChange={(e) => setProfileRelation(e.target.value)}
+                className="h-9 w-full rounded-[10px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-3 text-[13px] text-[var(--xs-text-primary)] outline-none focus:border-[var(--xs-brand)]"
+              >
+                {RELATION_OPTIONS.map((r) => (
+                  <option key={r} value={r}>{r}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
           <div>
             <div className="mb-1.5 text-[12.5px] font-medium text-[var(--xs-text-secondary)]">乾坤（排大运顺逆）</div>
             <div className="inline-flex rounded-[10px] border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] p-1">
@@ -366,6 +406,10 @@ export function BaziWizardModal() {
       {step === 3 && (
         <div className="space-y-4">
           <div className="rounded-[12px] border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] p-4 space-y-2 text-[13.5px]">
+            <div className="flex justify-between">
+              <span className="text-[12.5px] text-[var(--xs-text-tertiary)]">档案称呼</span>
+              <span className="font-medium">{(profileLabel.trim() || (isAddMode ? '新命盘' : '本人'))}（{profileRelation}）</span>
+            </div>
             <div className="flex justify-between">
               <span className="text-[var(--xs-text-tertiary)]">出生信息</span>
               <span className="font-medium">{gender} · {birthDate} {birthTime}</span>

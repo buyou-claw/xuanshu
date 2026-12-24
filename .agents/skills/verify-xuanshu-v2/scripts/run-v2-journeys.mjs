@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { createDesktopNotifyServer } from '../../../../packages/xuanshu-desktop/src/notify-server.mjs'
 import { createXuanshuServer } from '../../../../packages/xuanshu-server/src/server.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -25,6 +26,7 @@ if (args.includes('--help') || args.includes('-h')) {
     '  --playwright-dir <dir>   Path to playwright package directory',
     '  --channel <name>         Browser channel override (default: msedge when installed)',
     '  --headed                 Launch browser with visible window',
+    '  --with-real-horosa       Start real local horosa-skill v0.57.0 MCP and verify bazi + huangli',
     '  --help                   Show this help',
   ].join('\n'))
   process.exit(0)
@@ -60,6 +62,18 @@ function sleep(ms) {
 
 function sha256File(filePath) {
   return createHash('sha256').update(readFileSync(filePath)).digest('hex')
+}
+
+function getFreePort(host = '127.0.0.1') {
+  return new Promise((resolvePort, rejectPort) => {
+    const srv = net.createServer()
+    srv.once('error', rejectPort)
+    srv.listen(0, host, () => {
+      const addr = srv.address()
+      const port = typeof addr === 'object' && addr ? addr.port : 0
+      srv.close(() => resolvePort(port))
+    })
+  })
 }
 
 function checkPortFree(port, host = '127.0.0.1') {
@@ -273,11 +287,14 @@ async function main() {
   writeFileSync(join(workspaceDir, 'proj-beta', 'README.md'), '# proj-beta\nBeta project metadata\n', 'utf8')
   writeFileSync(join(workspaceDir, 'node_modules', 'ignored', 'README.md'), '# ignored\nShould be excluded\n', 'utf8')
 
+  const withRealHorosa = args.includes('--with-real-horosa')
   const syntheticApiKey = `sk-verify-${createHash('sha256').update(stamp).digest('hex').slice(0, 16)}`
+  const notifyToken = `nt-verify-${createHash('sha256').update(`${stamp}-n`).digest('hex').slice(0, 16)}`
+  const receivedNotifications = []
   const report = {
     startedAt: new Date().toISOString(),
     outDir,
-    mode: 'isolated-mock-reasoning-llm',
+    mode: withRealHorosa ? 'real-horosa-v0.57.0+mock-llm' : 'isolated-mock-reasoning-llm',
     browser: null,
     doctor: {},
     steps: [],
@@ -302,23 +319,42 @@ async function main() {
   }
 
   let mockLlm = null
+  let notifySrv = null
+  let notifyUrl = null
   let srv = null
   let browser = null
   let chosenPort = null
+  let horosaPort = 8765
 
   try {
     mockLlm = await startMockReasoningLlm()
+    notifySrv = createDesktopNotifyServer({
+      token: notifyToken,
+      showNotification: (payload) => {
+        receivedNotifications.push(payload)
+        return { shown: true }
+      },
+    })
+    const notifyListening = await notifySrv.listen()
+    notifyUrl = notifyListening.url
+    if (withRealHorosa) {
+      horosaPort = await getFreePort()
+    }
     srv = await createXuanshuServer({
       home: tempHome,
       port: 0,
+      horosaPort,
       webDistDir: DEFAULT_DIST,
       enableScheduler: false,
-      autoStartHorosa: false,
+      autoStartHorosa: withRealHorosa,
+      notifyUrl,
+      notifyToken,
     })
     chosenPort = srv.port
     const dataDir = srv.dataDir
     report.doctor.initial = await doctorCheck(srv.url, tempHome)
-    record('doctor-initial', true, `url=${srv.url} schema=v${report.doctor.initial.schemaVersion}`)
+    assert.equal(report.doctor.initial.notifyChannel, 'desktop-loopback', 'notifyChannel reports desktop-loopback')
+    record('doctor-initial', true, `url=${srv.url} schema=v${report.doctor.initial.schemaVersion} notify=desktop-loopback${withRealHorosa ? ` horosaPort=${horosaPort}` : ''}`)
 
     const pw = await loadPlaywright()
     const edgeExe = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
@@ -365,9 +401,31 @@ async function main() {
     await page.getByRole('button', { name: '下一步' }).click()
     await page.getByRole('dialog').locator('select').selectOption('1')
     await page.getByRole('button', { name: '确认立盘' }).click()
-    await page.waitForTimeout(550)
+    if (withRealHorosa) {
+      let baziReady = false
+      for (let i = 0; i < 160; i++) {
+        await sleep(500)
+        const bJson = await (await fetch(`${srv.url}/api/bazi`)).json().catch(() => null)
+        if (bJson?.state === 'ready' && bJson?.snapshot?.pillars?.day && bJson?.snapshot?.horosa?.ready) {
+          baziReady = true
+          break
+        }
+      }
+      assert.equal(baziReady, true, 'real horosa-skill v0.57.0 returned 4 pillars')
+      await page.waitForTimeout(600)
+    } else {
+      await page.waitForTimeout(550)
+    }
     const afterCast = (await page.textContent('body')) || ''
     assert.ok(afterCast.includes('1998-11-23') && afterCast.includes('14:25') && afterCast.includes('湖北 · 武汉'), 'non-default birth info renders on Today')
+    if (withRealHorosa) {
+      const baziJson = await (await fetch(`${srv.url}/api/bazi`)).json()
+      assert.equal(baziJson.snapshot.horosa.ready, true, 'horosa.ready is true')
+      assert.ok(baziJson.snapshot.detail?.dayun?.steps?.length > 0, 'real horosa returned dayun steps')
+      assert.ok(baziJson.snapshot.basis?.trueSolar, 'real horosa returned trueSolar')
+      assert.ok(afterCast.includes('大运流年'), 'interactive MingpanBoard renders dayun/liunian tabs')
+      await capture(page, '01b-real-horosa-mingpan')
+    }
     const editBirthBtn = page.getByRole('button', { name: '修改出生信息' }).first()
     assert.ok(await editBirthBtn.isVisible(), 'edit birth info button visible directly on Today')
 
@@ -410,7 +468,33 @@ async function main() {
     await page.waitForTimeout(250)
     report.knownBugsObserved.archiveDuplicateEditButtons = await page.getByRole('button', { name: '修改出生信息' }).count()
     assert.equal(report.knownBugsObserved.archiveDuplicateEditButtons, 1, '/archive/mingpan shows exactly one 修改出生信息 button')
-    record('coldstart-bazi-and-edit', true, 'prefill+customCoords verified, no MOCK_BAZI leak, single archive edit button')
+
+    // Multi-person bazi profile add -> switch -> verify
+    await page.getByRole('button', { name: '新增命盘' }).click()
+    const addProfDlg = page.getByRole('dialog').last()
+    await addProfDlg.getByPlaceholder(/伴侣、母亲/).fill('伴侣')
+    await addProfDlg.locator('select').first().selectOption('伴侣')
+    await addProfDlg.locator('input[type="date"]').fill('1995-03-09')
+    await addProfDlg.locator('input[type="time"]').fill('08:15')
+    await addProfDlg.getByRole('button', { name: '下一步' }).click()
+    await page.waitForTimeout(200)
+    await addProfDlg.getByRole('button', { name: '下一步' }).click()
+    await addProfDlg.getByRole('button', { name: '保存并切换' }).click()
+    let addedProfVisible = false
+    for (let i = 0; i < 40; i++) {
+      await sleep(250)
+      const txt = (await page.textContent('body')) || ''
+      if (txt.includes('伴侣') && txt.includes('1995-03-09')) {
+        addedProfVisible = true
+        break
+      }
+    }
+    assert.equal(addedProfVisible, true, 'secondary profile added and activated')
+    // Switch back to 本人
+    await page.getByRole('button', { name: /^本人/ }).click()
+    await page.waitForTimeout(450)
+    assert.ok(((await page.textContent('body')) || '').includes('1998-11-23'), 'switching back to 本人 restores 1998-11-23 chart')
+    record('coldstart-bazi-and-edit', true, 'prefill+customCoords+multiProfile verified, no MOCK_BAZI leak, single archive edit button')
 
     await page.getByRole('button', { name: '设置', exact: true }).click()
     await page.getByRole('button', { name: '添加自定义' }).click()
@@ -429,6 +513,13 @@ async function main() {
     const provApiText = await provApiRes.text()
     assert.ok(!provApiText.includes(syntheticApiKey), 'plaintext API key never returned by API')
     await capture(page, '03-settings-model')
+    if (withRealHorosa) {
+      await page.getByRole('button', { name: '玄学底座' }).click()
+      await page.waitForTimeout(400)
+      const hBody = (await page.textContent('body')) || ''
+      assert.ok(hBody.includes('回环就绪') && hBody.includes('0.57.0'), 'settings horosa page reports 回环就绪 v0.57.0')
+      await capture(page, '03b-settings-horosa-ready')
+    }
     record('model-config-key-isolation', true, 'secret absent in UI and API')
 
     const pusDir = join(dataDir, 'pus')
@@ -751,6 +842,11 @@ async function main() {
     await page.getByRole('button', { name: '设置', exact: true }).click()
     await page.getByRole('button', { name: '定时与通知' }).click()
     await page.waitForTimeout(250)
+    assert.ok(((await page.textContent('body')) || '').includes('桌面壳系统通知'), 'settings shows active desktop-loopback notification channel')
+    const notifyCountBefore = receivedNotifications.length
+    await page.getByRole('button', { name: '发送测试通知' }).click()
+    await page.waitForTimeout(400)
+    assert.equal(receivedNotifications.length, notifyCountBefore + 1, 'test notification delivered via loopback Bearer endpoint')
     const rikkeCard = page.locator('div').filter({ has: page.getByText('早间日课', { exact: true }) }).filter({ has: page.locator('input[type="time"]') }).last()
     const rikkeTimeInput = rikkeCard.locator('input[type="time"]')
     await rikkeTimeInput.fill('00:00')
@@ -765,14 +861,17 @@ async function main() {
     srv = await createXuanshuServer({
       home: tempHome,
       port: chosenPort,
+      horosaPort,
       webDistDir: DEFAULT_DIST,
       enableScheduler: true,
-      autoStartHorosa: false,
+      autoStartHorosa: withRealHorosa,
+      notifyUrl,
+      notifyToken,
     })
     report.doctor.afterCatchupRestart = await doctorCheck(srv.url, tempHome)
 
     let catchupReady = false
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 60; i++) {
       await sleep(250)
       const tRes = await (await fetch(`${srv.url}/api/touch`)).json()
       if ((tRes.entries || []).some((e) => e.kind === 'rikke' && e.isCatchup)) {
@@ -781,6 +880,19 @@ async function main() {
       }
     }
     assert.equal(catchupReady, true, 'startup catchup generated missed rikke entry marked isCatchup')
+    assert.ok(receivedNotifications.some((n) => n.title.includes('早间日课')), 'catchup rikke dispatched desktop loopback notification')
+    if (withRealHorosa) {
+      const hStart = await (await fetch(`${srv.url}/api/horosa/start`, { method: 'POST' })).json()
+      assert.equal(hStart.ok, true, `real horosa restarted ok (${hStart.detail})`)
+      const genReal = await (await fetch(`${srv.url}/api/touch/generate`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'rikke' }),
+      })).json()
+      assert.equal(genReal.ok, true, 'regenerated rikke with real horosa huangli')
+      const rikkeReal = genReal.entry
+      assert.ok(rikkeReal?.skeleton?.liuri && !rikkeReal.skeleton.liuri.includes('先收拢确定事项'), `real horosa_cn_huangli populated rikke skeleton (got ${rikkeReal?.skeleton?.liuri})`)
+    }
 
     const context2 = await browser.newContext({ viewport: { width: 1280, height: 900 } })
     const page2 = await context2.newPage()
@@ -848,9 +960,12 @@ async function main() {
     srv = await createXuanshuServer({
       home: tempHome,
       port: chosenPort,
+      horosaPort,
       webDistDir: DEFAULT_DIST,
       enableScheduler: false,
-      autoStartHorosa: false,
+      autoStartHorosa: withRealHorosa,
+      notifyUrl,
+      notifyToken,
     })
     report.doctor.finalRestart = await doctorCheck(srv.url, tempHome)
     const context3 = await browser.newContext({ viewport: { width: 1280, height: 900 } })
@@ -861,6 +976,11 @@ async function main() {
     await page3.goto(srv.url, { waitUntil: 'networkidle' })
     await page3.waitForTimeout(400)
     assert.ok(((await page3.textContent('body')) || '').includes('1998-11-23'), 'birth info survived final restart')
+    assert.ok(((await page3.textContent('body')) || '').includes('伴侣'), 'secondary bazi profile survived final restart')
+    await page3.getByRole('button', { name: '删除命盘 伴侣' }).click()
+    await page3.getByRole('button', { name: '确认删除' }).click()
+    await page3.waitForTimeout(400)
+    assert.equal(await page3.getByRole('button', { name: /^伴侣/ }).count(), 0, 'secondary bazi profile deleted cleanly')
     await page3.getByRole('button', { name: '问事', exact: true }).click()
     await page3.waitForTimeout(350)
     assert.ok(((await page3.textContent('body')) || '').includes('结合当前节奏'), 'consult sessions survived final restart')
@@ -893,12 +1013,12 @@ async function main() {
     assert.ok(readFileSync(puContentFile, 'utf8').includes('遇到高消耗周期优先保证睡眠与书面确认'), 'sediment persisted on disk')
     assert.ok(readFileSync(join(dataDir, 'digao', 'digao.md'), 'utf8').includes('proj-alpha'), 'digao.md persisted on disk')
     assert.ok(existsSync(join(dataDir, 'skills', '验证配方', 'SKILL.md')) || readdirSync(join(dataDir, 'skills')).some((n) => !n.startsWith('_') && existsSync(join(dataDir, 'skills', n, 'SKILL.md'))), 'exported recipe SKILL.md persisted on disk')
-    report.persistence.sqlite = { sessionsCount, messagesCount, errorMsgCount, shijiCount, frozenShijiCount, bestOfAdoptedCount, providersCount, rikkeRow }
-    record('touch-catchup-backup-restart', true, `hashes=${sumsLines.length}, sessions=${sessionsCount}, messages=${messagesCount}, frozen=${frozenShijiCount}, bestof=${bestOfAdoptedCount}, rikkeRead=${rikkeRow.unread === 0}`)
+    report.persistence.sqlite = { sessionsCount, messagesCount, errorMsgCount, shijiCount, frozenShijiCount, bestOfAdoptedCount, providersCount, rikkeRow, notificationsDelivered: receivedNotifications.length }
+    record('touch-catchup-backup-restart', true, `hashes=${sumsLines.length}, sessions=${sessionsCount}, messages=${messagesCount}, frozen=${frozenShijiCount}, bestof=${bestOfAdoptedCount}, rikkeRead=${rikkeRow.unread === 0}, notify=${receivedNotifications.length}`)
 
     assert.equal(report.consoleErrors.length, 0, `unexpected console errors: ${report.consoleErrors.join('; ')}`)
     assert.equal(report.pageErrors.length, 0, `page errors: ${report.pageErrors.join('; ')}`)
-    record('zero-unexpected-browser-errors', true, `0 unexpected console errors (${report.expectedConsoleErrors.length} expected 400 from rejected nested backup), 0 page errors`)
+    record('zero-unexpected-browser-errors', true, `0 unexpected console errors (${report.expectedConsoleErrors.length} expected 400: _base guard + rejected nested backup), 0 page errors`)
     report.ok = true
   } catch (err) {
     report.error = err instanceof Error ? err.message : String(err)
@@ -907,8 +1027,13 @@ async function main() {
   } finally {
     if (browser) await browser.close().catch(() => {})
     if (srv) await srv.close().catch(() => {})
+    if (notifySrv) await notifySrv.close().catch(() => {})
     if (mockLlm) await mockLlm.close().catch(() => {})
     report.cleanup.portReleased = chosenPort ? await checkPortFree(chosenPort) : true
+    if (withRealHorosa) {
+      await sleep(500)
+      report.cleanup.horosaPortReleased = await checkPortFree(horosaPort)
+    }
     rmSync(scratchRoot, { recursive: true, force: true })
     report.cleanup.tempHomeRemoved = !existsSync(scratchRoot)
     report.finishedAt = new Date().toISOString()

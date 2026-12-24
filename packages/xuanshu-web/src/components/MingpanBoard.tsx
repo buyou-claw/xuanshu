@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
-import { ChevronRight, Compass, Pencil, RefreshCw, Sparkles } from 'lucide-react'
-import type { BaziDayunStep, BaziDayunYear, BaziPillar, BaziSnapshot } from '../types/prototype'
-import { Badge, Button, Card, cn } from './ui/primitives'
+import { ChevronRight, Compass, Pencil, Plus, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
+import type { BaziDayunStep, BaziDayunYear, BaziPillar, BaziProfileSummary, BaziSnapshot } from '../types/prototype'
+import { Badge, Button, Card, ConfirmDialog, cn } from './ui/primitives'
 
 const STEM_ELEMENT: Record<string, string> = {
   甲: '木', 乙: '木', 丙: '火', 丁: '火', 戊: '土', 己: '土', 庚: '金', 辛: '金', 壬: '水', 癸: '水',
@@ -72,20 +72,103 @@ const PILLAR_KEY_BY_LABEL: Record<string, string> = {
  *   - 悬停或点击大运/流年即时联动切换十年流年、小运与动态岁运列；
  *   - 可切换「大运流年 / 格局用神 / 神煞合冲 / 盲派卦释」四维面板。
  */
+export function BaziProfileBar({
+  profiles,
+  onSwitchProfile,
+  onAddProfile,
+  onDeleteProfile,
+}: {
+  profiles: BaziProfileSummary[]
+  onSwitchProfile?: (id: string) => void
+  onAddProfile?: () => void
+  onDeleteProfile?: (id: string) => void
+}) {
+  const [confirmDeleteProf, setConfirmDeleteProf] = useState<BaziProfileSummary | null>(null)
+  if (profiles.length === 0 && !onAddProfile) return null
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--xs-border)]">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          {profiles.map((p) => (
+            <div
+              key={p.id}
+              className={cn(
+                'inline-flex items-center rounded-full border text-[12px] transition-colors',
+                p.active
+                  ? 'border-[var(--xs-brand-border)] bg-[var(--xs-brand-soft)] text-[var(--xs-brand)] font-medium'
+                  : 'border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] text-[var(--xs-text-secondary)] hover:border-[var(--xs-border-strong)]',
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => !p.active && onSwitchProfile?.(p.id)}
+                className="px-2.5 py-1 cursor-pointer inline-flex items-center gap-1"
+                aria-pressed={p.active}
+              >
+                <span>{p.label}</span>
+                {p.dayPillar && <span className="opacity-70 font-serif-xs">{p.dayPillar}</span>}
+              </button>
+              {onDeleteProfile && profiles.length > 1 && (
+                <button
+                  type="button"
+                  aria-label={`删除命盘 ${p.label}`}
+                  onClick={() => setConfirmDeleteProf(p)}
+                  className="pr-2 py-1 opacity-60 hover:opacity-100 hover:text-[var(--xs-danger-fg)] cursor-pointer"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+        {onAddProfile && (
+          <Button variant="ghost" size="xs" onClick={onAddProfile}>
+            <Plus className="h-3 w-3" />
+            新增命盘
+          </Button>
+        )}
+      </div>
+      <ConfirmDialog
+        open={Boolean(confirmDeleteProf)}
+        onClose={() => setConfirmDeleteProf(null)}
+        onConfirm={() => {
+          if (confirmDeleteProf) onDeleteProfile?.(confirmDeleteProf.id)
+        }}
+        title="确认删除这份命盘档案？"
+        description={
+          <>
+            删除「<strong>{confirmDeleteProf?.label}</strong>」后将从本地移除；若它是当前命盘，系统会自动切换回剩余的另一份档案。
+          </>
+        }
+        confirmLabel="确认删除"
+        danger
+      />
+    </>
+  )
+}
+
 export function MingpanBoard({
   bazi,
+  profiles = [],
   compact = false,
   onRecast,
   onAskWithContext,
   onOpenArchive,
   onRelog,
+  onSwitchProfile,
+  onAddProfile,
+  onDeleteProfile,
 }: {
   bazi: BaziSnapshot
+  profiles?: BaziProfileSummary[]
   compact?: boolean
   onRecast?: () => void
   onAskWithContext?: (prompt: string) => void
   onOpenArchive?: () => void
   onRelog?: () => void
+  onSwitchProfile?: (id: string) => void
+  onAddProfile?: () => void
+  onDeleteProfile?: (id: string) => void
 }) {
   const currentYear = new Date().getFullYear()
   const detail = bazi.detail
@@ -139,6 +222,14 @@ export function MingpanBoard({
 
   return (
     <Card className={cn('border-[var(--xs-baseplate-border)] bg-[var(--xs-bg-surface)] shadow-[var(--xs-shadow-sm)]', compact ? 'p-4 lg:p-5 space-y-4' : 'p-5 lg:p-6 space-y-5')}>
+      {/* 0. 多人命盘档案切换栏 */}
+      <BaziProfileBar
+        profiles={profiles}
+        onSwitchProfile={onSwitchProfile}
+        onAddProfile={onAddProfile}
+        onDeleteProfile={onDeleteProfile}
+      />
+
       {/* 1. 顶部身份与口径栏 */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1.5 min-w-0">
@@ -157,6 +248,7 @@ export function MingpanBoard({
             {detail?.meta?.zodiac && <span>生肖：{detail.meta.zodiac}</span>}
             {detail?.meta?.solarTerm && <span>{detail.meta.solarTerm}</span>}
             {detail?.meta?.tiaohou && <span>调候：{detail.meta.tiaohou}</span>}
+            {bazi.city && <span>出生地：{bazi.city}</span>}
             <span>钟表 {bazi.birthDate} {bazi.birthTime}</span>
             <span>
               真太阳时 <strong className="font-medium text-[var(--xs-text-primary)]">{bazi.trueSolarTime}</strong>

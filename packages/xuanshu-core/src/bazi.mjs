@@ -7,7 +7,8 @@
  *   - 返回四柱：env.data.bazi.fourColumns.{year, month, day, time}.ganzi（时柱键是 time）；
  *   - 真太阳时：从 env.data.snapshot_text 解析「真太阳时：YYYY-MM-DD HH:mm:ss」。
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomic } from './atomic.mjs'
 import {
@@ -18,6 +19,8 @@ import {
 } from './horosa.mjs'
 
 export const BAZI_SNAPSHOT_SCHEMA = 'xuanshu/bazi-snapshot@1'
+export const BAZI_PROFILES_SCHEMA = 'xuanshu/bazi-profiles@1'
+const PROFILE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/i
 export const TIME_ALG_LABELS = {
   0: '真太阳时（经度 + 均时差校正）',
   1: '钟表时（直接时间，不做校正）',
@@ -45,6 +48,170 @@ const DEFAULT_CLARIFICATION_NOTES =
 
 export function baziSnapshotFile(dataDir) {
   return join(dataDir, 'bazi', 'snapshot.json')
+}
+
+function baziProfilesDir(dataDir) {
+  return join(dataDir, 'bazi', 'profiles')
+}
+
+function baziProfilesIndexFile(dataDir) {
+  return join(baziProfilesDir(dataDir), 'index.json')
+}
+
+function baziProfileFile(dataDir, profileId) {
+  const id = String(profileId || '').trim()
+  if (!PROFILE_ID_RE.test(id)) {
+    throw new Error('无效的命盘档案标识')
+  }
+  return join(baziProfilesDir(dataDir), `${id}.json`)
+}
+
+function loadProfileSnapshot(dataDir, profileId) {
+  const file = baziProfileFile(dataDir, profileId)
+  if (!existsSync(file)) return null
+  try {
+    const data = JSON.parse(readFileSync(file, 'utf8'))
+    if (data?.schema !== BAZI_SNAPSHOT_SCHEMA || !data?.birth) return null
+    return data
+  } catch {
+    return null
+  }
+}
+
+function readProfilesIndex(dataDir, { migrate = true } = {}) {
+  const idxFile = baziProfilesIndexFile(dataDir)
+  if (existsSync(idxFile)) {
+    try {
+      const raw = JSON.parse(readFileSync(idxFile, 'utf8'))
+      if (raw?.schema === BAZI_PROFILES_SCHEMA && Array.isArray(raw.profiles)) {
+        return {
+          schema: BAZI_PROFILES_SCHEMA,
+          activeId: typeof raw.activeId === 'string' && raw.activeId ? raw.activeId : null,
+          profiles: raw.profiles.filter((p) => p && PROFILE_ID_RE.test(String(p.id || ''))),
+        }
+      }
+    } catch { /* fall through to migrate */ }
+  }
+  if (migrate) {
+    const legacyFile = baziSnapshotFile(dataDir)
+    if (existsSync(legacyFile)) {
+      try {
+        const snap = JSON.parse(readFileSync(legacyFile, 'utf8'))
+        if (snap?.schema === BAZI_SNAPSHOT_SCHEMA && snap?.birth) {
+          const id = 'self'
+          const label = String(snap.profile?.label || '本人').trim() || '本人'
+          const relation = String(snap.profile?.relation || '本人').trim() || '本人'
+          const migrated = { ...snap, profile: { id, label, relation } }
+          mkdirSync(baziProfilesDir(dataDir), { recursive: true })
+          writeFileAtomic(baziProfileFile(dataDir, id), `${JSON.stringify(migrated, null, 2)}\n`)
+          const idx = {
+            schema: BAZI_PROFILES_SCHEMA,
+            activeId: id,
+            profiles: [{ id, label, relation, updatedAt: snap.generatedAt || new Date().toISOString() }],
+          }
+          writeFileAtomic(idxFile, `${JSON.stringify(idx, null, 2)}\n`)
+          return idx
+        }
+      } catch { /* ignore broken legacy snapshot */ }
+    }
+  }
+  return { schema: BAZI_PROFILES_SCHEMA, activeId: null, profiles: [] }
+}
+
+function writeProfilesIndex(dataDir, index) {
+  mkdirSync(baziProfilesDir(dataDir), { recursive: true })
+  writeFileAtomic(
+    baziProfilesIndexFile(dataDir),
+    `${JSON.stringify({ schema: BAZI_PROFILES_SCHEMA, activeId: index.activeId ?? null, profiles: index.profiles }, null, 2)}\n`,
+  )
+}
+
+export function listBaziProfiles(dataDir) {
+  const index = readProfilesIndex(dataDir, { migrate: true })
+  const profiles = index.profiles.map((meta) => {
+    const snap = loadProfileSnapshot(dataDir, meta.id)
+    return {
+      id: meta.id,
+      label: meta.label || '命盘',
+      relation: meta.relation || '本人',
+      gender: snap?.birth?.gender === '女' ? '女' : '男',
+      birthDate: snap?.birth?.date || '',
+      birthTime: snap?.birth?.time || '',
+      place: snap?.birth?.place || '',
+      dayPillar: snap?.pillars?.day || '',
+      pillarsReady: Boolean(snap?.pillars?.year && snap?.pillars?.month && snap?.pillars?.day && snap?.pillars?.hour),
+      updatedAt: snap?.generatedAt || meta.updatedAt || '',
+      active: meta.id === index.activeId,
+    }
+  })
+  return { activeId: index.activeId, profiles }
+}
+
+export function switchActiveBaziProfile(dataDir, profileId) {
+  const id = String(profileId || '').trim()
+  if (!PROFILE_ID_RE.test(id)) {
+    throw new Error('无效的命盘档案标识')
+  }
+  const index = readProfilesIndex(dataDir, { migrate: true })
+  const entry = index.profiles.find((p) => p.id === id)
+  if (!entry) throw new Error('未找到指定的命盘档案')
+  const snap = loadProfileSnapshot(dataDir, id)
+  if (!snap) throw new Error('该命盘档案数据损坏或丢失')
+  const synced = {
+    ...snap,
+    profile: { id: entry.id, label: entry.label || '本人', relation: entry.relation || '本人' },
+  }
+  index.activeId = id
+  writeProfilesIndex(dataDir, index)
+  writeBaziSnapshot(dataDir, synced)
+  return { ok: true, activeId: id, snapshot: synced, ...listBaziProfiles(dataDir) }
+}
+
+export function deleteBaziProfile(dataDir, profileId) {
+  const id = String(profileId || '').trim()
+  if (!PROFILE_ID_RE.test(id)) {
+    throw new Error('无效的命盘档案标识')
+  }
+  const index = readProfilesIndex(dataDir, { migrate: true })
+  const idx = index.profiles.findIndex((p) => p.id === id)
+  if (idx === -1) throw new Error('未找到指定的命盘档案')
+
+  const file = baziProfileFile(dataDir, id)
+  if (existsSync(file)) {
+    try { unlinkSync(file) } catch { /* ignore */ }
+  }
+  const remaining = index.profiles.filter((p) => p.id !== id)
+  let nextActiveId = index.activeId
+  let nextSnapshot = null
+
+  if (index.activeId === id) {
+    if (remaining.length > 0) {
+      nextActiveId = remaining[0].id
+      const snap = loadProfileSnapshot(dataDir, nextActiveId)
+      if (snap) {
+        nextSnapshot = {
+          ...snap,
+          profile: { id: remaining[0].id, label: remaining[0].label || '本人', relation: remaining[0].relation || '本人' },
+        }
+        writeBaziSnapshot(dataDir, nextSnapshot)
+      }
+    } else {
+      nextActiveId = null
+      const snapFile = baziSnapshotFile(dataDir)
+      if (existsSync(snapFile)) {
+        try { unlinkSync(snapFile) } catch { /* ignore */ }
+      }
+      const basePuPath = join(dataDir, 'pus', '_base', 'manifest.md')
+      if (existsSync(basePuPath)) {
+        try { unlinkSync(basePuPath) } catch { /* ignore */ }
+      }
+    }
+  } else if (nextActiveId) {
+    nextSnapshot = loadProfileSnapshot(dataDir, nextActiveId)
+  }
+
+  writeProfilesIndex(dataDir, { activeId: nextActiveId, profiles: remaining })
+  return { ok: true, deletedId: id, activeId: nextActiveId, snapshot: nextSnapshot, ...listBaziProfiles(dataDir) }
 }
 
 export function searchCities(query = '', limit = 20) {
@@ -491,11 +658,60 @@ export function writeBaziSnapshot(dataDir, snapshot) {
     ? `年柱 ${snapshot.pillars.year} · 月柱 ${snapshot.pillars.month} · 日柱 ${snapshot.pillars.day} · 时柱 ${snapshot.pillars.hour}`
     : '待玄学底座出盘'
   const solarLine = snapshot.basis?.trueSolar ? `真太阳时：${snapshot.basis.trueSolar}` : '真太阳时：尚未由底座计算'
+  const profileLabel = snapshot.profile?.label && snapshot.profile.label !== '本人'
+    ? `底座（${snapshot.profile.label}）`
+    : '底座（概览）'
   writeFileAtomic(
     basePuPath,
-    `---\nspec: pu/1\nname: "底座"\nlevel: base\ntags: []\nsource: manual\nupdated_at: ${JSON.stringify(snapshot.generatedAt)}\n---\n# 底座（概览）\n${pillarsText}\n${solarLine}\n出生：${snapshot.birth.date} ${snapshot.birth.time}（${snapshot.birth.place || '自定义坐标'} · ${snapshot.birth.zone}）\n`,
+    `---\nspec: pu/1\nname: "底座"\nlevel: base\ntags: []\nsource: manual\nupdated_at: ${JSON.stringify(snapshot.generatedAt)}\n---\n# ${profileLabel}\n${pillarsText}\n${solarLine}\n出生：${snapshot.birth.date} ${snapshot.birth.time}（${snapshot.birth.place || '自定义坐标'} · ${snapshot.birth.zone}）\n`,
   )
   return file
+}
+
+function persistProfileAndMaybeActivate(dataDir, snapshot, input) {
+  const index = readProfilesIndex(dataDir, { migrate: true })
+  const isNew = input?.isNew === true
+  const rawId = typeof input?.profileId === 'string' ? input.profileId.trim() : ''
+  let targetId
+  let existingMeta = null
+
+  if (isNew) {
+    targetId = `p-${randomUUID().slice(0, 8)}`
+  } else if (rawId && PROFILE_ID_RE.test(rawId)) {
+    targetId = rawId
+    existingMeta = index.profiles.find((p) => p.id === targetId) || null
+  } else if (index.activeId) {
+    targetId = index.activeId
+    existingMeta = index.profiles.find((p) => p.id === targetId) || null
+  } else {
+    targetId = 'self'
+  }
+
+  const labelInput = typeof input?.label === 'string' ? input.label.trim().slice(0, 24) : ''
+  const relationInput = typeof input?.relation === 'string' ? input.relation.trim().slice(0, 16) : ''
+  const fallbackLabel = index.profiles.length === 0 && !isNew ? '本人' : `命盘 ${index.profiles.length + 1}`
+  const label = labelInput || existingMeta?.label || fallbackLabel
+  const relation = relationInput || existingMeta?.relation || (targetId === 'self' ? '本人' : '家人')
+
+  const stamped = {
+    ...snapshot,
+    profile: { id: targetId, label, relation },
+  }
+  mkdirSync(baziProfilesDir(dataDir), { recursive: true })
+  writeFileAtomic(baziProfileFile(dataDir, targetId), `${JSON.stringify(stamped, null, 2)}\n`)
+
+  const nextMeta = { id: targetId, label, relation, updatedAt: stamped.generatedAt }
+  const nextProfiles = existingMeta
+    ? index.profiles.map((p) => (p.id === targetId ? nextMeta : p))
+    : [...index.profiles, nextMeta]
+  const shouldActivate = input?.setActive !== false || !index.activeId || index.activeId === targetId
+  const nextActiveId = shouldActivate ? targetId : index.activeId
+  writeProfilesIndex(dataDir, { activeId: nextActiveId, profiles: nextProfiles })
+
+  if (shouldActivate) {
+    writeBaziSnapshot(dataDir, stamped)
+  }
+  return stamped
 }
 
 /**
@@ -560,8 +776,8 @@ export async function castOrSaveBazi(dataDir, input, { horosaPort, autoStart = f
           },
           horosa: { ready: true, version: parsed.version },
         }
-        writeBaziSnapshot(dataDir, snapshot)
-        return { ok: true, horosaUsed: true, snapshot }
+        const savedSnapshot = persistProfileAndMaybeActivate(dataDir, snapshot, input)
+        return { ok: true, horosaUsed: true, snapshot: savedSnapshot, ...listBaziProfiles(dataDir) }
       }
       failureNote = parsed.message
     } else {
@@ -581,19 +797,37 @@ export async function castOrSaveBazi(dataDir, input, { horosaPort, autoStart = f
     },
     horosa: { ready: false, note: failureNote },
   }
-  writeBaziSnapshot(dataDir, snapshot)
+  const savedSnapshot = persistProfileAndMaybeActivate(dataDir, snapshot, input)
   return {
     ok: true,
     horosaUsed: false,
     message: `出生信息已保存，暂未完成出盘：${failureNote}`,
-    snapshot,
+    snapshot: savedSnapshot,
+    ...listBaziProfiles(dataDir),
   }
 }
 
-export async function recastSavedBazi(dataDir, { horosaPort, autoStart = true } = {}) {
-  const existing = readBaziSnapshot(dataDir)
-  if (existing.state !== 'ready' || !existing.snapshot?.birth) {
+export async function recastSavedBazi(dataDir, { profileId, horosaPort, autoStart = true } = {}) {
+  const targetId = typeof profileId === 'string' && profileId.trim() ? profileId.trim() : null
+  let snap = null
+  if (targetId) {
+    snap = loadProfileSnapshot(dataDir, targetId)
+  } else {
+    const existing = readBaziSnapshot(dataDir)
+    snap = existing.state === 'ready' ? existing.snapshot : null
+  }
+  if (!snap?.birth) {
     throw new Error('尚未保存出生信息，请先录入出生时刻与地点。')
   }
-  return castOrSaveBazi(dataDir, existing.snapshot.birth, { horosaPort, autoStart })
+  return castOrSaveBazi(
+    dataDir,
+    {
+      ...snap.birth,
+      profileId: targetId || snap.profile?.id,
+      label: snap.profile?.label,
+      relation: snap.profile?.relation,
+      setActive: true,
+    },
+    { horosaPort, autoStart },
+  )
 }

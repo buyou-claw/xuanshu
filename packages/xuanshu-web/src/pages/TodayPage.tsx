@@ -11,7 +11,7 @@ import { api } from '../lib/api'
 import { usePrototype } from '../store/prototype-store'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
-import { MingpanBoard } from '../components/MingpanBoard'
+import { BaziProfileBar, MingpanBoard } from '../components/MingpanBoard'
 import { Badge, Banner, Button, Card, EmptyState, Skeleton, Textarea, cn } from '../components/ui/primitives'
 
 /**
@@ -22,7 +22,10 @@ export function TodayPage() {
     mode,
     setMode,
     bazi,
+    baziProfiles,
     recastBazi,
+    switchBaziProfile,
+    deleteBaziProfile,
     coldStartSkipped,
     skipColdStart,
     touchEntries,
@@ -47,10 +50,13 @@ export function TodayPage() {
   const todayDateHeader = `${now.getFullYear()} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${weekdayLabel}${ganzhiLabel}`
 
   const openEditBirthWizard = () =>
-    setOverlays((p) => ({ ...p, baziWizardOpen: true, baziWizardPrefill: true }))
+    setOverlays((p) => ({ ...p, baziWizardOpen: true, baziWizardPrefill: true, baziWizardIsNew: false }))
 
   const openCreateBirthWizard = () =>
-    setOverlays((p) => ({ ...p, baziWizardOpen: true, baziWizardPrefill: false }))
+    setOverlays((p) => ({ ...p, baziWizardOpen: true, baziWizardPrefill: false, baziWizardIsNew: false }))
+
+  const openAddBirthWizard = () =>
+    setOverlays((p) => ({ ...p, baziWizardOpen: true, baziWizardPrefill: false, baziWizardIsNew: true }))
 
   const submitQuickAsk = () => {
     const clean = todayDraft.trim()
@@ -153,7 +159,28 @@ export function TodayPage() {
             </div>
           </Card>
         ) : bazi.established && bazi.pillarsReady === false ? (
-          <Card className="border-[var(--xs-warning-border)] bg-[var(--xs-warning-bg)]/45 p-4 lg:p-5 flex flex-wrap items-center justify-between gap-3">
+          <Card className="border-[var(--xs-warning-border)] bg-[var(--xs-warning-bg)]/45 p-4 lg:p-5 space-y-3">
+            <BaziProfileBar
+              profiles={baziProfiles}
+              onSwitchProfile={async (id) => {
+                try {
+                  await switchBaziProfile(id)
+                  pushToast({ tone: 'success', title: '已切换当前命盘档案' })
+                } catch (err) {
+                  pushToast({ tone: 'danger', title: '切换失败', description: err instanceof Error ? err.message : String(err) })
+                }
+              }}
+              onAddProfile={openAddBirthWizard}
+              onDeleteProfile={async (id) => {
+                try {
+                  await deleteBaziProfile(id)
+                  pushToast({ tone: 'info', title: '已删除命盘档案' })
+                } catch (err) {
+                  pushToast({ tone: 'danger', title: '删除失败', description: err instanceof Error ? err.message : String(err) })
+                }
+              }}
+            />
+            <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1 min-w-0 max-w-[600px]">
               <div className="flex items-center gap-2 flex-wrap">
                 <Badge tone="warning">出生信息已存 · 待出盘</Badge>
@@ -193,6 +220,7 @@ export function TodayPage() {
                 查看详情
               </Button>
             </div>
+            </div>
           </Card>
         ) : !bazi.established ? (
           <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
@@ -208,7 +236,25 @@ export function TodayPage() {
         ) : (
           <MingpanBoard
             bazi={bazi}
+            profiles={baziProfiles}
             compact
+            onSwitchProfile={async (id) => {
+              try {
+                await switchBaziProfile(id)
+                pushToast({ tone: 'success', title: '已切换当前命盘档案' })
+              } catch (err) {
+                pushToast({ tone: 'danger', title: '切换失败', description: err instanceof Error ? err.message : String(err) })
+              }
+            }}
+            onAddProfile={openAddBirthWizard}
+            onDeleteProfile={async (id) => {
+              try {
+                await deleteBaziProfile(id)
+                pushToast({ tone: 'info', title: '已删除命盘档案' })
+              } catch (err) {
+                pushToast({ tone: 'danger', title: '删除失败', description: err instanceof Error ? err.message : String(err) })
+              }
+            }}
             onRecast={async () => {
               pushToast({ tone: 'info', title: '正在重新出盘…' })
               try {

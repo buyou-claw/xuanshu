@@ -16,6 +16,7 @@ import {
   HOROSA_PORT,
   openXuanshuDb,
   resolveDataDir,
+  resolveNotifyChannel,
   resolveXuanshuHome,
   runSchedulerTick,
   runStartupCatchup,
@@ -71,10 +72,19 @@ export async function createXuanshuServer({
   webDistDir,
   enableScheduler = false,
   autoStartHorosa = enableScheduler,
+  notifyUrl,
+  notifyToken,
+  enableOsNotify = false,
   env = process.env,
   homedirPath,
   realHome,
 } = {}) {
+  const notify = {
+    notifyUrl: notifyUrl ?? env.XUANSHU_NOTIFY_URL ?? '',
+    notifyToken: notifyToken ?? env.XUANSHU_NOTIFY_TOKEN ?? '',
+    enableOsNotify: Boolean(enableOsNotify),
+  }
+  const notifyChannel = resolveNotifyChannel(notify)
   // 1. 隔离 home 硬门（先于任何磁盘写入）
   const resolved = resolveXuanshuHome({ explicitHome, env, homedirPath, realHome })
   const dataDir = resolveDataDir({ home: resolved.home, env, homedirPath, realHome })
@@ -88,7 +98,7 @@ export async function createXuanshuServer({
   // 3. 幂等初始化 SQLite
   const dbPath = join(dataDir, 'xuanshu.db')
   const dbHandle = openXuanshuDb({ dbPath })
-  const handleApi = createApiRouter({ db: dbHandle.db, dataDir, horosaPort, autoStartHorosa })
+  const handleApi = createApiRouter({ db: dbHandle.db, dataDir, horosaPort, autoStartHorosa, notify })
 
   // 4. 启动补课 + 60s 持久化定时调度器（带重入锁，避免慢 LLM/底座调用重叠）
   let schedulerTimer = null
@@ -107,13 +117,14 @@ export async function createXuanshuServer({
         schedulerRunning = false
       }
     }
-    runExclusive('启动补课', () => runStartupCatchup({ db: dbHandle.db, dataDir, horosaPort }))
+    runExclusive('启动补课', () => runStartupCatchup({ db: dbHandle.db, dataDir, horosaPort, notify }))
     schedulerTimer = setInterval(() => {
       runExclusive('定时调度', () =>
         runSchedulerTick({
           db: dbHandle.db,
           dataDir,
           horosaPort,
+          notify,
           puStore: puStoreForSch,
           recipeStore: recipeStoreForSch,
         }),
@@ -144,6 +155,7 @@ export async function createXuanshuServer({
         ftsEnabled: dbHandle.ftsEnabled,
         isolatedFromDsh: true,
         horosaPort,
+        notifyChannel,
         startedAt,
         timestamp: new Date().toISOString(),
       })

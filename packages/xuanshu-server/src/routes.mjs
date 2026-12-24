@@ -19,6 +19,7 @@ import {
   createSession,
   decideBestOf,
   DEFAULT_MOUNT_BUDGET,
+  deleteBaziProfile,
   deleteProvider,
   deleteSession,
   deleteShiji,
@@ -30,6 +31,7 @@ import {
   getExcludeRules,
   getSessionDetail,
   listAvailableMounts,
+  listBaziProfiles,
   listProjects,
   listProviders,
   listSchedules,
@@ -50,9 +52,11 @@ import {
   saveProvider,
   scanProjectsIntoShiji,
   searchCities,
+  sendDesktopNotification,
   setDefaultProvider,
   setExcludeRules,
   startHorosaServe,
+  switchActiveBaziProfile,
   updateSchedule,
   updateSessionSelections,
 } from '@xuanshu/core'
@@ -125,7 +129,7 @@ function openWithOs(targetPath, reveal = false) {
   }
 }
 
-export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = false }) {
+export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = false, notify = {} }) {
   ensureBuiltinProviders(db)
   ensureDefaultSchedules(db)
   const cangStore = createCangStore(dataDir)
@@ -197,7 +201,18 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
         return sendJson(res, 200, await startHorosaServe({ dataDir, port: horosaPort }))
       }
       if (pathname === '/api/bazi' && method === 'GET') {
-        return sendJson(res, 200, { ok: true, ...readBaziSnapshot(dataDir) })
+        return sendJson(res, 200, { ok: true, ...readBaziSnapshot(dataDir), ...listBaziProfiles(dataDir) })
+      }
+      if (pathname === '/api/bazi/profiles' && method === 'GET') {
+        return sendJson(res, 200, { ok: true, ...listBaziProfiles(dataDir) })
+      }
+      if (pathname === '/api/bazi/profiles/switch' && method === 'POST') {
+        const body = await readJsonBody(req)
+        return sendJson(res, 200, switchActiveBaziProfile(dataDir, body?.id))
+      }
+      const baziProfDelMatch = /^\/api\/bazi\/profiles\/([^/]+)$/.exec(pathname)
+      if (baziProfDelMatch && method === 'DELETE') {
+        return sendJson(res, 200, deleteBaziProfile(dataDir, decodeURIComponent(baziProfDelMatch[1])))
       }
       if (pathname === '/api/bazi/cities' && method === 'GET') {
         const q = url.searchParams.get('q') || ''
@@ -208,7 +223,8 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
         return sendJson(res, 200, await castOrSaveBazi(dataDir, body, { horosaPort, autoStart: autoStartHorosa }))
       }
       if (pathname === '/api/bazi/recast' && method === 'POST') {
-        return sendJson(res, 200, await recastSavedBazi(dataDir, { horosaPort, autoStart: true }))
+        const body = await readJsonBody(req).catch(() => ({}))
+        return sendJson(res, 200, await recastSavedBazi(dataDir, { profileId: body?.profileId, horosaPort, autoStart: true }))
       }
 
       // ─── T04: 藏库（永不上 AI） ───
@@ -621,8 +637,17 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
         const localToday = new Date().toLocaleDateString('sv-SE', { timeZone: tz })
         const targetDate = String(body?.date || localToday)
         const aiEnabled = body?.aiEnabled !== undefined ? body.aiEnabled !== false : Boolean(sch?.aiEnabled)
-        const entry = await generateTouchEntry({ db, dataDir, horosaPort, kind, targetDate, isCatchup: false, preserveCatchup: true, aiEnabled })
+        const entry = await generateTouchEntry({ db, dataDir, horosaPort, kind, targetDate, isCatchup: false, preserveCatchup: true, aiEnabled, notify })
         return sendJson(res, 200, { ok: true, entry })
+      }
+      if (pathname === '/api/touch/test-notify' && method === 'POST') {
+        const body = await readJsonBody(req).catch(() => ({}))
+        const result = await sendDesktopNotification({
+          title: String(body?.title || '玄枢 · 测试通知'),
+          body: String(body?.body || '如果你看到这条提示，说明桌面通知通道已接通。'),
+          ...notify,
+        })
+        return sendJson(res, 200, { ok: true, delivered: result.delivered, channel: result.channel, reason: result.reason })
       }
       const touchReadMatch = /^\/api\/touch\/([^/]+)\/read$/.exec(pathname)
       if (touchReadMatch && method === 'POST') {
