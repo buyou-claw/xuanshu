@@ -30,8 +30,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const pushToast = useCallback(
     (toast: Omit<ToastItem, 'id'>) => {
       const id = nextId++
-      setItems((prev) => [...prev.slice(-3), { ...toast, id }])
-      window.setTimeout(() => dismiss(id), 4200)
+      setItems((prev) => [...prev.slice(-2), { ...toast, id }])
+      window.setTimeout(() => dismiss(id), 3200)
     },
     [dismiss],
   )

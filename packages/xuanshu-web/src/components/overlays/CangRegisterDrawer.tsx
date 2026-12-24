@@ -48,8 +48,8 @@ export function CangRegisterDrawer() {
   const formatError =
     pathTrimmed === ''
       ? null
-      : !/^[A-Za-z]:[\\/]/.test(pathTrimmed) && !pathTrimmed.startsWith('/')
-        ? '请填写完整的本地绝对路径（如 D:\\Books\\example.pdf 或 /Users/...）。'
+      : !/^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(pathTrimmed) && !pathTrimmed.startsWith('/')
+        ? '请填写完整的本地绝对路径（如 D:\\Books\\example.pdf 或 \\\\server\\share）。'
         : null
 
   useEffect(() => {
@@ -240,7 +240,7 @@ export function CangRegisterDrawer() {
               }}
               placeholder="输入签名称后回车"
             />
-            <Button variant="secondary" size="md" onClick={addTag}>
+            <Button variant="secondary" size="md" aria-label="添加签" onClick={addTag}>
               <Plus className="h-4 w-4" />
             </Button>
           </div>

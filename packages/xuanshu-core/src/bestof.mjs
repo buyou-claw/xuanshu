@@ -30,6 +30,26 @@ export async function runBestOfRound({
     throw new Error('尚未配置可用 AI 模型，请先前往「设置 → AI 模型」添加至少一个提供商。')
   }
 
+  const sessionRow = db.prepare('SELECT title FROM sessions WHERE id = ?').get(sessionId)
+  const existingMsgCount = db.prepare('SELECT COUNT(*) AS c FROM messages WHERE session_id = ?').get(sessionId).c
+  if (sessionRow && existingMsgCount === 0 && (!sessionRow.title || sessionRow.title === '新问事')) {
+    const nextTitle = prompt.length > 22 ? `${prompt.slice(0, 22)}…` : prompt
+    db.prepare('UPDATE sessions SET title = ?, checked_pus_json = ?, mounted_items_json = ?, updated_at = ? WHERE id = ?').run(
+      nextTitle,
+      JSON.stringify(checkedPus),
+      JSON.stringify(mountedIds),
+      new Date().toISOString(),
+      sessionId,
+    )
+  } else {
+    db.prepare('UPDATE sessions SET checked_pus_json = ?, mounted_items_json = ?, updated_at = ? WHERE id = ?').run(
+      JSON.stringify(checkedPus),
+      JSON.stringify(mountedIds),
+      new Date().toISOString(),
+      sessionId,
+    )
+  }
+
   // 保存用户原话
   appendMessage(db, { sessionId, role: 'user', content: prompt })
 
@@ -171,12 +191,18 @@ export async function runBestOfRound({
 export function decideBestOf(db, runId, { action, candidateId }) {
   const run = db.prepare('SELECT * FROM bestof_runs WHERE id = ?').get(runId)
   if (!run) throw new Error('未找到合参轮次')
+  if (run.status === 'cancelled') throw new Error('该合参轮次已取消，不能拍板')
   const meta = JSON.parse(run.lanes_json || '{}')
   const now = new Date().toISOString()
 
   if (action === 'adopt') {
-    const owned = db.prepare('SELECT id FROM bestof_candidates WHERE id = ? AND run_id = ?').get(candidateId, runId)
+    const owned = db
+      .prepare('SELECT id, status, content FROM bestof_candidates WHERE id = ? AND run_id = ?')
+      .get(candidateId, runId)
     if (!owned) throw new Error('候选稿不属于当前合参轮次')
+    if (owned.status !== 'done' || !String(owned.content || '').trim()) {
+      throw new Error('该路候选生成失败或正文为空，不能采用')
+    }
     delete meta.mergedContent
     db.prepare('UPDATE bestof_runs SET adopted_candidate_id = ?, rejected = 0, lanes_json = ?, updated_at = ? WHERE id = ?').run(
       candidateId,
@@ -188,6 +214,8 @@ export function decideBestOf(db, runId, { action, candidateId }) {
     const valid = db
       .prepare("SELECT content FROM bestof_candidates WHERE run_id = ? AND status = 'done' ORDER BY lane_index ASC")
       .all(runId)
+      .filter((c) => String(c.content || '').trim())
+    if (valid.length === 0) throw new Error('本轮没有成功的候选稿可供合并')
     const mergedContent = valid.map((c, i) => `**第 ${i + 1} 路要点**：${c.content.slice(0, 220)}`).join('\n\n')
     meta.mergedContent = mergedContent
     db.prepare('UPDATE bestof_runs SET adopted_candidate_id = NULL, rejected = 0, lanes_json = ?, updated_at = ? WHERE id = ?').run(

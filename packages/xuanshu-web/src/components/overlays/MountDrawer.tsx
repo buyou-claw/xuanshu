@@ -12,9 +12,11 @@ export function MountDrawer() {
   const close = () => setOverlays((prev) => ({ ...prev, mountDrawerOpen: false }))
 
   const selectedMounts = mounts.filter((m) => draft.mountedIds.includes(m.id))
-  const totalKept = selectedMounts.reduce((sum, m) => sum + m.keptChars, 0)
   const totalOriginal = selectedMounts.reduce((sum, m) => sum + m.totalChars, 0)
+  const rawKeptSum = selectedMounts.reduce((sum, m) => sum + m.keptChars, 0)
+  const totalKept = Math.min(budgetLimit, rawKeptSum)
   const ratio = Math.min(100, Math.round((totalKept / budgetLimit) * 100))
+  const overCombinedCap = rawKeptSum > budgetLimit
 
   const toggleMount = (id: string) => {
     const exists = draft.mountedIds.includes(id)
@@ -62,7 +64,7 @@ export function MountDrawer() {
           <div className="flex items-center justify-between text-[12.5px]">
             <span className="font-medium text-[var(--xs-text-primary)]">本轮挂载预算占用</span>
             <span className="tabular-nums text-[var(--xs-text-secondary)]">
-              保留 {totalKept} 字（原始 {totalOriginal} 字） / 上限 {budgetLimit} 字
+              预计保留 {totalKept} 字（原始 {totalOriginal} 字） / 上限 {budgetLimit} 字{overCombinedCap ? ' · 多项合并时将按顺序继续裁剪' : ''}
             </span>
           </div>
           <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--xs-bg-inset)]">

@@ -38,7 +38,8 @@ export function listSessions(db, query = '') {
   if (!q) {
     rows = db.prepare('SELECT * FROM sessions ORDER BY updated_at DESC').all()
   } else {
-    const like = `%${q}%`
+    const escapedLike = q.replace(/[\\%_]/g, '\\$&')
+    const like = `%${escapedLike}%`
     const ftsIds = new Set()
     // 尝试 FTS5 检索正文（对英文/空格分词极快），再与 LIKE 合并兼容中文子串
     try {
@@ -56,7 +57,7 @@ export function listSessions(db, query = '') {
         SELECT DISTINCT s.*
         FROM sessions s
         LEFT JOIN messages m ON m.session_id = s.id
-        WHERE s.title LIKE ? OR m.content LIKE ?
+        WHERE s.title LIKE ? ESCAPE '\\' OR m.content LIKE ? ESCAPE '\\'
         ORDER BY s.updated_at DESC
       `)
       .all(like, like)
@@ -153,6 +154,7 @@ export function getSessionDetail(db, sessionId) {
         }))
       bestOf = {
         id: bo.id,
+        status: bo.status,
         judgeMode: bo.judge_mode === 'structured' ? '结构化判定' : '降级回落',
         judgeSummary: bo.judge_reason || '',
         recommendedId: safeJsonParse(bo.lanes_json, {}).recommendedId,

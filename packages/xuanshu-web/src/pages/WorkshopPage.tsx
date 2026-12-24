@@ -65,11 +65,15 @@ export function WorkshopPage() {
               <Button
                 variant="secondary"
                 size="xs"
-                onClick={() => {
+                onClick={async () => {
                   const clean = newName.trim() || '新工作流配方'
-                  createDraftRecipe(clean)
-                  setNewName('')
-                  setAdding(false)
+                  try {
+                    await createDraftRecipe(clean)
+                    setNewName('')
+                    setAdding(false)
+                  } catch (err) {
+                    pushToast({ tone: 'danger', title: '创建配方失败', description: err instanceof Error ? err.message : String(err) })
+                  }
                 }}
               >
                 建
@@ -113,14 +117,16 @@ export function WorkshopPage() {
       </aside>
 
       {/* 右侧：对话创建试跑 + SKILL.md 预览 + 人工判定栏 */}
-      {active && (
+      {active ? (
         <div className="flex-1 min-w-0 flex flex-col">
           <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-5 py-3 shrink-0">
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-[15.5px] font-semibold truncate">{active.name}</h2>
-                <Badge tone={active.status === 'exported' ? 'success' : 'warning'}>
-                  {active.status === 'exported' ? '已导出 · 可在问事挂载' : '草稿 · 待你判定'}
+                <Badge tone={active.status === 'exported' ? (active.exportedDirty ? 'warning' : 'success') : 'warning'}>
+                  {active.status === 'exported'
+                    ? (active.exportedDirty ? '已导出 · 草稿有未导出改动' : '已导出 · 可在问事挂载')
+                    : '草稿 · 待你判定'}
                 </Badge>
               </div>
               <p className="text-[12px] text-[var(--xs-text-tertiary)]">
@@ -188,7 +194,7 @@ export function WorkshopPage() {
                   placeholder="继续调整步骤、约束或试跑样例…"
                   className="flex-1"
                 />
-                <Button variant="primary" size="md" disabled={!chatInput.trim() || sending} onClick={sendRecipePrompt}>
+                <Button variant="primary" size="md" aria-label="发送配方指令" disabled={!chatInput.trim() || sending} onClick={sendRecipePrompt}>
                   <Send className="h-4 w-4" />
                 </Button>
               </div>
@@ -206,6 +212,14 @@ export function WorkshopPage() {
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex-1 flex items-center justify-center p-8 text-center">
+          <div className="max-w-[360px] space-y-2">
+            <FlaskConical className="mx-auto h-7 w-7 text-[var(--xs-text-muted)]" />
+            <div className="text-[15px] font-medium text-[var(--xs-text-primary)]">还没有工作流配方</div>
+            <p className="text-[13px] text-[var(--xs-text-tertiary)]">点左上角「新建」创建配方草稿，试跑确认后导出即可在问事挂载复用。</p>
           </div>
         </div>
       )}

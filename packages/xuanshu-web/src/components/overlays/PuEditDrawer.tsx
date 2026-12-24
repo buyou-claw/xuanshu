@@ -24,11 +24,18 @@ export function PuEditDrawer() {
   const [body, setBody] = useState('')
   const [bodyTab, setBodyTab] = useState<'edit' | 'preview'>('edit')
   const [candidateSummary, setCandidateSummary] = useState<string | null>(null)
+  const [currentSlug, setCurrentSlug] = useState<string | null>(null)
+  const [rebuilding, setRebuilding] = useState(false)
   const [unsavedConfirmOpen, setUnsavedConfirmOpen] = useState(false)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
 
   useEffect(() => {
-    if (!item) return
+    if (!item) {
+      setCurrentSlug(null)
+      return
+    }
+    if (currentSlug === item.slug) return
+    setCurrentSlug(item.slug)
     setTitle(item.title)
     setLevel(item.level)
     setDescription(item.description)
@@ -36,7 +43,7 @@ export function PuEditDrawer() {
     setBody(item.body)
     setBodyTab('edit')
     setCandidateSummary(null)
-  }, [item])
+  }, [item, currentSlug])
 
   const dirty =
     Boolean(item) &&
@@ -44,7 +51,8 @@ export function PuEditDrawer() {
       level !== item!.level ||
       description !== item!.description ||
       summary !== item!.summary ||
-      body !== item!.body)
+      body !== item!.body ||
+      candidateSummary !== null)
 
   const closeDirectly = () => {
     setOverlays((prev) => ({ ...prev, puEditSlug: null }))
@@ -137,17 +145,21 @@ export function PuEditDrawer() {
                 <Button
                   variant="outline"
                   size="xs"
+                  disabled={rebuilding}
                   onClick={async () => {
+                    setRebuilding(true)
                     try {
                       const res = await api.rebuildPuSummary({ summary, body })
                       setCandidateSummary(res.candidateSummary)
                     } catch (err) {
                       pushToast({ tone: 'danger', title: '生成汇总失败', description: err instanceof Error ? err.message : String(err) })
+                    } finally {
+                      setRebuilding(false)
                     }
                   }}
                 >
-                  <RefreshCw className="h-3 w-3" />
-                  重建汇总
+                  <RefreshCw className={`h-3 w-3 ${rebuilding ? 'animate-spin' : ''}`} />
+                  {rebuilding ? '生成中…' : '重建汇总'}
                 </Button>
               </div>
               <Textarea rows={2} value={summary} onChange={(e) => setSummary(e.target.value)} />
@@ -226,11 +238,15 @@ export function PuEditDrawer() {
       <ConfirmDialog
         open={deleteConfirmOpen}
         onClose={() => setDeleteConfirmOpen(false)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!item) return
-          deletePu(item.slug)
-          closeDirectly()
-          pushToast({ tone: 'info', title: `已删除「${item.title}」` })
+          try {
+            await deletePu(item.slug)
+            closeDirectly()
+            pushToast({ tone: 'info', title: `已删除「${item.title}」` })
+          } catch (err) {
+            pushToast({ tone: 'danger', title: '删除失败', description: err instanceof Error ? err.message : String(err) })
+          }
         }}
         title="确认删除这份谱？"
         description={

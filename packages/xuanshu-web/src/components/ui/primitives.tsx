@@ -294,6 +294,30 @@ export function Banner({
   )
 }
 
+/* ─────────────────────────── Top-most Escape stack ─────────────────────────── */
+
+const dialogStack: symbol[] = []
+
+function useDialogEscape(open: boolean, onClose: () => void) {
+  useEffect(() => {
+    if (!open) return
+    const token = Symbol('dialog')
+    dialogStack.push(token)
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && dialogStack[dialogStack.length - 1] === token) {
+        event.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      const idx = dialogStack.lastIndexOf(token)
+      if (idx !== -1) dialogStack.splice(idx, 1)
+    }
+  }, [open, onClose])
+}
+
 /* ─────────────────────────── Modal & ConfirmDialog ─────────────────────────── */
 
 export function Modal({
@@ -313,14 +337,7 @@ export function Modal({
   footer?: React.ReactNode
   children: React.ReactNode
 }) {
-  useEffect(() => {
-    if (!open) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, onClose])
+  useDialogEscape(open, onClose)
 
   if (!open) return null
 
@@ -430,14 +447,7 @@ export function Drawer({
   footer?: React.ReactNode
   children: React.ReactNode
 }) {
-  useEffect(() => {
-    if (!open) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, onClose])
+  useDialogEscape(open, onClose)
 
   if (!open) return null
 

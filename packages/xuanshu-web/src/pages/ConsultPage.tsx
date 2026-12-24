@@ -124,8 +124,10 @@ function BestOfBlock({
   onReject: () => void
 }) {
   const [showAll, setShowAll] = useState(false)
+  const cancelled = round.status === 'cancelled'
   const decided = Boolean(round.adoptedId || round.mergedContent || round.rejected)
   const adopted = round.candidates.find((c) => c.id === round.adoptedId)
+  const validCandidates = round.candidates.filter((c) => c.status === 'done' && c.content.trim().length > 0)
 
   return (
     <div className="mt-3 space-y-3">
@@ -134,13 +136,13 @@ function BestOfBlock({
         <div className="min-w-0">
           <div className="flex items-center gap-2 font-medium text-[var(--xs-brand)]">
             <Scale className="h-3.5 w-3.5" />
-            <span>判官说明 · {round.judgeMode}</span>
+            <span>{cancelled ? '合参已取消' : `判官说明 · ${round.judgeMode}`}</span>
           </div>
           <div className="mt-0.5 text-[var(--xs-text-secondary)]">{round.judgeSummary}</div>
         </div>
-        {!decided && (
+        {!decided && !cancelled && (
           <div className="flex items-center gap-1.5 shrink-0">
-            <Button variant="outline" size="xs" onClick={onMerge}>合并各路要点</Button>
+            <Button variant="outline" size="xs" disabled={validCandidates.length === 0} onClick={onMerge}>合并各路要点</Button>
             <Button variant="ghost" size="xs" onClick={onReject}>否决本轮</Button>
           </div>
         )}
@@ -194,6 +196,7 @@ function BestOfBlock({
             {round.candidates.map((cand) => {
               const isRec = cand.id === round.recommendedId
               const isAdopted = cand.id === round.adoptedId
+              const isFailed = cand.status !== 'done' || !cand.content.trim()
               return (
                 <div
                   key={cand.id}
@@ -201,9 +204,11 @@ function BestOfBlock({
                     'flex flex-col rounded-[12px] border p-3.5 bg-[var(--xs-bg-surface)] transition-all',
                     isAdopted
                       ? 'border-[var(--xs-success-border)] ring-1 ring-[var(--xs-success-border)]'
-                      : isRec
-                        ? 'border-[var(--xs-brand-border)]'
-                        : 'border-[var(--xs-border)]',
+                      : isFailed
+                        ? 'border-[var(--xs-danger-border)] bg-[var(--xs-danger-bg)]/25'
+                        : isRec
+                          ? 'border-[var(--xs-brand-border)]'
+                          : 'border-[var(--xs-border)]',
                   )}
                 >
                   <div className="flex flex-col gap-1.5 pb-2.5 border-b border-[var(--xs-border)]">
@@ -213,6 +218,8 @@ function BestOfBlock({
                       </span>
                       {isAdopted ? (
                         <Badge tone="success">已采用</Badge>
+                      ) : isFailed ? (
+                        <Badge tone="danger">未返回</Badge>
                       ) : isRec ? (
                         <Badge tone="brand">判官优先</Badge>
                       ) : null}
@@ -222,13 +229,24 @@ function BestOfBlock({
                     </div>
                   </div>
                   <div className="flex-1 py-3 text-[13.5px]">
-                    <MarkdownView content={cand.content} className="text-[13.5px]" />
+                    {isFailed ? (
+                      <div className="text-[13px] text-[var(--xs-danger-fg)] leading-relaxed">
+                        {cand.error ? `本路调用失败：${cand.error}` : '本路未返回有效正文。'}
+                      </div>
+                    ) : (
+                      <MarkdownView content={cand.content} className="text-[13.5px]" />
+                    )}
                   </div>
-                  {!decided && (
+                  {!decided && !cancelled && (
                     <div className="pt-2.5 border-t border-[var(--xs-border)] flex justify-end">
-                      <Button variant={isRec ? 'primary' : 'outline'} size="xs" onClick={() => onAdopt(cand.id)}>
+                      <Button
+                        variant={isRec && !isFailed ? 'primary' : 'outline'}
+                        size="xs"
+                        disabled={isFailed}
+                        onClick={() => onAdopt(cand.id)}
+                      >
                         <Check className="h-3 w-3" />
-                        采用这一路
+                        {isFailed ? '不可采用' : '采用这一路'}
                       </Button>
                     </div>
                   )}
@@ -277,6 +295,8 @@ export function ConsultPage() {
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
   const [bestOfConfirm, setBestOfConfirm] = useState<{ sessionId: string; lanes: number; text: string } | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const sessionsRef = useRef(sessions)
+  sessionsRef.current = sessions
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? sessions[0] ?? null,
@@ -314,7 +334,7 @@ export function ConsultPage() {
             defaultPus: s.checkedPus || [],
             defaultMounts: s.mountedIds || [],
             turnCount: s.turnCount,
-            messages: sessions.find((x) => x.id === s.id)?.messages || [],
+            messages: sessionsRef.current.find((x) => x.id === s.id)?.messages || [],
           }))
           setSearchResults(mapped)
         })
@@ -326,7 +346,7 @@ export function ConsultPage() {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [historyQuery, sessions])
+  }, [historyQuery])
 
   const filteredSessions = useMemo(() => {
     const q = historyQuery.trim().toLowerCase()
@@ -349,6 +369,7 @@ export function ConsultPage() {
   }
 
   const handleSend = () => {
+    if (streaming) return
     const text = draft.draftText.trim()
     if (!text) return
     if (draft.bestOfEnabled && activeSession) {
@@ -493,7 +514,7 @@ export function ConsultPage() {
             <Button
               variant="outline"
               size="xs"
-              disabled={!activeSession || activeSession.messages.length === 0}
+              disabled={!activeSession || !activeSession.messages.some((m) => m.role === 'assistant' && m.status !== 'error' && !m.error && m.content.trim().length > 0)}
               onClick={() =>
                 activeSession && setOverlays((p) => ({ ...p, sedimentSessionId: activeSession.id }))
               }
@@ -581,7 +602,19 @@ export function ConsultPage() {
                         </div>
                       )}
 
-                      <div className="rounded-[14px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-5 py-4 shadow-[var(--xs-shadow-xs)]">
+                      <div
+                        className={cn(
+                          'rounded-[14px] border px-5 py-4 shadow-[var(--xs-shadow-xs)]',
+                          msg.status === 'error' || msg.error
+                            ? 'border-[var(--xs-danger-border)] bg-[var(--xs-danger-bg)]/35'
+                            : 'border-[var(--xs-border)] bg-[var(--xs-bg-surface)]',
+                        )}
+                      >
+                        {(msg.status === 'error' || msg.error) && (
+                          <div className="mb-2">
+                            <Badge tone="danger">本轮未完成</Badge>
+                          </div>
+                        )}
                         {!msg.content && msg.id.startsWith('tmp-a-') ? (
                           <div className="flex items-center gap-2.5 py-0.5 text-[13.5px] text-[var(--xs-text-tertiary)]">
                             <span className="inline-block h-2 w-2 rounded-full bg-[var(--xs-brand)] animate-pulse" />
@@ -639,17 +672,29 @@ export function ConsultPage() {
                         {msg.bestOf && (
                           <BestOfBlock
                             round={msg.bestOf}
-                            onAdopt={(candidateId) => {
-                              resolveBestOf(activeSession.id, msg.id, { type: 'adopt', candidateId })
-                              pushToast({ tone: 'success', title: '已采用所选候选', description: '其余候选已折叠保留供随时回看。' })
+                            onAdopt={async (candidateId) => {
+                              try {
+                                await resolveBestOf(activeSession.id, msg.id, { type: 'adopt', candidateId })
+                                pushToast({ tone: 'success', title: '已采用所选候选', description: '其余候选已折叠保留供随时回看。' })
+                              } catch (err) {
+                                pushToast({ tone: 'danger', title: '采用失败', description: err instanceof Error ? err.message : String(err) })
+                              }
                             }}
-                            onMerge={() => {
-                              resolveBestOf(activeSession.id, msg.id, { type: 'merge' })
-                              pushToast({ tone: 'success', title: '已生成合并稿' })
+                            onMerge={async () => {
+                              try {
+                                await resolveBestOf(activeSession.id, msg.id, { type: 'merge' })
+                                pushToast({ tone: 'success', title: '已生成合并稿' })
+                              } catch (err) {
+                                pushToast({ tone: 'danger', title: '合并失败', description: err instanceof Error ? err.message : String(err) })
+                              }
                             }}
-                            onReject={() => {
-                              resolveBestOf(activeSession.id, msg.id, { type: 'reject' })
-                              pushToast({ tone: 'info', title: '已否决本轮合参', description: '历史后续轮次不携带本轮候选正文。' })
+                            onReject={async () => {
+                              try {
+                                await resolveBestOf(activeSession.id, msg.id, { type: 'reject' })
+                                pushToast({ tone: 'info', title: '已否决本轮合参', description: '历史后续轮次不携带本轮候选正文。' })
+                              } catch (err) {
+                                pushToast({ tone: 'danger', title: '操作失败', description: err instanceof Error ? err.message : String(err) })
+                              }
                             }}
                           />
                         )}
@@ -668,14 +713,16 @@ export function ConsultPage() {
                             <Copy className="h-3 w-3" />
                             复制
                           </Button>
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            onClick={() => setOverlays((p) => ({ ...p, sedimentSessionId: activeSession.id }))}
-                          >
-                            <ArchiveRestore className="h-3 w-3" />
-                            沉淀到谱
-                          </Button>
+                          {msg.status !== 'error' && !msg.error && (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => setOverlays((p) => ({ ...p, sedimentSessionId: activeSession.id }))}
+                            >
+                              <ArchiveRestore className="h-3 w-3" />
+                              沉淀到谱
+                            </Button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -873,10 +920,14 @@ export function ConsultPage() {
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTargetId(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!deleteTarget) return
-          deleteSession(deleteTarget.id)
-          pushToast({ tone: 'info', title: '已删除问事记录' })
+          try {
+            await deleteSession(deleteTarget.id)
+            pushToast({ tone: 'info', title: '已删除问事记录' })
+          } catch (err) {
+            pushToast({ tone: 'danger', title: '删除失败', description: err instanceof Error ? err.message : String(err) })
+          }
         }}
         title="确认删除这场问事？"
         description={

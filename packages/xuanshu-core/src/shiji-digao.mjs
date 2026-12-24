@@ -3,7 +3,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 import { writeFileAtomic } from './atomic.mjs'
 import { callProviderChat, getDefaultProviderWithSecret } from './providers.mjs'
 
@@ -59,17 +59,34 @@ export function listProjects(db) {
     })
 }
 
-export function addProject(db, { name, path: projectPath, kind = 'workspace' }) {
-  const cleanPath = String(projectPath || '').trim()
-  if (!cleanPath) throw new Error('请填写目录路径')
-  const cleanName = String(name || '').trim() || basename(cleanPath) || cleanPath
+export function addProject(db, { name, path: projectPath, kind = 'workspace' }, { cangStore } = {}) {
+  const cleanRaw = String(projectPath || '').trim()
+  if (!cleanRaw) throw new Error('请填写目录路径')
+  if (!isAbsolute(cleanRaw)) throw new Error('请填写完整的本地绝对目录路径')
+  const normalized = resolve(cleanRaw)
+  if (!existsSync(normalized)) throw new Error('目录不存在，请检查路径是否正确')
+  let st
+  try {
+    st = statSync(normalized)
+  } catch (err) {
+    throw new Error(`无法读取该目录：${err instanceof Error ? err.message : String(err)}`)
+  }
+  if (!st.isDirectory()) throw new Error('扫描目录必须是文件夹，不能是单个文件')
+  if (cangStore?.isBlockedForAi?.(normalized)) {
+    throw new Error('该目录与藏库路径重叠（藏库永不进入 AI 上下文），拒绝加入扫描目录')
+  }
+  const cleanName = String(name || '').trim() || basename(normalized) || normalized
   const now = new Date().toISOString()
-  const existing = db.prepare('SELECT * FROM projects WHERE path = ?').get(cleanPath)
+  const foldKey = process.platform === 'win32' ? normalized.toLowerCase() : normalized
+  const existing = db
+    .prepare('SELECT * FROM projects')
+    .all()
+    .find((r) => (process.platform === 'win32' ? resolve(r.path).toLowerCase() : resolve(r.path)) === foldKey)
   if (existing) return listProjects(db).find((p) => p.id === existing.id)
   const id = `proj-${randomUUID().slice(0, 8)}`
   db.prepare(
     'INSERT INTO projects (id, path, name, kind, excluded, created_at) VALUES (?, ?, ?, ?, 0, ?)',
-  ).run(id, cleanPath, cleanName, kind, now)
+  ).run(id, normalized, cleanName, kind, now)
   return listProjects(db).find((p) => p.id === id)
 }
 
@@ -118,16 +135,17 @@ function readShortProjectNote(projectDir) {
   return '已登记的本地项目目录（未包含说明文档）。'
 }
 
-export function scanProjectsIntoShiji(db) {
+export function scanProjectsIntoShiji(db, { cangStore } = {}) {
   const projects = listProjects(db).filter((p) => !p.excluded)
   const excludePatterns = getExcludeRules(db).split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
   const today = new Date().toISOString().slice(0, 10)
   const now = new Date().toISOString()
 
-  const activeNames = new Set()
+  const activeKeys = new Set()
   let scannedCount = 0
 
   for (const proj of projects) {
+    if (cangStore?.isBlockedForAi?.(proj.path)) continue
     if (!existsSync(proj.path)) {
       db.prepare('UPDATE shiji_entries SET frozen_at = COALESCE(frozen_at, ?), updated_at = ? WHERE project_id = ? AND deleted_at IS NULL').run(
         today,
@@ -151,9 +169,12 @@ export function scanProjectsIntoShiji(db) {
           .map((e) => ({ name: e.name, path: join(proj.path, e.name) }))
 
     for (const d of discovered) {
-      activeNames.add(d.name)
+      if (cangStore?.isBlockedForAi?.(d.path)) continue
+      activeKeys.add(`${proj.id}::${d.name}`)
       scannedCount += 1
-      const existing = db.prepare('SELECT * FROM shiji_entries WHERE project_name = ?').get(d.name)
+      const existing =
+        db.prepare('SELECT * FROM shiji_entries WHERE project_id = ? AND project_name = ?').get(proj.id, d.name) ||
+        db.prepare('SELECT * FROM shiji_entries WHERE (project_id IS NULL OR project_id NOT IN (SELECT id FROM projects)) AND project_name = ?').get(d.name)
       // 墓碑规则：用户手动删除过（deleted_at 非空）绝不自动重生
       if (existing && existing.deleted_at) continue
 
@@ -184,9 +205,9 @@ export function scanProjectsIntoShiji(db) {
   }
 
   // 目录已移除的活跃事记标记冻结（不删除）
-  const allActive = db.prepare('SELECT id, project_name FROM shiji_entries WHERE deleted_at IS NULL AND frozen_at IS NULL').all()
+  const allActive = db.prepare('SELECT id, project_id, project_name FROM shiji_entries WHERE deleted_at IS NULL AND frozen_at IS NULL').all()
   for (const row of allActive) {
-    if (projects.length > 0 && !activeNames.has(row.project_name)) {
+    if (projects.length > 0 && !activeKeys.has(`${row.project_id}::${row.project_name}`)) {
       db.prepare('UPDATE shiji_entries SET frozen_at = ?, updated_at = ? WHERE id = ?').run(today, now, row.id)
     }
   }

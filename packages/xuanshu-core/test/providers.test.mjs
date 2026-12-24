@@ -232,4 +232,38 @@ describe('内置 AI 模型模板（DeepSeek / OpenAI / OpenCode Go）', () => {
       globalThis.fetch = origFetch
     }
   })
+
+  it('Anthropic max_tokens 映射为 length，无换行结尾 SSE 也能完整解析', async () => {
+    const origFetch = globalThis.fetch
+    globalThis.fetch = async () => {
+      const sse = 'data: {"delta":{"text":"尾部内容","stop_reason":"max_tokens"}}'
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(sse))
+          controller.close()
+        },
+      })
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      })
+    }
+    try {
+      const res = await callProviderChat({
+        provider: {
+          id: 'custom-anthropic',
+          protocol: 'Anthropic 原生',
+          baseUrl: 'https://api.anthropic.com',
+          model: 'claude-sonnet-4',
+          apiKey: 'sk-ant-dummy',
+        },
+        messages: [{ role: 'user', content: 'hi' }],
+        stream: true,
+      })
+      expect(res.text).toBe('尾部内容')
+      expect(res.finishReason).toBe('length')
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
 })

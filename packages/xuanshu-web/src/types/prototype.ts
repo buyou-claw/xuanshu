@@ -227,6 +227,7 @@ export interface BestOfCandidate {
 
 export interface BestOfRound {
   id: string
+  status?: string
   judgeMode: '结构化判定' | '降级回落'
   judgeSummary: string
   recommendedId?: string
@@ -249,6 +250,7 @@ export interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
   createdAt: string
+  status?: 'done' | 'error'
   toolCalls?: ToolCallItem[]
   approval?: ApprovalCard
   bestOf?: BestOfRound
@@ -296,6 +298,7 @@ export interface RecipeItem {
   stepCount: number
   usesMcp: boolean
   status: 'exported' | 'draft'
+  exportedDirty?: boolean
   updatedAt: string
   skillMarkdown: string
   messages: Array<{ id: string; role: 'user' | 'assistant'; text: string }>
@@ -329,7 +332,7 @@ export interface ScheduleItem {
   notifyEnabled: boolean
   enabled: boolean
   lastRunLabel: string
-  lastStatus: 'ok' | 'catchup' | 'error'
+  lastStatus: 'ok' | 'catchup' | 'error' | 'idle'
 }
 
 export interface ScanDirectory {

@@ -37,7 +37,37 @@ function readableFsError(code, message) {
 export function createCangStore(dataDir) {
   const dir = join(dataDir, 'cang')
   const file = join(dir, 'registry.jsonl')
-  const pusDir = resolve(dataDir, 'pus')
+  const absDataDir = resolve(dataDir)
+  const sensitiveDirs = ['pus', 'credentials', 'digao', 'skills', 'bazi', 'horosa'].map((s) => resolve(absDataDir, s))
+  const sensitiveDbFiles = ['xuanshu.db', 'xuanshu.db-wal', 'xuanshu.db-shm'].map((s) => resolve(absDataDir, s))
+
+  const safeCanonical = (p) => {
+    try { return existsSync(p) ? realpathSync(p) : resolve(p) } catch { return resolve(p) }
+  }
+
+  function overlapsSensitive(targetPath, canonicalTarget) {
+    if (containsPath(targetPath, absDataDir) || containsPath(canonicalTarget, safeCanonical(absDataDir))) {
+      return '该目录包含玄枢应用数据区（含谱与凭据），藏库必须与其隔离。'
+    }
+    for (const sDir of sensitiveDirs) {
+      const cDir = safeCanonical(sDir)
+      if (
+        containsPath(sDir, targetPath) ||
+        containsPath(cDir, canonicalTarget) ||
+        containsPath(targetPath, sDir) ||
+        containsPath(canonicalTarget, cDir)
+      ) {
+        return '谱目录及应用内部数据区（含凭据、底稿、配方与底座）必须与藏库隔离。'
+      }
+    }
+    for (const sFile of sensitiveDbFiles) {
+      const cFile = safeCanonical(sFile)
+      if (containsPath(sFile, targetPath) || containsPath(cFile, canonicalTarget)) {
+        return '玄枢索引库不能登记为藏库指针。'
+      }
+    }
+    return null
+  }
 
   function validatePath(inputPath) {
     const raw = typeof inputPath === 'string' ? inputPath.trim() : ''
@@ -45,15 +75,15 @@ export function createCangStore(dataDir) {
       return { valid: false, path: raw, reason: '请填写完整的本地绝对路径（如 D:\\Books\\a.pdf）。', checkedAt: new Date().toISOString() }
     }
     const normalized = resolve(raw)
-    if (containsPath(pusDir, normalized)) {
-      return { valid: false, path: normalized, reason: '谱目录会被 AI 读取，藏库必须与其隔离。', checkedAt: new Date().toISOString() }
+    const preOverlap = overlapsSensitive(normalized, normalized)
+    if (preOverlap) {
+      return { valid: false, path: normalized, reason: preOverlap, checkedAt: new Date().toISOString() }
     }
     try {
       const canonical = realpathSync(normalized)
-      let canonicalPus = pusDir
-      if (existsSync(pusDir)) canonicalPus = realpathSync(pusDir)
-      if (containsPath(canonicalPus, canonical)) {
-        return { valid: false, path: normalized, reason: '该链接指向谱目录，藏库必须与谱隔离。', checkedAt: new Date().toISOString() }
+      const canonOverlap = overlapsSensitive(normalized, canonical)
+      if (canonOverlap) {
+        return { valid: false, path: normalized, reason: canonOverlap, checkedAt: new Date().toISOString() }
       }
       const st = statSync(normalized)
       if (!st.isFile() && !st.isDirectory()) {

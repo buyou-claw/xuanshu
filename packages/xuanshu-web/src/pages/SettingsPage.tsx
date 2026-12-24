@@ -395,6 +395,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
   const [addingModel, setAddingModel] = useState(false)
 
   const [backupModalOpen, setBackupModalOpen] = useState(false)
+  const [backingUp, setBackingUp] = useState(false)
   const [backupDir, setBackupDir] = useState('E:\\Backups\\XuanShu')
   const [scanning, setScanning] = useState(false)
   const [savingExclude, setSavingExclude] = useState(false)
@@ -481,7 +482,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="text-[15px] font-semibold">{sch.name}</span>
-                          <Badge tone={sch.lastStatus === 'error' ? 'danger' : sch.lastStatus === 'catchup' ? 'warning' : 'success'}>
+                          <Badge tone={sch.lastStatus === 'error' ? 'danger' : sch.lastStatus === 'catchup' ? 'warning' : sch.lastStatus === 'idle' ? 'neutral' : 'success'}>
                             {sch.lastRunLabel}
                           </Badge>
                         </div>
@@ -491,7 +492,11 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                         <input
                           type="checkbox"
                           checked={sch.enabled}
-                          onChange={(e) => updateSchedule(sch.id, { enabled: e.target.checked })}
+                          onChange={(e) => {
+                            updateSchedule(sch.id, { enabled: e.target.checked }).catch((err) =>
+                              pushToast({ tone: 'danger', title: '更新定时失败', description: err instanceof Error ? err.message : String(err) }),
+                            )
+                          }}
                           className="accent-[var(--xs-brand)]"
                         />
                         启用
@@ -501,17 +506,41 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                       <div>
                         <label className="mb-1 block text-[11.5px] text-[var(--xs-text-tertiary)]">每日时刻</label>
                         <Input
+                          key={`${sch.id}-time-${sch.time}`}
                           type="time"
-                          value={sch.time}
-                          onChange={(e) => updateSchedule(sch.id, { time: e.target.value })}
+                          defaultValue={sch.time}
+                          onBlur={(e) => {
+                            const val = e.target.value.trim()
+                            if (val && val !== sch.time) {
+                              updateSchedule(sch.id, { time: val }).catch((err) =>
+                                pushToast({ tone: 'danger', title: '时刻保存失败', description: err instanceof Error ? err.message : String(err) }),
+                              )
+                            }
+                          }}
+                          onChange={(e) => {
+                            const val = e.target.value.trim()
+                            if (/^([01]\d|2[0-3]):[0-5]\d$/.test(val) && val !== sch.time) {
+                              updateSchedule(sch.id, { time: val }).catch((err) =>
+                                pushToast({ tone: 'danger', title: '时刻保存失败', description: err instanceof Error ? err.message : String(err) }),
+                              )
+                            }
+                          }}
                           className="h-8"
                         />
                       </div>
                       <div>
                         <label className="mb-1 block text-[11.5px] text-[var(--xs-text-tertiary)]">时区</label>
                         <Input
-                          value={sch.timezone}
-                          onChange={(e) => updateSchedule(sch.id, { timezone: e.target.value })}
+                          key={`${sch.id}-tz-${sch.timezone}`}
+                          defaultValue={sch.timezone}
+                          onBlur={(e) => {
+                            const val = e.target.value.trim()
+                            if (val && val !== sch.timezone) {
+                              updateSchedule(sch.id, { timezone: val }).catch((err) =>
+                                pushToast({ tone: 'danger', title: '时区保存失败', description: err instanceof Error ? err.message : String(err) }),
+                              )
+                            }
+                          }}
                           className="h-8 font-mono text-[12px]"
                         />
                       </div>
@@ -520,20 +549,28 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                           <input
                             type="checkbox"
                             checked={sch.notifyEnabled}
-                            onChange={(e) => updateSchedule(sch.id, { notifyEnabled: e.target.checked })}
+                            onChange={(e) => {
+                              updateSchedule(sch.id, { notifyEnabled: e.target.checked }).catch((err) =>
+                                pushToast({ tone: 'danger', title: '更新失败', description: err instanceof Error ? err.message : String(err) }),
+                              )
+                            }}
                             className="accent-[var(--xs-brand)]"
                           />
                           桌面通知提醒
                         </label>
-                        {sch.id === 'sch-rikke' && (
+                        {(sch.id === 'sch-rikke' || sch.id === 'sch-digao') && (
                           <label className="inline-flex items-center gap-2 text-[12.5px] cursor-pointer">
                             <input
                               type="checkbox"
                               checked={sch.aiEnabled}
-                              onChange={(e) => updateSchedule(sch.id, { aiEnabled: e.target.checked })}
+                              onChange={(e) => {
+                                updateSchedule(sch.id, { aiEnabled: e.target.checked }).catch((err) =>
+                                  pushToast({ tone: 'danger', title: '更新失败', description: err instanceof Error ? err.message : String(err) }),
+                                )
+                              }}
                               className="accent-[var(--xs-brand)]"
                             />
-                            启用 AI 提示段
+                            {sch.id === 'sch-digao' ? '启用 AI 摘要提炼' : '启用 AI 提示段'}
                           </label>
                         )}
                       </div>
@@ -706,7 +743,19 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                       <div className="mt-0.5 font-mono text-[12px] text-[var(--xs-text-tertiary)] truncate">{dir.path}</div>
                       <div className="mt-1 text-[11.5px] text-[var(--xs-text-muted)]">最近扫描：{formatLocalTime(dir.lastScannedAt)}</div>
                     </div>
-                    <Button variant="ghost" size="xs" onClick={() => removeScanDir(dir.id)}>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      aria-label={`移除扫描目录 ${dir.name}`}
+                      onClick={async () => {
+                        try {
+                          await removeScanDir(dir.id)
+                          pushToast({ tone: 'info', title: `已移除扫描目录「${dir.name}」`, description: '已有事记已保留并标为冻结。' })
+                        } catch (err) {
+                          pushToast({ tone: 'danger', title: '移除目录失败', description: err instanceof Error ? err.message : String(err) })
+                        }
+                      }}
+                    >
                       <Trash2 className="h-3.5 w-3.5 text-[var(--xs-danger-fg)]" />
                     </Button>
                   </Card>
@@ -935,9 +984,12 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
             <Button
               variant="primary"
               size="sm"
+              disabled={backingUp || !backupDir.trim()}
               onClick={async () => {
+                if (backingUp || !backupDir.trim()) return
+                setBackingUp(true)
                 try {
-                  const res = await api.backupData(backupDir)
+                  const res = await api.backupData(backupDir.trim())
                   await refreshDataOverview()
                   setBackupModalOpen(false)
                   pushToast({
@@ -947,10 +999,12 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                   })
                 } catch (err) {
                   pushToast({ tone: 'danger', title: '备份失败', description: err instanceof Error ? err.message : String(err) })
+                } finally {
+                  setBackingUp(false)
                 }
               }}
             >
-              开始备份
+              {backingUp ? '正在备份…' : '开始备份'}
             </Button>
           </>
         }

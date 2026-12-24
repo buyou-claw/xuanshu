@@ -1,7 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { formatLocalTime } from '../lib/format'
-import { MOCK_BAZI } from '../data/mock-data'
 import type {
   BaziSnapshot,
   CangItem,
@@ -68,9 +67,20 @@ const DEFAULT_DRAFT: SessionDraftState = {
 }
 
 const EMPTY_BAZI: BaziSnapshot = {
-  ...MOCK_BAZI,
   established: false,
   pillarsReady: false,
+  nameLabel: '尚未立盘',
+  gender: '男',
+  birthDate: '',
+  birthTime: '',
+  city: '',
+  longitude: 0,
+  latitude: 0,
+  timezone: 'Asia/Shanghai',
+  dstApplied: false,
+  timeAlg: '真太阳时（经度 + 均时差校正）',
+  trueSolarTime: '',
+  clockDeltaMinutes: 0,
   pillars: [
     { label: '年柱', stem: '—', branch: '—', tenGod: '待出盘', hiddenStems: '', nayin: '' },
     { label: '月柱', stem: '—', branch: '—', tenGod: '待出盘', hiddenStems: '', nayin: '' },
@@ -802,12 +812,19 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     async (content: string) => {
       const clean = content.trim()
       if (!clean) return
-      const targetId = activeSessionId || (await createEmptySession())
-      const draft = drafts[targetId] ?? DEFAULT_DRAFT
+      let targetId = activeSessionId
+      let draft: SessionDraftState
+      if (!targetId) {
+        const defaultPus = pus.filter((p) => p.level === 'base').map((p) => p.slug)
+        targetId = await createEmptySession()
+        draft = { ...DEFAULT_DRAFT, checkedPus: defaultPus, mountedIds: [] }
+      } else {
+        draft = drafts[targetId] ?? DEFAULT_DRAFT
+      }
       updateDraft(targetId, { draftText: '' })
       await runChatForSession(targetId, clean, draft)
     },
-    [activeSessionId, createEmptySession, drafts, runChatForSession, updateDraft],
+    [activeSessionId, createEmptySession, drafts, pus, runChatForSession, updateDraft],
   )
 
   const deleteSession = useCallback(
@@ -949,8 +966,9 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
   const removeScanDir = useCallback(
     async (id: string) => {
       await api.removeScanDir(id)
-      const { dirs } = await api.listScanDirs()
+      const [{ dirs }, { entries }] = await Promise.all([api.listScanDirs(), api.listShiji()])
       setScanDirs(dirs || [])
+      setShiji(entries || [])
       await refreshMounts()
     },
     [refreshMounts],

@@ -31,8 +31,26 @@ export function createRecipeStore(dataDir) {
       .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
   }
 
+  function hydrateDraft(draft) {
+    if (!draft) return null
+    let exportedDirty = false
+    if (draft.status === 'exported' && draft.exportedPath) {
+      if (!existsSync(draft.exportedPath)) {
+        exportedDirty = true
+      } else {
+        try {
+          const onDisk = readFileSync(draft.exportedPath, 'utf8').trim()
+          exportedDirty = onDisk !== String(draft.skillMarkdown || '').trim()
+        } catch {
+          exportedDirty = true
+        }
+      }
+    }
+    return { ...draft, exportedDirty }
+  }
+
   function list() {
-    return readDrafts()
+    return readDrafts().map(hydrateDraft)
   }
 
   function saveDraft(recipe) {
@@ -50,23 +68,32 @@ export function createRecipeStore(dataDir) {
       skillMarkdown: String(recipe.skillMarkdown || `---\nname: ${slugifyRecipe(recipe.name)}\ndescription: ${recipe.name}\n---\n\n# ${recipe.name}\n\n1. 明确输入目标。\n2. 按步骤梳理。\n3. 交回人工拍板。\n`),
       messages: Array.isArray(recipe.messages) ? recipe.messages : [],
       exportedPath: recipe.exportedPath,
+      exportedSlug: recipe.exportedSlug,
     }
     writeFileAtomic(join(draftsRoot, `${id}.json`), `${JSON.stringify(next, null, 2)}\n`)
     return next
   }
 
   function exportRecipe(id) {
-    const existing = readDrafts().find((r) => r.id === id)
+    const drafts = readDrafts()
+    const existing = drafts.find((r) => r.id === id)
     if (!existing) throw new Error('未找到该配方草稿')
-    const folderSlug = slugifyRecipe(existing.name)
+    const baseSlug = slugifyRecipe(existing.name)
+    const collided = drafts.find(
+      (d) => d.id !== id && d.status === 'exported' && slugifyRecipe(d.name) === baseSlug,
+    )
+    const folderSlug = existing.exportedSlug || (collided ? `${baseSlug}-${id.slice(-4)}` : baseSlug)
     const exportedPath = join(skillsRoot, folderSlug, 'SKILL.md')
     writeFileAtomic(exportedPath, existing.skillMarkdown.endsWith('\n') ? existing.skillMarkdown : `${existing.skillMarkdown}\n`)
-    return saveDraft({ ...existing, status: 'exported', exportedPath })
+    return hydrateDraft(saveDraft({ ...existing, status: 'exported', exportedPath, exportedSlug: folderSlug }))
   }
 
   function listExportedForMount() {
     if (!existsSync(skillsRoot)) return []
-    const nameBySlug = new Map(readDrafts().map((d) => [slugifyRecipe(d.name), d.name]))
+    const nameBySlug = new Map()
+    for (const d of readDrafts()) {
+      nameBySlug.set(d.exportedSlug || slugifyRecipe(d.name), d.name)
+    }
     return readdirSync(skillsRoot, { withFileTypes: true })
       .filter((e) => e.isDirectory() && !e.name.startsWith('_') && !e.name.startsWith('.'))
       .map((e) => {

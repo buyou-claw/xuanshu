@@ -6,8 +6,11 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
 export function puSlug(name) {
-  const slug = String(name ?? '')
-    .trim()
+  const raw = String(name ?? '').trim()
+  if (!raw || raw.toLowerCase() === '_base') {
+    throw new Error('谱名无效（请勿使用保留名 _base 或空名称）')
+  }
+  const slug = raw
     .normalize('NFKC')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}-]+/gu, '-')

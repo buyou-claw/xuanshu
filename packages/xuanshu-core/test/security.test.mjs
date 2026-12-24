@@ -9,6 +9,7 @@ import { backupDataDir, getDataOverview } from '../src/data.mjs'
 import { openXuanshuDb } from '../src/db.mjs'
 import { createPuStore } from '../src/pu.mjs'
 import { commitSediment } from '../src/sediment.mjs'
+import { decideBestOf } from '../src/bestof.mjs'
 import { addProject, listShiji, removeProject, scanProjectsIntoShiji, setExcludeRules } from '../src/shiji-digao.mjs'
 import { createRecipeStore } from '../src/recipes.mjs'
 
@@ -35,11 +36,21 @@ describe('v2 安全边界与隔离不变量', () => {
 
     const cang = createCangStore(dataDir)
     expect(cang.validatePath(puFile).valid).toBe(false)
+    expect(cang.validatePath(dataDir).valid).toBe(false)
+    expect(cang.validatePath(root).valid).toBe(false)
     expect(cang.validatePath('relative/path.txt').valid).toBe(false)
     expect(cang.register({ path: secretFile, name: '私密日记', tags: ['私'] }).valid).toBe(true)
     expect(cang.isBlockedForAi(secretFile)).toBe(true)
     expect(cang.isBlockedForAi(join(dataDir, 'cang', 'registry.jsonl'))).toBe(true)
     expect(cang.isBlockedForAi(puFile)).toBe(false)
+
+    // 扫描目录硬拒与已登记藏库重叠的路径（防止经事记/底稿旁路进 AI）
+    const dbHandle = openXuanshuDb(join(dataDir, 'xuanshu.db'))
+    try {
+      expect(() => addProject(dbHandle.db, { name: '偷渡藏库', path: outsideDir }, { cangStore: cang })).toThrow(/藏库/)
+    } finally {
+      dbHandle.close()
+    }
   })
 
   it('备份返回 8 品类、排除 credentials/ 与 horosa/、不跟随符号链接并生成准确 SHA256SUMS', () => {
@@ -99,6 +110,26 @@ describe('v2 安全边界与隔离不变量', () => {
     expect(() => puStore.remove('_BASE')).toThrow(/只读|底座/)
     expect(() => puStore.read('..%2Fcang')).toThrow(/越界|无效/)
     expect(() => puStore.save({ slug: '_BASE', title: '覆盖尝试', body: 'bad' }, { confirmed: true })).toThrow(/只读|底座/)
+    expect(() => puStore.save({ title: '_base', body: 'bad' }, { confirmed: true })).toThrow(/_base/)
+  })
+
+  it('合参后端拒绝采用失败或空正文候选，且拒绝在全路失败时合并或对已取消轮次拍板', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'xs-sec-bo-guard-'))
+    const handle = openXuanshuDb(join(dataDir, 'xuanshu.db'))
+    cleanups.push(() => handle.close())
+    cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
+    const sess = createSession(handle.db, { title: '合参保护测试' })
+    const now = new Date().toISOString()
+    handle.db.prepare('INSERT INTO bestof_runs (id, session_id, user_message_id, lanes_json, status, rejected, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('bo-fail', sess.id, 'm-x', '{}', 'done', 0, now, now)
+    handle.db.prepare('INSERT INTO bestof_candidates (id, run_id, lane_index, provider_label, model_label, content, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('c-fail', 'bo-fail', 0, 'P1', 'M1', '', 'failed', now)
+    expect(() => decideBestOf(handle.db, 'bo-fail', { action: 'adopt', candidateId: 'c-fail' })).toThrow(/失败|为空/)
+    expect(() => decideBestOf(handle.db, 'bo-fail', { action: 'merge' })).toThrow(/没有成功/)
+
+    handle.db.prepare('INSERT INTO bestof_runs (id, session_id, user_message_id, lanes_json, status, rejected, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('bo-cancel', sess.id, 'm-y', '{}', 'cancelled', 0, now, now)
+    expect(() => decideBestOf(handle.db, 'bo-cancel', { action: 'reject' })).toThrow(/已取消/)
   })
 
   it('getSessionDetail + buildLlmHistory 丢弃否决/待定合参整轮，仅透传已采用或合并稿', () => {
@@ -214,9 +245,24 @@ describe('v2 安全边界与隔离不变量', () => {
     const store = createRecipeStore(dataDir)
     const draft = store.saveDraft({ name: 'QA周复盘配方' })
     expect(store.listExportedForMount()).toHaveLength(0)
-    store.exportRecipe(draft.id)
+    const exp = store.exportRecipe(draft.id)
+    expect(exp.exportedDirty).toBe(false)
+    store.saveDraft({ ...exp, skillMarkdown: `${exp.skillMarkdown}\n- 未导出修改\n` })
+    expect(store.list()[0].exportedDirty).toBe(true)
     const exported = store.listExportedForMount()
     expect(exported).toHaveLength(1)
     expect(exported[0].name).toBe('QA周复盘配方')
+  })
+
+  it('删除会话时 recursive_triggers 会同步清理 messages_fts', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'xs-sec-fts-'))
+    const handle = openXuanshuDb(join(dataDir, 'xuanshu.db'))
+    cleanups.push(() => handle.close())
+    cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
+    const sess = createSession(handle.db, { title: 'FTS级联测试' })
+    appendMessage(handle.db, { sessionId: sess.id, role: 'user', content: 'unique_fts_token_8899' })
+    expect(handle.db.prepare("SELECT COUNT(*) AS c FROM messages_fts WHERE messages_fts MATCH '\"unique_fts_token_8899\"'").get().c).toBe(1)
+    handle.db.prepare('DELETE FROM sessions WHERE id = ?').run(sess.id)
+    expect(handle.db.prepare("SELECT COUNT(*) AS c FROM messages_fts WHERE messages_fts MATCH '\"unique_fts_token_8899\"'").get().c).toBe(0)
   })
 })

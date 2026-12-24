@@ -34,8 +34,9 @@ export function CangPage() {
   const { mode, cang, removeCang, setOverlays } = usePrototype()
   const { pushToast } = useToast()
 
+  const ALL_TAG_KEY = '__xs_all_tags__'
   const [query, setQuery] = useState('')
-  const [selectedTag, setSelectedTag] = useState<string>('全部')
+  const [selectedTag, setSelectedTag] = useState<string>(ALL_TAG_KEY)
   const [statusFilter, setStatusFilter] = useState<'all' | 'valid' | 'invalid'>('all')
   const [removeTargetId, setRemoveTargetId] = useState<string | null>(null)
 
@@ -44,14 +45,15 @@ export function CangPage() {
     for (const item of cang) {
       for (const tag of item.tags) set.add(tag)
     }
-    return ['全部', ...Array.from(set)]
+    return [{ key: ALL_TAG_KEY, label: '全部' }, ...Array.from(set).map((t) => ({ key: `tag:${t}`, label: t }))]
   }, [cang])
 
   // 按条目 id 天然唯一去重：挂多个签也不会重复出现卡片
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
+    const tagName = selectedTag === ALL_TAG_KEY ? null : selectedTag.slice(4)
     return cang.filter((item) => {
-      if (selectedTag !== '全部' && !item.tags.includes(selectedTag)) return false
+      if (tagName !== null && !item.tags.includes(tagName)) return false
       if (statusFilter === 'valid' && !item.valid) return false
       if (statusFilter === 'invalid' && item.valid) return false
       if (!q) return true
@@ -118,12 +120,12 @@ export function CangPage() {
 
           <div className="flex flex-wrap items-center gap-1.5">
             {allTags.map((tag) => {
-              const active = selectedTag === tag
+              const active = selectedTag === tag.key
               return (
                 <button
-                  key={tag}
+                  key={tag.key}
                   type="button"
-                  onClick={() => setSelectedTag(tag)}
+                  onClick={() => setSelectedTag(tag.key)}
                   className={cn(
                     'rounded-full border px-2.5 py-1 text-[12px] transition-colors cursor-pointer',
                     active
@@ -131,7 +133,7 @@ export function CangPage() {
                       : 'bg-[var(--xs-bg-surface)] text-[var(--xs-text-secondary)] border-[var(--xs-noai-border)] hover:border-[var(--xs-text-tertiary)]',
                   )}
                 >
-                  {tag}
+                  {tag.label}
                 </button>
               )
             })}
@@ -184,6 +186,10 @@ export function CangPage() {
                     </Badge>
                   </div>
 
+                  {!item.valid && (item as any).reason && (
+                    <p className="text-[12px] text-[var(--xs-danger-fg)]">{(item as any).reason}</p>
+                  )}
+
                   {item.note && (
                     <p className="text-[12.5px] text-[var(--xs-text-secondary)]">{item.note}</p>
                   )}
@@ -228,6 +234,7 @@ export function CangPage() {
                     <Button
                       variant="ghost"
                       size="xs"
+                      aria-label={`复制 ${item.name} 路径`}
                       onClick={() => {
                         navigator.clipboard?.writeText(item.path).catch(() => {})
                         pushToast({ tone: 'success', title: '已复制路径' })
@@ -262,10 +269,14 @@ export function CangPage() {
       <ConfirmDialog
         open={Boolean(removeTarget)}
         onClose={() => setRemoveTargetId(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!removeTarget) return
-          removeCang(removeTarget.id)
-          pushToast({ tone: 'info', title: '已移除登记', description: '原文件未被删除，仍在磁盘原位。' })
+          try {
+            await removeCang(removeTarget.id)
+            pushToast({ tone: 'info', title: '已移除登记', description: '原文件未被删除，仍在磁盘原位。' })
+          } catch (err) {
+            pushToast({ tone: 'danger', title: '移除失败', description: err instanceof Error ? err.message : String(err) })
+          }
         }}
         title="确认移除这条藏库登记？"
         description={

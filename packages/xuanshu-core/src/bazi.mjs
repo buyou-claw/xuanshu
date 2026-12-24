@@ -517,6 +517,9 @@ export async function castOrSaveBazi(dataDir, input, { horosaPort, autoStart = f
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}/.test(time)) {
     throw new Error('请填写正确的出生日期（YYYY-MM-DD）与时间（HH:mm）')
   }
+  if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180 || !Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
+    throw new Error('请填写有效的经纬度坐标（经度 -180~180，纬度 -90~90）')
+  }
 
   let probe = await checkHorosaEndpoint({ port: horosaPort, dataDir })
   if (probe.verdict === 'free' && autoStart) {

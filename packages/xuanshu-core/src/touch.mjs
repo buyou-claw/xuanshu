@@ -36,7 +36,8 @@ function nowInZone(timezone = 'Asia/Shanghai') {
     return { date: `${get('year')}-${get('month')}-${get('day')}`, hhmm: `${hh}:${get('minute')}` }
   } catch {
     const d = new Date()
-    return { date: d.toISOString().slice(0, 10), hhmm: d.toTimeString().slice(0, 5) }
+    const iso = d.toISOString()
+    return { date: iso.slice(0, 10), hhmm: iso.slice(11, 16) }
   }
 }
 
@@ -133,7 +134,7 @@ export function listSchedules(db) {
     notifyEnabled: r.notify_enabled === 1,
     enabled: r.enabled === 1,
     lastRunLabel: r.last_run_at ? `${formatLocalInZone(r.last_run_at, r.timezone)}（${r.last_status === 'catchup' ? '补课' : r.last_status === 'error' ? '异常' : '完成'}）` : '尚未运行',
-    lastStatus: r.last_status === 'catchup' ? 'catchup' : r.last_status === 'error' ? 'error' : 'ok',
+    lastStatus: !r.last_run_at ? 'idle' : (r.last_status === 'catchup' ? 'catchup' : r.last_status === 'error' ? 'error' : 'ok'),
   }))
 }
 
@@ -141,13 +142,32 @@ export function updateSchedule(db, id, patch) {
   ensureDefaultSchedules(db)
   const row = db.prepare('SELECT * FROM schedules WHERE id = ?').get(id)
   if (!row) throw new Error('未找到定时任务')
+  let nextTime = row.time_hhmm
+  if (patch.time !== undefined) {
+    const t = String(patch.time).trim()
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)) {
+      throw new Error('每日时刻格式无效，请填写 HH:mm（如 07:30）')
+    }
+    nextTime = t
+  }
+  let nextTimezone = row.timezone
+  if (patch.timezone !== undefined) {
+    const tz = String(patch.timezone).trim()
+    if (!tz) throw new Error('时区不能为空')
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: tz }).format(new Date())
+    } catch {
+      throw new Error(`无效的时区标识：${tz}`)
+    }
+    nextTimezone = tz
+  }
   db.prepare(`
     UPDATE schedules
     SET time_hhmm = ?, timezone = ?, ai_enabled = ?, notify_enabled = ?, enabled = ?, updated_at = ?
     WHERE id = ?
   `).run(
-    patch.time || row.time_hhmm,
-    patch.timezone || row.timezone,
+    nextTime,
+    nextTimezone,
     patch.aiEnabled !== undefined ? (patch.aiEnabled ? 1 : 0) : row.ai_enabled,
     patch.notifyEnabled !== undefined ? (patch.notifyEnabled ? 1 : 0) : row.notify_enabled,
     patch.enabled !== undefined ? (patch.enabled ? 1 : 0) : row.enabled,
@@ -191,7 +211,7 @@ export function markTouchRead(db, id) {
   return { ok: true }
 }
 
-export async function generateTouchEntry({ db, dataDir, kind, targetDate, isCatchup = false, aiEnabled = true }) {
+export async function generateTouchEntry({ db, dataDir, horosaPort, kind, targetDate, isCatchup = false, preserveCatchup = false, aiEnabled = true }) {
   const now = new Date().toISOString()
   let title
   let skeleton
@@ -209,9 +229,9 @@ export async function generateTouchEntry({ db, dataDir, kind, targetDate, isCatc
       yi: ['梳理账目', '书面沟通', '复核旧案'],
       ji: ['仓促承诺', '情绪化拍板'],
     }
-    const probe = await checkHorosaEndpoint({ dataDir })
+    const probe = await checkHorosaEndpoint({ port: horosaPort, dataDir })
     if (probe.verdict === 'horosa-ready') {
-      const hl = await callHorosaMcpTool({ name: HOROSA_HUANGLI_TOOL, args: { date: targetDate }, dataDir })
+      const hl = await callHorosaMcpTool({ name: HOROSA_HUANGLI_TOOL, port: horosaPort, args: { date: targetDate }, dataDir })
       if (hl.ok && hl.envelope?.ok) {
         const parsedHl = parseHuangliExportText(hl.envelope.data?.export_snapshot?.export_text, targetDate)
         if (parsedHl) {
@@ -282,6 +302,8 @@ export async function generateTouchEntry({ db, dataDir, kind, targetDate, isCatc
   }
 
   const id = `touch-${kind}-${targetDate}`
+  const existingRow = db.prepare('SELECT is_catchup FROM touch_ledger WHERE id = ?').get(id)
+  const effectiveCatchup = preserveCatchup && existingRow?.is_catchup === 1 ? true : Boolean(isCatchup)
   db.prepare('DELETE FROM touch_ledger WHERE id = ?').run(id)
   db.prepare(`
     INSERT INTO touch_ledger
@@ -295,7 +317,7 @@ export async function generateTouchEntry({ db, dataDir, kind, targetDate, isCatc
     JSON.stringify(skeleton),
     aiNote,
     aiStatus,
-    isCatchup ? 1 : 0,
+    effectiveCatchup ? 1 : 0,
     deliveryStatus,
     deliveryError,
     now,
@@ -303,7 +325,7 @@ export async function generateTouchEntry({ db, dataDir, kind, targetDate, isCatc
 
   db.prepare('UPDATE schedules SET last_run_at = ?, last_status = ?, updated_at = ? WHERE kind = ?').run(
     now,
-    aiStatus === 'failed' ? 'error' : (isCatchup ? 'catchup' : 'ok'),
+    aiStatus === 'failed' ? 'error' : (effectiveCatchup ? 'catchup' : 'ok'),
     now,
     kind,
   )
@@ -316,7 +338,7 @@ export async function generateTouchEntry({ db, dataDir, kind, targetDate, isCatc
  *   - 幂等：同一日期已有记录不会重复生成；
  *   - 超过计划时刻且今天未生成时触发（启动补课标 isCatchup=true）。
  */
-export async function runStartupCatchup({ db, dataDir, isCatchup = true }) {
+export async function runStartupCatchup({ db, dataDir, horosaPort, isCatchup = true }) {
   ensureDefaultSchedules(db)
   const schedules = db.prepare('SELECT * FROM schedules WHERE enabled = 1 AND kind IN (?, ?)').all('rikke', 'wansheng')
   const created = []
@@ -328,6 +350,7 @@ export async function runStartupCatchup({ db, dataDir, isCatchup = true }) {
       const entry = await generateTouchEntry({
         db,
         dataDir,
+        horosaPort,
         kind: sch.kind,
         targetDate: date,
         isCatchup,
@@ -339,8 +362,8 @@ export async function runStartupCatchup({ db, dataDir, isCatchup = true }) {
   return created
 }
 
-export async function runSchedulerTick({ db, dataDir, puStore, recipeStore }) {
-  const created = await runStartupCatchup({ db, dataDir, isCatchup: false })
+export async function runSchedulerTick({ db, dataDir, horosaPort, puStore, recipeStore }) {
+  const created = await runStartupCatchup({ db, dataDir, horosaPort, isCatchup: false })
   const digaoSch = db.prepare('SELECT * FROM schedules WHERE enabled = 1 AND kind = ?').get('digao')
   if (digaoSch && puStore) {
     const { date, hhmm } = nowInZone(digaoSch.timezone)

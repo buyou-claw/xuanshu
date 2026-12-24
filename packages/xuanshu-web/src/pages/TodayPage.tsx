@@ -49,6 +49,9 @@ export function TodayPage() {
   const openEditBirthWizard = () =>
     setOverlays((p) => ({ ...p, baziWizardOpen: true, baziWizardPrefill: true }))
 
+  const openCreateBirthWizard = () =>
+    setOverlays((p) => ({ ...p, baziWizardOpen: true, baziWizardPrefill: false }))
+
   const submitQuickAsk = () => {
     const clean = todayDraft.trim()
     if (!clean) return
@@ -190,6 +193,17 @@ export function TodayPage() {
                 查看详情
               </Button>
             </div>
+          </Card>
+        ) : !bazi.established ? (
+          <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="text-[14px] font-medium text-[var(--xs-text-primary)]">尚未录入出生信息</div>
+              <div className="text-[12.5px] text-[var(--xs-text-tertiary)]">你当前以空手模式问事，可随时补录建立先天命盘。</div>
+            </div>
+            <Button variant="outline" size="sm" onClick={openCreateBirthWizard}>
+              <Sparkles className="h-3.5 w-3.5" />
+              录入出生信息
+            </Button>
           </Card>
         ) : (
           <MingpanBoard
@@ -341,13 +355,22 @@ export function TodayPage() {
                     </span>
 
                     <Card
+                      role="button"
+                      tabIndex={0}
                       className={cn(
-                        'p-5 transition-all hover:border-[var(--xs-border-strong)] hover:shadow-[var(--xs-shadow-sm)] cursor-pointer',
+                        'p-5 transition-all hover:border-[var(--xs-border-strong)] hover:shadow-[var(--xs-shadow-sm)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--xs-brand-border)]',
                         entry.unread && 'border-l-[3px] border-l-[var(--xs-brand)]',
                       )}
                       onClick={() => {
                         markTouchRead(entry.id)
                         setOverlays((p) => ({ ...p, touchDetailId: entry.id }))
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          markTouchRead(entry.id)
+                          setOverlays((p) => ({ ...p, touchDetailId: entry.id }))
+                        }
                       }}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -401,7 +424,7 @@ export function TodayPage() {
                           )}
                         </div>
                       ) : (
-                        <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                           {entry.skeleton.facts?.map((f) => (
                             <div
                               key={f.label}

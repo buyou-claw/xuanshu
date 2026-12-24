@@ -141,14 +141,11 @@ export const api = {
     const decoder = new TextDecoder()
     let buffer = ''
     let currentEvent = 'message'
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      const lines = buffer.split(/\r?\n/)
-      buffer = lines.pop() ?? ''
+    const flushLines = (lines: string[]) => {
       for (const line of lines) {
-        if (line.startsWith('event:')) {
+        if (line === '') {
+          currentEvent = 'message'
+        } else if (line.startsWith('event:')) {
           currentEvent = line.slice(6).trim()
         } else if (line.startsWith('data:')) {
           const raw = line.slice(5).trim()
@@ -164,6 +161,16 @@ export const api = {
         }
       }
     }
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split(/\r?\n/)
+      buffer = lines.pop() ?? ''
+      flushLines(lines)
+    }
+    buffer += decoder.decode()
+    if (buffer.trim()) flushLines(buffer.split(/\r?\n/))
   },
   runBestOf: (
     sessionId: string,

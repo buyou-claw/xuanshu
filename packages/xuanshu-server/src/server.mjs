@@ -107,12 +107,13 @@ export async function createXuanshuServer({
         schedulerRunning = false
       }
     }
-    runExclusive('启动补课', () => runStartupCatchup({ db: dbHandle.db, dataDir }))
+    runExclusive('启动补课', () => runStartupCatchup({ db: dbHandle.db, dataDir, horosaPort }))
     schedulerTimer = setInterval(() => {
       runExclusive('定时调度', () =>
         runSchedulerTick({
           db: dbHandle.db,
           dataDir,
+          horosaPort,
           puStore: puStoreForSch,
           recipeStore: recipeStoreForSch,
         }),

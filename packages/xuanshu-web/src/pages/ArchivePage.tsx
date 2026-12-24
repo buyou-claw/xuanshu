@@ -125,7 +125,18 @@ export function ArchivePage() {
                   {rawMdOpen ? <Eye className="h-3.5 w-3.5" /> : <Code2 className="h-3.5 w-3.5" />}
                   {rawMdOpen ? '阅读视图' : '原始文档'}
                 </Button>
-                <Button variant="primary" size="xs" onClick={refreshDigao} disabled={digaoRefreshing}>
+                <Button
+                  variant="primary"
+                  size="xs"
+                  onClick={async () => {
+                    try {
+                      await refreshDigao()
+                    } catch (err) {
+                      pushToast({ tone: 'danger', title: '刷新底稿失败', description: err instanceof Error ? err.message : String(err) })
+                    }
+                  }}
+                  disabled={digaoRefreshing}
+                >
                   <RefreshCw className={`h-3.5 w-3.5 ${digaoRefreshing ? 'animate-spin' : ''}`} />
                   {digaoRefreshing ? '正在刷新…' : '刷新底稿'}
                 </Button>
@@ -154,7 +165,7 @@ export function ArchivePage() {
                 <Skeleton className="h-28 w-full" />
                 <Skeleton className="h-28 w-full" />
               </div>
-            ) : mode === 'empty' ? (
+            ) : digaoSegments.length === 0 ? (
               <EmptyState
                 icon={<FileText className="h-5 w-5" />}
                 title="目前只有规则骨架"
@@ -402,9 +413,13 @@ export function ArchivePage() {
                         <Button
                           variant="outline"
                           size="xs"
-                          onClick={() => {
-                            restoreShiji(entry.id)
-                            pushToast({ tone: 'success', title: `已恢复「${entry.projectName}」` })
+                          onClick={async () => {
+                            try {
+                              await restoreShiji(entry.id)
+                              pushToast({ tone: 'success', title: `已恢复「${entry.projectName}」` })
+                            } catch (err) {
+                              pushToast({ tone: 'danger', title: '恢复失败', description: err instanceof Error ? err.message : String(err) })
+                            }
                           }}
                         >
                           <RotateCcw className="h-3.5 w-3.5" />
@@ -433,37 +448,19 @@ export function ArchivePage() {
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <Badge tone="readonly"><Lock className="h-3 w-3" />只读 · 由出生信息与玄学底座生成</Badge>
-              <div className="flex items-center gap-2">
-                {bazi.established && (
-                  <Button
-                    variant={bazi.pillarsReady === false ? 'primary' : 'outline'}
-                    size="sm"
-                    onClick={async () => {
-                      pushToast({ tone: 'info', title: '正在启动玄学底座并出盘…', description: '首次启动可能需要 10–30 秒。' })
-                      try {
-                        const res: any = await recastBazi()
-                        pushToast({
-                          tone: res?.horosaUsed ? 'success' : 'warning',
-                          title: res?.horosaUsed ? '命盘已生成' : '仍未完成出盘',
-                          description: res?.message || '已更新四柱与真太阳时。',
-                        })
-                      } catch (err) {
-                        pushToast({ tone: 'danger', title: '出盘失败', description: err instanceof Error ? err.message : String(err) })
-                      }
-                    }}
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    {bazi.pillarsReady === false ? '立即出盘' : '重新出盘'}
-                  </Button>
-                )}
-                <Button variant="outline" size="sm" onClick={openEditBirthWizard}>
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  修改出生信息
+              {!bazi.established && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => setOverlays((p) => ({ ...p, baziWizardOpen: true, baziWizardPrefill: false }))}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  立即录入出生信息
                 </Button>
-              </div>
+              )}
             </div>
 
-            {mode === 'coldStart' ? (
+            {!bazi.established ? (
               <EmptyState
                 icon={<Sparkles className="h-5 w-5" />}
                 title="尚未立起先天命盘"
@@ -502,7 +499,7 @@ export function ArchivePage() {
                   onRelog={openEditBirthWizard}
                 />
                 <Banner tone="readonly" title="双时口径说明">
-                  出生地点：{bazi.city}（{bazi.longitude}°E, {bazi.latitude}°N），时区 {bazi.timezone}，计算口径：{bazi.timeAlg}。录入层不做手动换算，以玄学底座返回的真太阳时为准。
+                  出生地点：{bazi.city}（{Math.abs(bazi.longitude)}°{bazi.longitude >= 0 ? 'E' : 'W'}, {Math.abs(bazi.latitude)}°{bazi.latitude >= 0 ? 'N' : 'S'}），时区 {bazi.timezone}，计算口径：{bazi.timeAlg}。录入层不做手动换算，以玄学底座返回的真太阳时为准。
                 </Banner>
               </>
             )}
@@ -513,10 +510,14 @@ export function ArchivePage() {
       <ConfirmDialog
         open={Boolean(targetShijiDelete)}
         onClose={() => setConfirmShijiDeleteId(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!targetShijiDelete) return
-          deleteShiji(targetShijiDelete.id)
-          pushToast({ tone: 'info', title: `已删除事记「${targetShijiDelete.projectName}」`, description: '后续不会再自动生成，可在「已删除」中恢复。' })
+          try {
+            await deleteShiji(targetShijiDelete.id)
+            pushToast({ tone: 'info', title: `已删除事记「${targetShijiDelete.projectName}」`, description: '后续不会再自动生成，可在「已删除」中恢复。' })
+          } catch (err) {
+            pushToast({ tone: 'danger', title: '删除失败', description: err instanceof Error ? err.message : String(err) })
+          }
         }}
         title="确认删除这条事记？"
         description={

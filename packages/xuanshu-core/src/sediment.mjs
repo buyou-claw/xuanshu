@@ -19,6 +19,7 @@ export async function planSediment({ db, dataDir, puStore, sessionId, targetSlug
   let addition = `## 问事沉淀（${new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })} · ${session.title}）\n\n` +
     (cleanHistory.filter((m) => m.role === 'assistant').pop()?.content.slice(0, 260) || transcript.slice(0, 260))
 
+  let aiUsed = false
   const provider = getDefaultProviderWithSecret(db, dataDir)
   if (provider) {
     try {
@@ -27,13 +28,14 @@ export async function planSediment({ db, dataDir, puStore, sessionId, targetSlug
         systemPrompt: '请从以下问事记录中提炼 2-4 条适合长期沉淀到个人谱的简洁 Markdown 要点（只输出新增段落本身，不加寒暄）。',
         messages: [{ role: 'user', content: `目标谱：${pu.title}\n\n${transcript}` }],
         stream: false,
-        timeoutMs: 25_000,
-        maxTokens: 1200,
+        timeoutMs: 45_000,
+        maxTokens: 2048,
         signal,
         sessionId: `sediment-${sessionId}`,
       })
       if (res.text.trim()) {
         addition = `## 问事沉淀（${new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })}）\n\n${res.text.trim()}`
+        aiUsed = true
       }
     } catch {
       if (signal?.aborted) {
@@ -60,6 +62,8 @@ export async function planSediment({ db, dataDir, puStore, sessionId, targetSlug
   const summary = {
     targetSlug: pu.slug,
     targetTitle: pu.title,
+    baseUpdatedAt: pu.updatedAt || '',
+    aiUsed,
     addedSections: 1,
     replacedLines: 0,
     unchangedSections: Math.max(1, pu.body.split(/^##\s+/m).length - 1),
@@ -87,6 +91,9 @@ export function commitSediment({ db, puStore, draftId, confirmed }) {
   const summary = JSON.parse(row.summary_json)
   const pu = puStore.read(row.target_pu_slug)
   if (!pu || pu.readonly) throw new Error('目标谱不存在或为只读底座')
+  if (summary.baseUpdatedAt && pu.updatedAt && summary.baseUpdatedAt !== pu.updatedAt) {
+    throw new Error('目标谱在预览后已被修改，请重新生成变更预览后再确认写入。')
+  }
 
   const saved = puStore.save(
     {

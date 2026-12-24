@@ -379,9 +379,10 @@ export async function callProviderChat({
       const reasoningText = isAnthropic
         ? (data?.content || []).map((b) => b?.thinking || '').join('')
         : (data?.choices?.[0]?.message?.reasoning_content ?? data?.choices?.[0]?.message?.reasoning ?? '')
-      const finishReason = isAnthropic
+      const rawFinishReason = isAnthropic
         ? (data?.stop_reason ?? null)
         : (data?.choices?.[0]?.finish_reason ?? null)
+      const finishReason = rawFinishReason === 'max_tokens' ? 'length' : rawFinishReason
       if (onReasoning && reasoningText) onReasoning(reasoningText)
       if (onDelta && text) onDelta(text)
       return { text, reasoningText, finishReason, raw: data }
@@ -394,6 +395,42 @@ export async function callProviderChat({
     let reasoningText = ''
     let finishReason = null
 
+    const consumeLine = (line) => {
+      if (!line.startsWith('data:')) return
+      const payload = line.slice(5).trim()
+      if (!payload || payload === '[DONE]') return
+      let parsed
+      try {
+        parsed = JSON.parse(payload)
+      } catch {
+        return
+      }
+      if (parsed?.error) {
+        const errMsg = typeof parsed.error === 'string'
+          ? parsed.error
+          : (parsed.error?.message || JSON.stringify(parsed.error))
+        throw new Error(errMsg)
+      }
+      const reasoningDelta = isAnthropic
+        ? (parsed?.delta?.thinking ?? '')
+        : (parsed?.choices?.[0]?.delta?.reasoning_content ?? parsed?.choices?.[0]?.delta?.reasoning ?? '')
+      if (reasoningDelta) {
+        reasoningText += reasoningDelta
+        if (onReasoning) onReasoning(reasoningDelta)
+      }
+      const delta = isAnthropic
+        ? parsed?.delta?.text ?? ''
+        : parsed?.choices?.[0]?.delta?.content ?? parsed?.choices?.[0]?.message?.content ?? ''
+      if (delta) {
+        full += delta
+        if (onDelta) onDelta(delta)
+      }
+      const fr = isAnthropic
+        ? (parsed?.delta?.stop_reason ?? parsed?.stop_reason)
+        : parsed?.choices?.[0]?.finish_reason
+      if (fr) finishReason = fr === 'max_tokens' ? 'length' : fr
+    }
+
     while (true) {
       const { value, done } = await reader.read()
       if (done) break
@@ -402,33 +439,13 @@ export async function callProviderChat({
       buffer = lines.pop() ?? ''
 
       for (const line of lines) {
-        if (!line.startsWith('data:')) continue
-        const payload = line.slice(5).trim()
-        if (!payload || payload === '[DONE]') continue
-        let parsed
-        try {
-          parsed = JSON.parse(payload)
-        } catch {
-          continue
-        }
-        const reasoningDelta = isAnthropic
-          ? (parsed?.delta?.thinking ?? '')
-          : (parsed?.choices?.[0]?.delta?.reasoning_content ?? parsed?.choices?.[0]?.delta?.reasoning ?? '')
-        if (reasoningDelta) {
-          reasoningText += reasoningDelta
-          if (onReasoning) onReasoning(reasoningDelta)
-        }
-        const delta = isAnthropic
-          ? parsed?.delta?.text ?? ''
-          : parsed?.choices?.[0]?.delta?.content ?? parsed?.choices?.[0]?.message?.content ?? ''
-        if (delta) {
-          full += delta
-          if (onDelta) onDelta(delta)
-        }
-        const fr = isAnthropic
-          ? (parsed?.delta?.stop_reason ?? parsed?.stop_reason)
-          : parsed?.choices?.[0]?.finish_reason
-        if (fr) finishReason = fr
+        consumeLine(line)
+      }
+    }
+    buffer += decoder.decode()
+    if (buffer.trim()) {
+      for (const line of buffer.split(/\r?\n/)) {
+        consumeLine(line)
       }
     }
 
@@ -457,12 +474,15 @@ export async function probeProvider(db, dataDir, id, { timeoutMs = 12_000 } = {}
       messages: [{ role: 'user', content: '回复 ok' }],
       stream: false,
       timeoutMs,
-      maxTokens: 16,
+      maxTokens: 128,
       sessionId: `xuanshu-probe-${provider.id}`,
     })
     const latencyMs = Date.now() - startedAt
-    ok = true
-    detail = `连通正常 · 耗时 ${latencyMs}ms${res.text ? ` · 响应已收到` : ''}`
+    const hasSignal = Boolean((res.text && res.text.trim()) || (res.reasoningText && res.reasoningText.trim()))
+    ok = hasSignal
+    detail = hasSignal
+      ? `连通正常 · 耗时 ${latencyMs}ms · 响应已收到`
+      : `接口返回 200 但未包含有效内容（${latencyMs}ms）`
   } catch (error) {
     const latencyMs = Date.now() - startedAt
     ok = false

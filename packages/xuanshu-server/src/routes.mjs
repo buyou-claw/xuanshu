@@ -134,14 +134,19 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
 
   const validateMountedIds = (mountedIds) => {
     const availableMounts = listAvailableMounts({ db, recipeStore, cangStore })
-    const allowedMountIds = new Set(availableMounts.map((m) => m.id))
+    const mountById = new Map(availableMounts.map((m) => [m.id, m]))
     for (const id of mountedIds) {
-      const rawId = String(id).toLowerCase()
-      if (rawId.includes('cang') || rawId.includes('credential') || rawId.includes('.dsh')) {
+      const rawId = String(id)
+      const lowerId = rawId.toLowerCase()
+      if (lowerId.startsWith('cang-') || lowerId.includes('credential') || lowerId.includes('.dsh')) {
         return { ok: false, message: '藏库、凭据与外部宿主目录永不进入 AI 上下文。' }
       }
-      if (!allowedMountIds.has(id)) {
+      const found = mountById.get(rawId)
+      if (!found) {
         return { ok: false, message: `拒绝挂载未登记项：${id}` }
+      }
+      if (cangStore.isBlockedForAi(found.path)) {
+        return { ok: false, message: '该路径与藏库重叠，拒绝进入 AI 上下文。' }
       }
     }
     return { ok: true }
@@ -256,6 +261,8 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
         let summary = rawInput ? `提炼自你的素材：${rawInput.slice(0, 56)}${rawInput.length > 56 ? '…' : ''}` : '围绕该主题的关键偏好、约束与阶段观察。'
         let markdown = `## 核心脉络\n\n${rawInput || '- 在此补充你长期稳定的偏好与事实依据。'}\n\n## 适用边界\n\n- 仅作为问事背景信息提供给 AI 参考，不含执行动作。`
         let aiUsed = false
+        const ctrl = new AbortController()
+        res.on('close', () => { if (!res.writableEnded) ctrl.abort() })
         const provider = getDefaultProviderWithSecret(db, dataDir)
         if (provider && rawInput) {
           try {
@@ -267,6 +274,7 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
               jsonMode: provider.protocol !== 'Anthropic 原生',
               timeoutMs: 45_000,
               maxTokens: 3000,
+              signal: ctrl.signal,
               sessionId: 'xuanshu-pu-create-preview',
             })
             const m = resChat.text.match(/\{[\s\S]*\}/)
@@ -278,6 +286,7 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
             }
           } catch { /* 回落确定性整理 */ }
         }
+        if (ctrl.signal.aborted || res.writableEnded) return
         return sendJson(res, 200, { ok: true, title, summary, body: markdown, aiUsed })
       }
       if (pathname === '/api/pu/rebuild-summary' && method === 'POST') {
@@ -325,10 +334,10 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
       }
       if (pathname === '/api/scan-dirs' && method === 'POST') {
         const body = await readJsonBody(req)
-        return sendJson(res, 200, { ok: true, dir: addProject(db, body) })
+        return sendJson(res, 200, { ok: true, dir: addProject(db, body, { cangStore }) })
       }
       if (pathname === '/api/scan-dirs/scan' && method === 'POST') {
-        return sendJson(res, 200, { ok: true, ...scanProjectsIntoShiji(db) })
+        return sendJson(res, 200, { ok: true, ...scanProjectsIntoShiji(db, { cangStore }) })
       }
       const scanIdMatch = /^\/api\/scan-dirs\/([^/]+)$/.exec(pathname)
       if (scanIdMatch && method === 'DELETE') {
@@ -461,9 +470,13 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
             },
           })
           if (ctrl.signal.aborted) {
-            if (fullText) {
-              appendMessage(db, { sessionId, role: 'assistant', content: `${fullText}\n\n（已停止生成）`, status: 'error', contextSnapshot: snapshot })
-            }
+            appendMessage(db, {
+              sessionId,
+              role: 'assistant',
+              content: fullText ? `${fullText}\n\n（已停止生成）` : '（已停止生成）',
+              status: 'error',
+              contextSnapshot: snapshot,
+            })
             return
           }
           if (!fullText) {
@@ -495,9 +508,13 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
           if (ctrl.signal.aborted) {
-            if (fullText) {
-              appendMessage(db, { sessionId, role: 'assistant', content: `${fullText}\n\n（已停止生成）`, status: 'error', contextSnapshot: snapshot })
-            }
+            appendMessage(db, {
+              sessionId,
+              role: 'assistant',
+              content: fullText ? `${fullText}\n\n（已停止生成）` : '（已停止生成）',
+              status: 'error',
+              contextSnapshot: snapshot,
+            })
             return
           }
           const saved = appendMessage(db, {
@@ -604,7 +621,7 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
         const localToday = new Date().toLocaleDateString('sv-SE', { timeZone: tz })
         const targetDate = String(body?.date || localToday)
         const aiEnabled = body?.aiEnabled !== undefined ? body.aiEnabled !== false : Boolean(sch?.aiEnabled)
-        const entry = await generateTouchEntry({ db, dataDir, kind, targetDate, isCatchup: false, aiEnabled })
+        const entry = await generateTouchEntry({ db, dataDir, horosaPort, kind, targetDate, isCatchup: false, preserveCatchup: true, aiEnabled })
         return sendJson(res, 200, { ok: true, entry })
       }
       const touchReadMatch = /^\/api\/touch\/([^/]+)\/read$/.exec(pathname)

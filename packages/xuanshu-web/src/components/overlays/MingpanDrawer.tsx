@@ -105,7 +105,7 @@ export function MingpanDrawer() {
           </div>
 
           <Banner tone="readonly" title="双时口径说明">
-            出生钟表时间 <strong>{bazi.birthDate} {bazi.birthTime}</strong>，按 {bazi.city} 经度 {bazi.longitude}° 与「{bazi.timeAlg}」折算，真太阳时为 <strong>{bazi.trueSolarTime}</strong>（相差约 +{bazi.clockDeltaMinutes} 分钟）。系统时区：{bazi.timezone}{bazi.dstApplied ? '（已考虑夏令时）' : '（无夏令时）'}。
+            出生钟表时间 <strong>{bazi.birthDate} {bazi.birthTime}</strong>，按 {bazi.city} 经度 {bazi.longitude}° 与「{bazi.timeAlg}」折算，真太阳时为 <strong>{bazi.trueSolarTime || '待底座计算'}</strong>{bazi.trueSolarTime ? `（相差约 ${bazi.clockDeltaMinutes >= 0 ? `+${bazi.clockDeltaMinutes}` : bazi.clockDeltaMinutes} 分钟）` : ''}。系统时区：{bazi.timezone}{bazi.dstApplied ? '（已考虑夏令时）' : '（无夏令时）'}。
           </Banner>
         </div>
       </Drawer>

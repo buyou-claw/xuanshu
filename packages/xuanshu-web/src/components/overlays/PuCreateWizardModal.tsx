@@ -31,6 +31,7 @@ export function PuCreateWizardModal() {
     setGenerating(false)
     setStep(1)
     setTitle('')
+    setLevel('optional')
     setRawInput('')
     setPreviewSummary('')
     setPreviewBody('')

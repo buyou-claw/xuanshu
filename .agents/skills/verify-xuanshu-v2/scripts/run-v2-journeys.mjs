@@ -350,6 +350,7 @@ async function main() {
     const noModelMingpanBody = (await page.textContent('body')) || ''
     report.knownBugsObserved.mockBaziLeakInNoModel =
       noModelMingpanBody.includes('1994-05-18') && noModelMingpanBody.includes('浙江 · 杭州')
+    assert.equal(report.knownBugsObserved.mockBaziLeakInNoModel, false, 'empty home never leaks MOCK_BAZI on /archive/mingpan')
 
     await page.getByRole('button', { name: /^今日/ }).click()
     await page.getByRole('button', { name: '开始录入出生信息' }).click()
@@ -408,7 +409,8 @@ async function main() {
     await page.getByRole('tab', { name: '命盘' }).click()
     await page.waitForTimeout(250)
     report.knownBugsObserved.archiveDuplicateEditButtons = await page.getByRole('button', { name: '修改出生信息' }).count()
-    record('coldstart-bazi-and-edit', true, `prefill+customCoords verified, mockBaziLeak=${report.knownBugsObserved.mockBaziLeakInNoModel}, dupArchiveBtns=${report.knownBugsObserved.archiveDuplicateEditButtons}`)
+    assert.equal(report.knownBugsObserved.archiveDuplicateEditButtons, 1, '/archive/mingpan shows exactly one 修改出生信息 button')
+    record('coldstart-bazi-and-edit', true, 'prefill+customCoords verified, no MOCK_BAZI leak, single archive edit button')
 
     await page.getByRole('button', { name: '设置', exact: true }).click()
     await page.getByRole('button', { name: '添加自定义' }).click()
@@ -436,23 +438,22 @@ async function main() {
     await page.getByPlaceholder('例如：家庭协作边界').fill('_base')
     await page.getByRole('button', { name: '生成结构化预览' }).click()
     await page.waitForTimeout(350)
+    const errsBeforeBaseReject = report.consoleErrors.length
     await page.getByRole('button', { name: '确认创建并落盘' }).click()
     await page.waitForTimeout(450)
+    if (report.consoleErrors.length > errsBeforeBaseReject) {
+      const added = report.consoleErrors.slice(errsBeforeBaseReject)
+      report.consoleErrors = report.consoleErrors.slice(0, errsBeforeBaseReject)
+      for (const errLine of added) {
+        if (errLine.includes('400 (Bad Request)')) report.expectedConsoleErrors.push(`_base guard: ${errLine}`)
+        else report.consoleErrors.push(errLine)
+      }
+    }
     assert.ok(!existsSync(join(pusDir, '_base', 'content.md')), '_base dir itself was not overwritten')
     const baseNormalizedDir = existsSync(join(pusDir, 'base', 'content.md'))
     report.knownBugsObserved.puBaseNameNormalizedToBaseSlug = baseNormalizedDir
-    if (await page.getByRole('dialog').last().isVisible().catch(() => false)) {
-      await page.getByRole('button', { name: '返回修改素材' }).click()
-    } else {
-      if (baseNormalizedDir) {
-        await page.getByText('_base').first().click()
-        await page.waitForTimeout(200)
-        await page.getByRole('dialog').last().getByRole('button', { name: '删除谱' }).click()
-        await page.getByRole('button', { name: '确认删除' }).click()
-        await page.waitForTimeout(350)
-      }
-      await page.getByRole('button', { name: '创建新谱' }).first().click()
-    }
+    assert.equal(baseNormalizedDir, false, '_base is rejected and not silently normalized to pus/base')
+    await page.getByRole('button', { name: '返回修改素材' }).click()
     await page.getByPlaceholder('例如：家庭协作边界').fill('验证原则谱')
     await page.getByPlaceholder(/把你的想法/).fill('重大决定优先书面确认，先收口旧事再开新坑。')
     await page.getByRole('button', { name: '生成结构化预览' }).click()
@@ -511,8 +512,11 @@ async function main() {
     assert.equal(await cangDlg.getByRole('button', { name: '登记指针' }).isDisabled(), true, 'relative path rejected')
     await cangPathInput.fill(puContentFile)
     await page.waitForTimeout(450)
-    assert.ok(((await cangDlg.textContent()) || '').includes('谱目录'), 'path inside pus/ rejected')
+    assert.ok(((await cangDlg.textContent()) || '').includes('隔离'), 'path inside pus/ rejected')
     assert.equal(await cangDlg.getByRole('button', { name: '登记指针' }).isDisabled(), true, 'pus path disables submit')
+    await cangPathInput.fill(dataDir)
+    await page.waitForTimeout(450)
+    assert.equal(await cangDlg.getByRole('button', { name: '登记指针' }).isDisabled(), true, 'parent dataDir containing pus/ rejected')
 
     await cangPathInput.fill(syntheticCangFile)
     await page.waitForTimeout(450)
@@ -680,7 +684,10 @@ async function main() {
     assert.ok(failRoundText.includes('仅 1 路成功返回'), 'single-lane failure isolated honestly')
     assert.ok(failRoundText.includes('稳健视角建议'), 'surviving lane content rendered despite lane 2 500')
     const adoptButtonsCount = await page.getByRole('button', { name: '采用这一路' }).count()
+    const disabledAdoptCount = await page.getByRole('button', { name: '不可采用' }).count()
     report.knownBugsObserved.bestOfFailedCandidateAdoptEnabled = adoptButtonsCount >= 2
+    assert.equal(adoptButtonsCount, 1, 'only surviving lane offers 采用这一路')
+    assert.equal(disabledAdoptCount, 1, 'failed lane shows disabled 不可采用 button')
     await page.getByRole('button', { name: '采用这一路' }).first().click()
     await page.waitForTimeout(350)
 
@@ -726,15 +733,16 @@ async function main() {
 
     await page.getByRole('button', { name: '设置', exact: true }).click()
     await page.getByRole('button', { name: '扫描目录' }).click()
-    const scanRowBtn = page.locator('div').filter({ hasText: workspaceDir }).filter({ has: page.getByRole('button') }).last().getByRole('button').first()
-    assert.ok(await scanRowBtn.isVisible(), 'scan dir delete button is visible')
-    await scanRowBtn.click()
+    const scanDelBtn = page.getByRole('button', { name: /移除扫描目录/ }).first()
+    assert.ok(await scanDelBtn.isVisible(), 'scan dir delete button has accessible label')
+    await scanDelBtn.click()
     await page.waitForTimeout(350)
     await page.getByRole('button', { name: '档案', exact: true }).click()
     await page.getByRole('tab', { name: '事记' }).click()
     await page.waitForTimeout(250)
     const frozenBadgesBeforeReload = await page.getByText('已冻结', { exact: true }).count()
     report.knownBugsObserved.staleShijiAfterScanDirRemove = frozenBadgesBeforeReload === 0
+    assert.ok(frozenBadgesBeforeReload >= 1, 'removing scan dir immediately shows 已冻结 without reload')
     await page.reload({ waitUntil: 'networkidle' })
     await page.waitForTimeout(350)
     const frozenBadgesAfterReload = await page.getByText('已冻结', { exact: true }).count()
@@ -743,9 +751,11 @@ async function main() {
     await page.getByRole('button', { name: '设置', exact: true }).click()
     await page.getByRole('button', { name: '定时与通知' }).click()
     await page.waitForTimeout(250)
-    const rikkeTimeInput = page.locator('input[type="time"]').first()
+    const rikkeCard = page.locator('div').filter({ has: page.getByText('早间日课', { exact: true }) }).filter({ has: page.locator('input[type="time"]') }).last()
+    const rikkeTimeInput = rikkeCard.locator('input[type="time"]')
     await rikkeTimeInput.fill('00:00')
-    await page.waitForTimeout(350)
+    await rikkeTimeInput.blur()
+    await page.waitForTimeout(450)
 
     await page.close()
     await context.close()
@@ -780,7 +790,7 @@ async function main() {
     await page2.goto(srv.url, { waitUntil: 'networkidle' })
     await page2.waitForTimeout(450)
     const catchupBody = (await page2.textContent('body')) || ''
-    assert.ok(catchupBody.includes('早间日课') && catchupBody.includes('补'), 'catchup badge 补 visible on Today')
+    assert.ok(catchupBody.includes('早间日课') && catchupBody.includes('补') && catchupBody.includes('00:00'), 'catchup badge 补 and updated 00:00 time visible on Today')
     await capture(page2, '11-today-catchup')
     await page2.getByText('早间日课').first().click()
     await page2.waitForTimeout(350)

@@ -15,9 +15,14 @@ function formatBytes(bytes) {
 function walkSafe(dir, maxFiles = 2000, skipDirs = new Set(['credentials'])) {
   const files = []
   let totalBytes = 0
-  if (!existsSync(dir)) return { files, totalBytes }
+  let truncated = false
+  if (!existsSync(dir)) return { files, totalBytes, truncated }
   const stack = [dir]
-  while (stack.length > 0 && files.length < maxFiles) {
+  while (stack.length > 0) {
+    if (files.length >= maxFiles) {
+      truncated = true
+      break
+    }
     const current = stack.pop()
     let entries = []
     try { entries = readdirSync(current, { withFileTypes: true }) } catch { continue }
@@ -30,14 +35,18 @@ function walkSafe(dir, maxFiles = 2000, skipDirs = new Set(['credentials'])) {
           if (skipDirs.has(entry.name)) continue
           stack.push(full)
         } else if (st.isFile()) {
+          if (/credential/i.test(entry.name)) continue
           files.push({ path: full, size: st.size })
           totalBytes += st.size
-          if (files.length >= maxFiles) break
+          if (files.length >= maxFiles) {
+            truncated = true
+            break
+          }
         }
       } catch { /* ignore unreadable */ }
     }
   }
-  return { files, totalBytes }
+  return { files, totalBytes, truncated }
 }
 
 export function getDataOverview(dataDir) {
@@ -95,8 +104,8 @@ export function backupDataDir({ dataDir, targetDir }) {
   for (const file of walked.files) {
     const rel = relative(dataDir, file.path)
     const topSeg = rel.split(/[\\/]/)[0]
-    // 二次硬守：仅排除顶层 credentials / horosa 目录
-    if (topSeg === 'credentials' || topSeg === 'horosa') continue
+    // 二次硬守：排除顶层 credentials / horosa 目录及任意文件名含 credential 的文件
+    if (topSeg === 'credentials' || topSeg === 'horosa' || /credential/i.test(rel)) continue
     const dest = join(backupRoot, rel)
     mkdirSync(join(dest, '..'), { recursive: true })
     copyFileSync(file.path, dest)
@@ -115,5 +124,6 @@ export function backupDataDir({ dataDir, targetDir }) {
     totalBytes: copiedBytes,
     shaFile,
     excludedCredentials: true,
+    truncated: walked.truncated,
   }
 }

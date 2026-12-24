@@ -77,5 +77,21 @@ describe('touch & huangli v0.57.0', () => {
     expect(offEntry.skeleton.yi.length).toBeGreaterThan(0)
     expect(offEntry.aiStatus).toBe('off')
     expect(offEntry.aiFallbackReason).toMatch(/关闭/)
+
+    // 重新生成补课记录时 preserveCatchup 保留「补」标志
+    const regen = await generateTouchEntry({
+      db: handle.db,
+      dataDir,
+      kind: 'rikke',
+      targetDate: first[0].date,
+      isCatchup: false,
+      preserveCatchup: true,
+      aiEnabled: false,
+    })
+    expect(regen.isCatchup).toBe(true)
+
+    // 非法时刻与时区必须报错
+    expect(() => updateSchedule(handle.db, 'sch-rikke', { time: '99:00' })).toThrow(/HH:mm/)
+    expect(() => updateSchedule(handle.db, 'sch-rikke', { timezone: 'Not/A_Zone' })).toThrow(/时区/)
   })
 })

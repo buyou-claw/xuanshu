@@ -43,25 +43,33 @@ export function BaziWizardModal() {
     setStep(1)
     setClarificationMessage(null)
     setSubmitting(false)
-    const applyPrefill = (cityList: typeof MOCK_CITIES) => {
-      if (!overlays.baziWizardPrefill) return
+    if (overlays.baziWizardPrefill) {
       setGender(bazi.gender)
       setBirthDate(bazi.birthDate)
       setBirthTime(bazi.birthTime)
-      const found = cityList.find((c) => c.label === bazi.city)
+      const found = cities.find((c) => c.label === bazi.city)
       if (found) {
         setSelectedCity(found)
         setManualCoord(false)
       } else {
         setManualCoord(true)
-        const fallbackCity = cityList.find((c) => c.timezone === bazi.timezone) ?? cityList[0]
+        const fallbackCity = cities.find((c) => c.timezone === bazi.timezone) ?? cities[0]
         if (fallbackCity) setSelectedCity(fallbackCity)
       }
       setLon(String(bazi.longitude))
       setLat(String(bazi.latitude))
       setTimeAlgCode(timeAlgCodeFromLabel(bazi.timeAlg))
+    } else {
+      setGender('男')
+      setBirthDate('1994-05-18')
+      setBirthTime('09:40')
+      setCityQuery('')
+      setManualCoord(false)
+      setSelectedCity(cities[0])
+      setLon(String(cities[0].longitude))
+      setLat(String(cities[0].latitude))
+      setTimeAlgCode(0)
     }
-    applyPrefill(cities)
     api.listCities()
       .then((res) => {
         if (cancelled || !Array.isArray(res?.cities) || res.cities.length === 0) return
@@ -71,12 +79,18 @@ export function BaziWizardModal() {
           if (found) {
             setSelectedCity(found)
             setManualCoord(false)
+          } else {
+            const fallbackCity = res.cities.find((c) => c.timezone === bazi.timezone) ?? res.cities[0]
+            if (fallbackCity) setSelectedCity(fallbackCity)
           }
+        } else if (!cities.length) {
+          setSelectedCity(res.cities[0])
         }
       })
       .catch(() => { /* fallback to built-in list */ })
     return () => { cancelled = true }
-  }, [overlays.baziWizardOpen, overlays.baziWizardPrefill, bazi])
+    // 仅在弹窗打开或切换模式时初始化，避免后台刷新 bazi 引用时打断用户步骤
+  }, [overlays.baziWizardOpen, overlays.baziWizardPrefill])
 
   const close = () => setOverlays((prev) => ({ ...prev, baziWizardOpen: false }))
 
@@ -96,10 +110,18 @@ export function BaziWizardModal() {
   const timeAlgLabel = TIME_ALG_OPTIONS.find((o) => o.code === timeAlgCode)?.label ?? TIME_ALG_OPTIONS[0].label
 
   const handleConfirm = async () => {
-    const parsedLon = Number(lon)
-    const parsedLat = Number(lat)
+    const lonTrim = lon.trim()
+    const latTrim = lat.trim()
+    const parsedLon = manualCoord ? (lonTrim === '' ? Number.NaN : Number(lonTrim)) : Number(lon)
+    const parsedLat = manualCoord ? (latTrim === '' ? Number.NaN : Number(latTrim)) : Number(lat)
+    if (manualCoord && (!Number.isFinite(parsedLon) || parsedLon < -180 || parsedLon > 180 || !Number.isFinite(parsedLat) || parsedLat < -90 || parsedLat > 90)) {
+      pushToast({ tone: 'warning', title: '请输入有效的经纬度坐标', description: '经度范围 -180~180，纬度范围 -90~90。' })
+      return
+    }
     const safeLon = Number.isFinite(parsedLon) ? parsedLon : selectedCity.longitude
     const safeLat = Number.isFinite(parsedLat) ? parsedLat : selectedCity.latitude
+    const lonLabel = `${Math.abs(safeLon).toFixed(2)}°${safeLon >= 0 ? 'E' : 'W'}`
+    const latLabel = `${Math.abs(safeLat).toFixed(2)}°${safeLat >= 0 ? 'N' : 'S'}`
     setSubmitting(true)
     setClarificationMessage(null)
     try {
@@ -107,7 +129,7 @@ export function BaziWizardModal() {
         gender,
         birthDate,
         birthTime,
-        city: manualCoord ? `自定义坐标 (${safeLon.toFixed(2)}°E)` : selectedCity.label,
+        city: manualCoord ? `自定义坐标 (${lonLabel}, ${latLabel})` : selectedCity.label,
         longitude: safeLon,
         latitude: safeLat,
         timezone: selectedCity.timezone,
@@ -254,10 +276,10 @@ export function BaziWizardModal() {
               按经度细微校准（每 <strong>4 分钟</strong> 约合 1° 经度时差）
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
-              <Button variant="outline" size="xs" onClick={() => nudgeMinutes(-4)}>
+              <Button variant="outline" size="xs" aria-label="提前 4 分钟" onClick={() => nudgeMinutes(-4)}>
                 <Minus className="h-3 w-3" /> 4 分
               </Button>
-              <Button variant="outline" size="xs" onClick={() => nudgeMinutes(4)}>
+              <Button variant="outline" size="xs" aria-label="延后 4 分钟" onClick={() => nudgeMinutes(4)}>
                 <Plus className="h-3 w-3" /> 4 分
               </Button>
             </div>
@@ -336,7 +358,7 @@ export function BaziWizardModal() {
           )}
 
           <div className="rounded-[10px] border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] px-3.5 py-2.5 text-[12.5px] text-[var(--xs-text-secondary)]">
-            自动识别时区：<strong>{selectedCity.timezone}</strong> · 夏令时：<strong>否</strong>（每次重开弹窗自动重置临时时区覆盖）
+            自动识别时区：<strong>{selectedCity.timezone}</strong> · 夏令时：<strong>否</strong>（手动经纬度沿用当前所选城市时区）
           </div>
         </div>
       )}
