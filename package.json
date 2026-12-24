@@ -1,44 +1,30 @@
 {
   "name": "xuanshu",
-  "version": "0.1.0",
+  "version": "2.0.0-alpha.1",
   "private": true,
-  "description": "玄枢 — 站在 DSH 上做「装配 + 定制」的个人玄学中枢（profile + 插件 + skills + setup）",
+  "description": "玄枢 — 独立本地优先的个人 AI 中枢（horosa-skill v0.57.0 + SQLite + 独立 Web UI + 桌面看护壳）",
   "license": "AGPL-3.0-only",
   "type": "module",
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=24.0.0"
   },
   "packageManager": "pnpm@11.21.0",
   "scripts": {
-    "build": "pnpm --filter ./packages/xuanshu-client run build",
-    "build:client": "pnpm --filter ./packages/xuanshu-client run build",
-    "install:profile": "node scripts/install-profile.mjs",
-    "setup:xuanshu": "node scripts/setup.mjs",
-    "verify:assembly": "node scripts/verify-assembly.mjs",
-    "dev:xuanshu": "node scripts/isolation/startup.mjs --mode web",
-    "doctor:xuanshu": "node scripts/isolation/startup.mjs",
-    "verify:isolation": "node scripts/verify-isolation.mjs",
-    "verify:ux": "node scripts/verify-ux.mjs",
-    "verify:ux:fix": "node scripts/check-ux-fix-notes.mjs",
-    "verify:ux:authority": "node scripts/check-ux-authority.mjs",
-    "verify:ux:regreen": "node scripts/ux/regreen.mjs",
-    "ux:project": "node scripts/ux/project.mjs",
-    "test": "vitest run",
-    "test:inventory": "node scripts/check-test-inventory.mjs",
-    "test:assembly": "vitest run tests/assembly",
-    "test:isolation": "vitest run tests/isolation",
-    "test:setup": "vitest run tests/setup",
-    "test:watch": "vitest",
-    "cleanup:worktrees": "node scripts/cleanup-worktrees.mjs",
-    "verify:all": "node ./node_modules/typescript/bin/tsc --noEmit -p packages/xuanshu-client/tsconfig.json && node scripts/build-client.mjs --check && node scripts/check-test-inventory.mjs && node scripts/check-doc-numbers.mjs",
-    "verify:live": "node scripts/verify-live.mjs",
+    "dev": "node scripts/dev-v2.mjs",
     "dev:v2": "node scripts/dev-v2.mjs",
+    "build": "pnpm --filter @xuanshu/web run build",
     "build:v2": "pnpm --filter @xuanshu/web run build",
+    "typecheck": "pnpm --filter @xuanshu/web run typecheck",
     "typecheck:v2": "pnpm --filter @xuanshu/web run typecheck",
-    "test:v2": "vitest run --config vitest.v2.config.mjs"
+    "test": "vitest run --config vitest.v2.config.mjs",
+    "test:v2": "vitest run --config vitest.v2.config.mjs",
+    "test:watch": "vitest --config vitest.v2.config.mjs",
+    "setup:v2": "node scripts/setup-v2.mjs",
+    "cleanup:worktrees": "node scripts/cleanup-worktrees.mjs",
+    "verify:all": "pnpm typecheck:v2 && pnpm test:v2 && pnpm build:v2",
+    "verify:journeys": "node .agents/skills/verify-xuanshu-v2/scripts/run-v2-journeys.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-native-command": "0.2.0-rc.2",
     "@types/react": "~18.3.1",
     "@types/react-dom": "~18.3.0",
     "@vitejs/plugin-react": "^4.0.0",
@@ -46,7 +32,6 @@
     "react-dom": "^18.2.0",
     "typescript": "^6.0.3",
     "vite": "^6.0.0",
-    "vitest": "^4.1.8",
-    "yaml": "^2.9.1"
+    "vitest": "^4.1.8"
   }
 }
