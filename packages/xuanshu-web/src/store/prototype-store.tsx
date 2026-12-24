@@ -175,8 +175,6 @@ function mapBaziFromApi(res: any): BaziSnapshot {
 export interface PrototypeContextValue {
   mode: PrototypeMode
   setMode: (mode: PrototypeMode) => void
-  showSwitcher: boolean
-  setShowSwitcher: (show: boolean) => void
   liveConnected: boolean
   notifyChannel: 'desktop-loopback' | 'os-native' | 'off'
   refreshAll: () => Promise<void>
@@ -277,7 +275,6 @@ const PrototypeContext = createContext<PrototypeContextValue | null>(null)
 
 export function PrototypeProvider({ children }: { children: React.ReactNode }) {
   const [mode, setModeState] = useState<PrototypeMode>('normal')
-  const [showSwitcher, setShowSwitcher] = useState<boolean>(false)
   const [liveConnected, setLiveConnected] = useState(false)
   const [notifyChannel, setNotifyChannel] = useState<'desktop-loopback' | 'os-native' | 'off'>('off')
   const [streaming, setStreaming] = useState(false)
@@ -1038,8 +1035,6 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     () => ({
       mode,
       setMode,
-      showSwitcher,
-      setShowSwitcher,
       liveConnected,
       notifyChannel,
       refreshAll,
@@ -1120,7 +1115,6 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     [
       mode,
       setMode,
-      showSwitcher,
       liveConnected,
       notifyChannel,
       refreshAll,

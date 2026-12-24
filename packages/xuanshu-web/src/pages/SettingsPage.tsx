@@ -381,8 +381,6 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
     excludeRules,
     setExcludeRules,
     saveExcludeRules,
-    showSwitcher,
-    setShowSwitcher,
   } = usePrototype()
 
   const activeTab = tabFromPath(pathname)
@@ -900,24 +898,6 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                     </button>
                   ))}
                 </div>
-              </Card>
-
-              <Card className="p-5 flex items-center justify-between gap-4">
-                <div>
-                  <div className="text-[14px] font-semibold">原型状态预览切换器</div>
-                  <div className="mt-0.5 text-[12.5px] text-[var(--xs-text-tertiary)]">
-                    控制侧栏底部的原型状态预览切换按钮是否显示（仅预览期使用）。
-                  </div>
-                </div>
-                <label className="inline-flex items-center gap-2 text-[13px] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={showSwitcher}
-                    onChange={(e) => setShowSwitcher(e.target.checked)}
-                    className="accent-[var(--xs-brand)]"
-                  />
-                  显示
-                </label>
               </Card>
             </>
           )}

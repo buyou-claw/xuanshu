@@ -12,7 +12,6 @@ import {
 } from 'lucide-react'
 import { AppShell, type HealthState } from './components/shell/AppShell'
 import { CommandPalette, type CommandItem } from './components/shell/CommandPalette'
-import { PrototypeSwitcher } from './components/shell/PrototypeSwitcher'
 import { MingpanDrawer } from './components/overlays/MingpanDrawer'
 import { BaziWizardModal } from './components/overlays/BaziWizardModal'
 import { TouchDetailDrawer } from './components/overlays/TouchDetailDrawer'
@@ -92,7 +91,7 @@ function ShellContainer() {
       { id: 'nav-settings-horosa', group: '设置', title: '设置 · 玄学底座', subtitle: '运行状态、版本与回环边界', icon: <Settings className="h-4 w-4" />, onSelect: () => navigate('/settings/horosa') },
       { id: 'nav-settings-scan', group: '设置', title: '设置 · 扫描目录', subtitle: '本地工作区扫描与排除规则', icon: <Settings className="h-4 w-4" />, onSelect: () => navigate('/settings/scan') },
       { id: 'nav-settings-data', group: '设置', title: '设置 · 数据与备份', subtitle: '独立数据目录、体积与一键备份', icon: <Settings className="h-4 w-4" />, onSelect: () => navigate('/settings/data') },
-      { id: 'nav-settings-appearance', group: '设置', title: '设置 · 外观', subtitle: '宣纸浅色 / 墨玉深色 / 预览开关', icon: <Settings className="h-4 w-4" />, onSelect: () => navigate('/settings/appearance') },
+      { id: 'nav-settings-appearance', group: '设置', title: '设置 · 外观', subtitle: '宣纸浅色 / 墨玉深色 / 跟随系统', icon: <Settings className="h-4 w-4" />, onSelect: () => navigate('/settings/appearance') },
       {
         id: 'act-theme',
         group: '操作',
@@ -172,7 +171,6 @@ function ShellContainer() {
       health={health}
       onOpenCommand={() => setCommandOpen(true)}
       unreadTouchCount={unreadTouchCount}
-      sidebarFooterExtra={<PrototypeSwitcher />}
     >
       {page}
       <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} items={commandItems} />

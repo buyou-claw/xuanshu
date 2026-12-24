@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, MapPin, Minus, Plus, Search } from 'lucide-react'
 import { api } from '../../lib/api'
-import { MOCK_CITIES } from '../../data/mock-data'
+import { FALLBACK_CITIES } from '../../data/cities'
 import { usePrototype } from '../../store/prototype-store'
 import { useToast } from '../ui/ToastProvider'
 import { Banner, Button, Input, Modal, cn } from '../ui/primitives'
@@ -34,9 +34,9 @@ export function BaziWizardModal() {
   const [gender, setGender] = useState<'男' | '女'>('男')
   const [birthDate, setBirthDate] = useState('1994-05-18')
   const [birthTime, setBirthTime] = useState('09:40')
-  const [cities, setCities] = useState(MOCK_CITIES)
+  const [cities, setCities] = useState(FALLBACK_CITIES)
   const [cityQuery, setCityQuery] = useState('')
-  const [selectedCity, setSelectedCity] = useState(MOCK_CITIES[0])
+  const [selectedCity, setSelectedCity] = useState(FALLBACK_CITIES[0])
   const [manualCoord, setManualCoord] = useState(false)
   const [lon, setLon] = useState('120.1551')
   const [lat, setLat] = useState('30.2741')

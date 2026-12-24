@@ -6,8 +6,9 @@
 
 - 前端产物已构建（`packages/xuanshu-web/dist/index.html` 存在；缺件先跑 `pnpm build:v2`）。
 - 每次验证使用全新的临时 `XUANSHU_HOME` 与临时端口（绝不复用用户的 `~/.dsh` 或 `.xuanshu-dev`）。
-- 运行前与重启后均须执行 `/api/health` Doctor 检查，确认 `isolatedFromDsh: true`、`schemaVersion >= 2`、`ftsEnabled: true`。
-- 默认使用本机系统 Edge（`channel: 'msedge'`）与回环 mock OpenAI SSE 服务（确定性模拟 `reasoning_content`、上限耗尽、半截截断、合参单路失败与判官降级、谱/沉淀/配方 JSON）。真机核验真实 OpenCode Go 与 `horosa-skill v0.57.0` 另作补充记录。
+- 运行前与重启后均须执行 `/api/health` Doctor 检查，确认 `isolatedFromDsh: true`、`schemaVersion >= 2`、`ftsEnabled: true` 与 `notifyChannel`。
+- 默认使用本机系统 Edge（`channel: 'msedge'`）与回环 mock OpenAI SSE 服务；加 `--with-real-horosa` 时动态分配空闲回环端口托管拉起本机 `horosa-skill v0.57.0` MCP，实测真实八字出盘、真太阳时与黄历日课。
+- 全模式均验证多人命盘档案（新增/切换/持久化/删除）与桌面壳回环 Bearer 通知投递（`/v1/notify`）。
 - 严禁在报告、截图或日志里输出明文 API 密钥或 `horosa-mcp.token`。
 
 ## Driving conventions
@@ -15,22 +16,12 @@
 - 全程通过 Playwright 真实点击、输入、按键驱动，禁止 `force: true`、禁止绕过界面直调写接口造业务数据。
 - 优先使用 ARIA 角色（`dialog`、`tab`、`button`）、精确标签、占位符和路由，避免依赖 `div.fixed` 或 DOM 位置。
 - 每个变更操作必须经过「第二视角读回」（跳转重开 / 整页刷新 / 完全停服重启 + 只读 SQLite `sessions`、`messages`、`touch_ledger`、`shiji_entries` 或磁盘文件校验）。
-- 清理阶段只关闭本轮持有的实例并删除临时 `XUANSHU_HOME`，保留 `ux-reports/` 下的全部证据。
+- 清理阶段只关闭本轮持有的实例与托管 `horosa` 进程并删除临时 `XUANSHU_HOME`，保留 `ux-reports/` 下的全部证据。
 
 ## Proof and skip reporting
 
 - 每步关键操作同时保存截图（`screens/*.png`）与可访问性树（`screens/*.aria.txt`）。
-- `report.json` 记录 Doctor 结果、10 条旅程 PASS/FAIL、已知产品缺陷观察项（`knownBugsObserved`）、控制台/页面错误、SQLite 与备份哈希校验及端口释放状态。
-- 已知产品缺陷不得通过弱化断言掩盖；未修复前单独在 `knownBugsObserved` 与各文件 `Gotchas` 如实记录。
-
-## Feature entry contract
-
-每个功能文件以 H1 标题与一段用户视角说明开头，依次固定包含四个 H2：
-
-1. `Sub-features`
-2. `How to get to it (user POV)`
-3. `Driving it with verify-xuanshu-v2`
-4. `Gotchas`
+- `report.json` 记录 Doctor 结果、12 项检查 PASS/FAIL、回归探针（`knownBugsObserved`）、控制台/页面错误、SQLite 与备份 SHA256 校验、通知投递计数及端口释放状态。
 
 ## Features
 
