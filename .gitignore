@@ -7,6 +7,7 @@
 node_modules/
 .pnpm-store/
 dist/
+release/
 
 # 运行期与隔离 home（不入库）
 .xuanshu-dev/
