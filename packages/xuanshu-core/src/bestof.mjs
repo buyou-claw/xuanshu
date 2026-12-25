@@ -10,6 +10,7 @@ import {
   listProviders,
 } from './providers.mjs'
 import { buildTurnContext, appendMessage } from './consult.mjs'
+import { normalizeSynastrySnapshot } from './synastry.mjs'
 
 export async function runBestOfRound({
   db,
@@ -30,7 +31,15 @@ export async function runBestOfRound({
     throw new Error('尚未配置可用 AI 模型，请先前往「设置 → AI 模型」添加至少一个提供商。')
   }
 
-  const sessionRow = db.prepare('SELECT title FROM sessions WHERE id = ?').get(sessionId)
+  const sessionRow = db.prepare('SELECT title, synastry_json FROM sessions WHERE id = ?').get(sessionId)
+  let sessionSynastry = null
+  if (sessionRow?.synastry_json) {
+    try {
+      sessionSynastry = normalizeSynastrySnapshot(JSON.parse(sessionRow.synastry_json))
+    } catch {
+      sessionSynastry = null
+    }
+  }
   const existingMsgCount = db.prepare('SELECT COUNT(*) AS c FROM messages WHERE session_id = ?').get(sessionId).c
   if (sessionRow && existingMsgCount === 0 && (!sessionRow.title || sessionRow.title === '新问事')) {
     const nextTitle = prompt.length > 22 ? `${prompt.slice(0, 22)}…` : prompt
@@ -62,6 +71,7 @@ export async function runBestOfRound({
     checkedPus,
     mountedIds,
     includeMounts: true,
+    synastry: sessionSynastry,
   })
 
   const asstMsgId = appendMessage(db, {

@@ -8,7 +8,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 const MIGRATIONS = [
   {
@@ -194,6 +194,14 @@ const MIGRATIONS = [
         value TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+    `,
+  },
+  {
+    version: 3,
+    name: 'v2.1-synastry-snapshots',
+    sql: `
+      ALTER TABLE sessions ADD COLUMN synastry_json TEXT;
+      ALTER TABLE context_snapshots ADD COLUMN synastry_json TEXT;
     `,
   },
 ]

@@ -25,6 +25,7 @@ import { useAppStore } from '../store/app-store'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
 import { MarkdownView } from '../components/ui/MarkdownView'
+import { SynastryCapsulePillText, SynastrySnapshotView } from '../components/SynastryPanel'
 import {
   Badge,
   Banner,
@@ -71,6 +72,7 @@ function ContextCapsule({ snapshot }: { snapshot?: ContextSnapshot }) {
   const [expanded, setExpanded] = useState(false)
   if (!snapshot) return null
   const keptSum = snapshot.mounts.reduce((sum, m) => sum + m.keptChars, 0)
+  const syn = snapshot.synastry || null
   return (
     <div className="w-full max-w-[780px]">
       <button
@@ -82,6 +84,11 @@ function ContextCapsule({ snapshot }: { snapshot?: ContextSnapshot }) {
         <span className="font-medium text-[var(--xs-text-primary)]">本次依据</span>
         <span>·</span>
         <span>{snapshot.baseplateIncluded ? '底座' : '未立底座'} + 底稿</span>
+        {syn && (
+          <span className="text-[var(--xs-brand)] font-medium">
+            + {SynastryCapsulePillText(syn)}
+          </span>
+        )}
         {snapshot.puTitles.length > 0 && <span>+ {snapshot.puTitles.length} 份谱</span>}
         {snapshot.mounts.length > 0 && (
           <span className="tabular-nums text-[var(--xs-nonpu-fg)]">
@@ -92,10 +99,15 @@ function ContextCapsule({ snapshot }: { snapshot?: ContextSnapshot }) {
       </button>
 
       {expanded && (
-        <div className="mt-2 rounded-[12px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] p-3.5 text-[12.5px] space-y-2.5 shadow-[var(--xs-shadow-xs)]">
+        <div className="mt-2 rounded-[12px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] p-3.5 text-[12.5px] space-y-3 shadow-[var(--xs-shadow-xs)]">
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge tone="baseplate"><Lock className="h-3 w-3" />{snapshot.baseplateIncluded ? '八字底座 · 默认在场' : '未立底座'}</Badge>
             <Badge tone="digao"><Lock className="h-3 w-3" />底稿 · 默认在场</Badge>
+            {syn && (
+              <Badge tone={syn.basis === 'horosa-relative' ? 'success' : 'brand'}>
+                合盘快照 · {syn.participants.length} 人（{syn.basis === 'horosa-relative' ? '底座关系盘' : '确定性对照'}）
+              </Badge>
+            )}
             {snapshot.puTitles.map((t) => <Badge key={t} tone="brand">谱：{t}</Badge>)}
             {snapshot.mounts.map((m) => (
               <Badge key={m.name} tone="nonpu">
@@ -103,6 +115,14 @@ function ContextCapsule({ snapshot }: { snapshot?: ContextSnapshot }) {
               </Badge>
             ))}
           </div>
+          {syn && (
+            <div className="border-t border-[var(--xs-border-subtle)] pt-3 space-y-2">
+              <SynastrySnapshotView synastry={syn} compact />
+              <div className="text-[11px] text-[var(--xs-text-tertiary)]">
+                此合盘对照快照已独立随会话持久化保存，后续删除原命盘档案仍完整可读。
+              </div>
+            </div>
+          )}
           <div className="text-[11.5px] text-[var(--xs-text-tertiary)]">
             上述依据独立装配于系统上下文中，不会混入你的提问正文。
           </div>
@@ -286,7 +306,7 @@ export function ConsultPage() {
     updateDraft,
     setOverlays,
   } = useAppStore()
-  const { navigate } = useRouter()
+  const { pathname, navigate } = useRouter()
   const { pushToast } = useToast()
 
   const [historyQuery, setHistoryQuery] = useState('')
@@ -303,6 +323,19 @@ export function ConsultPage() {
     [sessions, activeSessionId],
   )
   const draft = getDraft(activeSession?.id ?? '')
+
+  const lastRouteSessionRef = useRef('')
+  // 支持 /consult/<sessionId> 深链直达指定问事会话（仅在路径参数变化时同步，不覆盖侧栏切换）
+  useEffect(() => {
+    const m = /^\/consult\/([^/]+)/.exec(pathname)
+    const routeSessionId = m ? decodeURIComponent(m[1]) : ''
+    if (routeSessionId && routeSessionId !== lastRouteSessionRef.current) {
+      lastRouteSessionRef.current = routeSessionId
+      setActiveSessionId(routeSessionId)
+    } else if (!routeSessionId) {
+      lastRouteSessionRef.current = ''
+    }
+  }, [pathname, setActiveSessionId])
 
   // 恢复该会话独立的阅读滚动位置，并收起上一会话的谱弹层避免串味
   useEffect(() => {
@@ -333,6 +366,7 @@ export function ConsultPage() {
             unread: s.unread,
             defaultPus: s.checkedPus || [],
             defaultMounts: s.mountedIds || [],
+            hasSynastry: Boolean(s.hasSynastry),
             turnCount: s.turnCount,
             messages: sessionsRef.current.find((x) => x.id === s.id)?.messages || [],
           }))
@@ -399,6 +433,7 @@ export function ConsultPage() {
             .filter((m) => draft.mountedIds.includes(m.id))
             .map((m) => ({ name: m.name, kind: m.kind, keptChars: m.keptChars, originalChars: m.totalChars })),
           budgetChars: mountBudget > 0 ? mountBudget : 8000,
+          synastry: activeSession.synastry || null,
         }
       : undefined)
 
@@ -563,7 +598,7 @@ export function ConsultPage() {
               </Banner>
             )}
 
-            {activeSession && mode !== 'empty' && <ContextCapsule snapshot={latestSnapshot} />}
+            {activeSession && (mode !== 'empty' || Boolean(latestSnapshot?.synastry)) && <ContextCapsule snapshot={latestSnapshot} />}
 
             {mode === 'loading' ? (
               <div className="space-y-4 pt-2">
@@ -574,8 +609,12 @@ export function ConsultPage() {
               <EmptyState
                 className="mt-8"
                 icon={<Sparkles className="h-5 w-5" />}
-                title="带着问题直接开问"
-                description="每次问事默认带上先天底座与底稿。你可以按需勾选谱、临时挂载工作区或开启多 AI 合参对比。"
+                title={activeSession?.synastry ? '已带入合盘对照依据，直接提问即可' : '带着问题直接开问'}
+                description={
+                  activeSession?.synastry
+                    ? '上方「本次依据」胶囊已独立保存参与人、关系、出生口径与分析依据（不会伪装成你的消息）。继续追问或开启多 AI 合参都会自动携带此依据。'
+                    : '每次问事默认带上先天底座与底稿。你可以按需勾选谱、临时挂载工作区或开启多 AI 合参对比。'
+                }
               />
             ) : (
               activeSession.messages.map((msg: ChatMessage) => (

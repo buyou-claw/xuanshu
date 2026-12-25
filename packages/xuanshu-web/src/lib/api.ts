@@ -1,3 +1,5 @@
+import type { SynastryCompareResult, SynastryMissingProfile, SynastrySnapshot } from '../types/domain'
+
 /**
  * 玄枢 v2 前端 API 客户端（REST + SSE）。
  */
@@ -55,6 +57,51 @@ export const api = {
     requestJson('/api/bazi/cast', { method: 'POST', body: JSON.stringify(payload) }),
   recastBazi: (profileId?: string) =>
     requestJson('/api/bazi/recast', { method: 'POST', body: JSON.stringify(profileId ? { profileId } : {}) }),
+  compareBaziProfiles: async (
+    profileIds: string[],
+    opts?: { useHorosa?: boolean },
+  ): Promise<SynastryCompareResult> => {
+    const res = await fetch('/api/bazi/compare', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ profileIds, useHorosa: opts?.useHorosa ?? true }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || data?.ok === false) {
+      return {
+        ok: false,
+        error: String(data?.error || `HTTP_${res.status}`),
+        missing: Array.isArray(data?.missing) ? (data.missing as SynastryMissingProfile[]) : undefined,
+        message: String(data?.message || `合盘对照失败（HTTP ${res.status}）`),
+      }
+    }
+    return data as SynastryCompareResult
+  },
+  createSynastryConsult: async (payload: {
+    profileIds: string[]
+    useHorosa?: boolean
+    title?: string
+    checkedPus?: string[]
+  }): Promise<
+    | { ok: true; session: any; synastry: SynastrySnapshot }
+    | { ok: false; error: string; missing?: SynastryMissingProfile[]; message: string }
+  > => {
+    const res = await fetch('/api/bazi/compare/consult', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || data?.ok === false) {
+      return {
+        ok: false,
+        error: String(data?.error || `HTTP_${res.status}`),
+        missing: Array.isArray(data?.missing) ? (data.missing as SynastryMissingProfile[]) : undefined,
+        message: String(data?.message || `创建合盘问事失败（HTTP ${res.status}）`),
+      }
+    }
+    return data
+  },
 
   // T04 藏库
   listCang: () => requestJson<{ entries: any[] }>('/api/cang'),

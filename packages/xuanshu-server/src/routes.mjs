@@ -8,6 +8,7 @@ import {
   BUILTIN_PROVIDER_TEMPLATES,
   backupDataDir,
   buildLlmHistory,
+  buildSynastryComparison,
   buildTurnContext,
   callProviderChat,
   castOrSaveBazi,
@@ -226,6 +227,32 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
         const body = await readJsonBody(req).catch(() => ({}))
         return sendJson(res, 200, await recastSavedBazi(dataDir, { profileId: body?.profileId, horosaPort, autoStart: true }))
       }
+      if (pathname === '/api/bazi/compare' && method === 'POST') {
+        const body = await readJsonBody(req)
+        const result = await buildSynastryComparison(dataDir, body?.profileIds, {
+          horosaPort,
+          useHorosa: body?.useHorosa !== false,
+        })
+        return sendJson(res, result.ok ? 200 : 400, result)
+      }
+      if (pathname === '/api/bazi/compare/consult' && method === 'POST') {
+        const body = await readJsonBody(req)
+        const result = await buildSynastryComparison(dataDir, body?.profileIds, {
+          horosaPort,
+          useHorosa: body?.useHorosa !== false,
+        })
+        if (!result.ok) {
+          return sendJson(res, 400, result)
+        }
+        const checkedPus = Array.isArray(body?.checkedPus) ? body.checkedPus : []
+        const session = createSession(db, {
+          title: body?.title,
+          checkedPus,
+          mountedIds: [],
+          synastry: result.synastry,
+        })
+        return sendJson(res, 200, { ok: true, session, synastry: result.synastry })
+      }
 
       // ─── T04: 藏库（永不上 AI） ───
       if (pathname === '/api/cang' && method === 'GET') {
@@ -430,6 +457,7 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
           checkedPus,
           mountedIds,
           includeMounts: true,
+          synastry: session.synastry || null,
         })
 
         // SSE 流式返回
