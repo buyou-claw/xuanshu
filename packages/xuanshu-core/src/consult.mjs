@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { readBaziSnapshot } from './bazi.mjs'
 import { readDigao } from './shiji-digao.mjs'
 import { listAvailableMounts, DEFAULT_MOUNT_BUDGET } from './mounts.mjs'
+import { formatSynastryContextMarkdown, normalizeSynastrySnapshot } from './synastry.mjs'
 
 function safeJsonParse(raw, fallback) {
   try { return JSON.parse(raw) } catch { return fallback }
@@ -80,19 +81,36 @@ export function listSessions(db, query = '') {
       unread: row.unread === 1,
       checkedPus: safeJsonParse(row.checked_pus_json, []),
       mountedIds: safeJsonParse(row.mounted_items_json, []),
+      hasSynastry: Boolean(row.synastry_json),
       turnCount: Math.ceil(msgCount / 2),
       createdAt: row.created_at,
     }
   })
 }
 
-export function createSession(db, { title = '新问事', checkedPus = [], mountedIds = [] } = {}) {
+export function createSession(db, { title = '新问事', checkedPus = [], mountedIds = [], synastry = null } = {}) {
   const now = new Date().toISOString()
   const id = `sess-${randomUUID().slice(0, 8)}`
+  const normalizedSynastry = synastry ? normalizeSynastrySnapshot(synastry) : null
+  const rawTitle = String(title || '').trim()
+  const finalTitle =
+    rawTitle && rawTitle !== '新问事'
+      ? rawTitle
+      : normalizedSynastry
+        ? `合盘：${normalizedSynastry.participants.map((p) => p.label).join(' × ')}`
+        : '新问事'
   db.prepare(`
-    INSERT INTO sessions (id, kind, title, checked_pus_json, mounted_items_json, unread, archived, created_at, updated_at)
-    VALUES (?, 'consult', ?, ?, ?, 0, 0, ?, ?)
-  `).run(id, String(title).trim() || '新问事', JSON.stringify(checkedPus), JSON.stringify(mountedIds), now, now)
+    INSERT INTO sessions (id, kind, title, checked_pus_json, mounted_items_json, synastry_json, unread, archived, created_at, updated_at)
+    VALUES (?, 'consult', ?, ?, ?, ?, 0, 0, ?, ?)
+  `).run(
+    id,
+    finalTitle,
+    JSON.stringify(checkedPus),
+    JSON.stringify(mountedIds),
+    normalizedSynastry ? JSON.stringify(normalizedSynastry) : null,
+    now,
+    now,
+  )
   return getSessionDetail(db, id)
 }
 
@@ -181,10 +199,15 @@ export function getSessionDetail(db, sessionId) {
             puTitles: safeJsonParse(snap.pus_json, []),
             mounts: safeJsonParse(snap.mounts_json, []),
             budgetChars: snap.budget_chars,
+            synastry: snap.synastry_json ? normalizeSynastrySnapshot(safeJsonParse(snap.synastry_json, null)) ?? undefined : undefined,
           }
         : undefined,
     }
   })
+
+  const synastry = row.synastry_json
+    ? normalizeSynastrySnapshot(safeJsonParse(row.synastry_json, null))
+    : null
 
   return {
     id: row.id,
@@ -194,6 +217,8 @@ export function getSessionDetail(db, sessionId) {
     unread: row.unread === 1,
     checkedPus: safeJsonParse(row.checked_pus_json, []),
     mountedIds: safeJsonParse(row.mounted_items_json, []),
+    synastry,
+    hasSynastry: Boolean(synastry),
     messages,
   }
 }
@@ -216,10 +241,11 @@ export function appendMessage(db, { sessionId, role, content, toolCalls, approva
   )
 
   if (contextSnapshot) {
+    const normalizedSynastry = contextSnapshot.synastry ? normalizeSynastrySnapshot(contextSnapshot.synastry) : null
     db.prepare(`
       INSERT INTO context_snapshots
-        (id, session_id, message_id, baseplate_included, digao_included, pus_json, mounts_json, kept_chars, budget_chars, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, session_id, message_id, baseplate_included, digao_included, pus_json, mounts_json, kept_chars, budget_chars, synastry_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       `ctx-${randomUUID().slice(0, 8)}`,
       sessionId,
@@ -230,6 +256,7 @@ export function appendMessage(db, { sessionId, role, content, toolCalls, approva
       JSON.stringify(contextSnapshot.mounts || []),
       (contextSnapshot.mounts || []).reduce((sum, m) => sum + (m.keptChars || 0), 0),
       contextSnapshot.budgetChars || DEFAULT_MOUNT_BUDGET,
+      normalizedSynastry ? JSON.stringify(normalizedSynastry) : null,
       now,
     )
   }
@@ -283,8 +310,9 @@ export function buildLlmHistory(session, limit = 10) {
  * 请求期显式装配系统上下文（绝不混入用户历史消息）。
  * 物理守卫：永不读取藏库与凭据目录。
  */
-export function buildTurnContext({ db, dataDir, puStore, recipeStore, cangStore, checkedPus = [], mountedIds = [], includeMounts = true }) {
+export function buildTurnContext({ db, dataDir, puStore, recipeStore, cangStore, checkedPus = [], mountedIds = [], includeMounts = true, synastry = null }) {
   const parts = ['你是「玄枢」，只属于用户本人的个人 AI 中枢。回答直给结论、条理清晰、善用对比表与可执行建议，避免空泛套话。']
+  const normalizedSynastry = synastry ? normalizeSynastrySnapshot(synastry) : null
   const baziRead = readBaziSnapshot(dataDir)
   const baseplateIncluded = baziRead.state === 'ready'
   if (baseplateIncluded) {
@@ -307,6 +335,11 @@ export function buildTurnContext({ db, dataDir, puStore, recipeStore, cangStore,
       ? `命主：${s.profile.label}${s.profile.relation ? `（${s.profile.relation}）` : ''}\n`
       : ''
     parts.push(`## 先天底座（八字）\n${profileLine}出生：${s.birth.date} ${s.birth.time}（${s.birth.place || s.birth.zone}）\n四柱：${pillarLine}${s.basis?.trueSolar ? `\n真太阳时：${s.basis.trueSolar}` : ''}${extraLines.length ? `\n${extraLines.join('\n')}` : ''}`)
+  }
+
+  if (normalizedSynastry) {
+    const synMd = formatSynastryContextMarkdown(normalizedSynastry)
+    if (synMd) parts.push(synMd)
   }
 
   const digao = readDigao(dataDir)
@@ -355,6 +388,7 @@ export function buildTurnContext({ db, dataDir, puStore, recipeStore, cangStore,
       puTitles,
       mounts: mountsMeta,
       budgetChars: DEFAULT_MOUNT_BUDGET,
+      synastry: normalizedSynastry || undefined,
     },
   }
 }

@@ -223,6 +223,7 @@ export interface AppStoreContextValue {
   setActiveSessionId: (id: string) => void
   createSessionFromPrompt: (promptText: string) => Promise<string>
   createEmptySession: () => Promise<string>
+  registerCreatedSession: (session: any) => void
   deleteSession: (id: string) => Promise<void>
   sendMessageInActive: (content: string) => Promise<void>
   stopStreaming: () => void
@@ -461,6 +462,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         unread: s.unread,
         defaultPus: s.checkedPus || [],
         defaultMounts: s.mountedIds || [],
+        hasSynastry: Boolean(s.hasSynastry),
         turnCount: s.turnCount,
         messages: [],
       }))
@@ -658,6 +660,29 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     setStreaming(false)
   }, [])
 
+  const registerCreatedSession = useCallback((session: any) => {
+    if (!session?.id) return
+    const mapped: ConsultSession = {
+      id: session.id,
+      title: session.title,
+      group: session.group || '今天',
+      updatedAt: session.updatedAt || '刚刚',
+      unread: Boolean(session.unread),
+      defaultPus: session.checkedPus || [],
+      defaultMounts: session.mountedIds || [],
+      hasSynastry: Boolean(session.synastry || session.hasSynastry),
+      synastry: session.synastry || null,
+      turnCount: 0,
+      messages: Array.isArray(session.messages) ? session.messages : [],
+    }
+    setSessions((prev) => [mapped, ...prev.filter((s) => s.id !== mapped.id)])
+    setDrafts((prev) => ({
+      ...prev,
+      [mapped.id]: { ...DEFAULT_DRAFT, checkedPus: mapped.defaultPus, mountedIds: mapped.defaultMounts },
+    }))
+    setActiveSessionIdState(mapped.id)
+  }, [])
+
   const createEmptySession = useCallback(async () => {
     const { session } = await api.createSession({ title: '新问事', checkedPus: pus.filter((p) => p.level === 'base').map((p) => p.slug) })
     setSessions((prev) => [session, ...prev])
@@ -699,8 +724,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
             (listRes.sessions || []).map((s: any) => {
               const existing = prev.find((p) => p.id === s.id)
               return existing
-                ? { ...existing, title: s.title, updatedAt: s.updatedAt, group: s.group, turnCount: s.turnCount }
-                : { ...s, defaultPus: s.checkedPus || [], defaultMounts: s.mountedIds || [], turnCount: s.turnCount, messages: [] }
+                ? { ...existing, title: s.title, updatedAt: s.updatedAt, group: s.group, turnCount: s.turnCount, hasSynastry: Boolean(s.hasSynastry ?? existing.hasSynastry) }
+                : { ...s, defaultPus: s.checkedPus || [], defaultMounts: s.mountedIds || [], hasSynastry: Boolean(s.hasSynastry), turnCount: s.turnCount, messages: [] }
             }),
           )
         }
@@ -822,8 +847,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           (listRes.sessions || []).map((s: any) => {
             const existing = prev.find((p) => p.id === s.id)
             return existing
-              ? { ...existing, title: s.title, updatedAt: s.updatedAt, group: s.group, turnCount: s.turnCount }
-              : { ...s, defaultPus: s.checkedPus || [], defaultMounts: s.mountedIds || [], turnCount: s.turnCount, messages: [] }
+              ? { ...existing, title: s.title, updatedAt: s.updatedAt, group: s.group, turnCount: s.turnCount, hasSynastry: Boolean(s.hasSynastry ?? existing.hasSynastry) }
+              : { ...s, defaultPus: s.checkedPus || [], defaultMounts: s.mountedIds || [], hasSynastry: Boolean(s.hasSynastry), turnCount: s.turnCount, messages: [] }
           }),
         )
       }
@@ -1075,6 +1100,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       setActiveSessionId,
       createSessionFromPrompt,
       createEmptySession,
+      registerCreatedSession,
       deleteSession,
       sendMessageInActive,
       stopStreaming,
@@ -1155,6 +1181,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       setActiveSessionId,
       createSessionFromPrompt,
       createEmptySession,
+      registerCreatedSession,
       deleteSession,
       sendMessageInActive,
       stopStreaming,

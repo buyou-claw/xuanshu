@@ -13,12 +13,14 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react'
+import { api } from '../lib/api'
 import { useAppStore } from '../store/app-store'
 import { formatLocalTime } from '../lib/format'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
 import type { ArchiveTab } from '../types/domain'
 import { MingpanBoard } from '../components/MingpanBoard'
+import { SynastryPanel } from '../components/SynastryPanel'
 import {
   Badge,
   Banner,
@@ -47,6 +49,7 @@ export function ArchivePage() {
     mode,
     bazi,
     baziProfiles,
+    activeBaziProfileId,
     recastBazi,
     switchBaziProfile,
     deleteBaziProfile,
@@ -61,6 +64,7 @@ export function ArchivePage() {
     restoreShiji,
     setOverlays,
     createSessionFromPrompt,
+    registerCreatedSession,
   } = useAppStore()
   const { pushToast } = useToast()
 
@@ -524,6 +528,41 @@ export function ArchivePage() {
                 <Banner tone="readonly" title="双时口径说明">
                   出生地点：{bazi.city}（{Math.abs(bazi.longitude)}°{bazi.longitude >= 0 ? 'E' : 'W'}, {Math.abs(bazi.latitude)}°{bazi.latitude >= 0 ? 'N' : 'S'}），时区 {bazi.timezone}，计算口径：{bazi.timeAlg}。录入层不做手动换算，以玄学底座返回的真太阳时为准。
                 </Banner>
+                <SynastryPanel
+                  profiles={baziProfiles}
+                  onAddProfile={openAddBirthWizard}
+                  onFixProfile={async (profileId) => {
+                    if (profileId === activeBaziProfileId) {
+                      openEditBirthWizard()
+                      return
+                    }
+                    try {
+                      await switchBaziProfile(profileId)
+                      openEditBirthWizard()
+                    } catch (err) {
+                      pushToast({
+                        tone: 'warning',
+                        title: '未找到可编辑的档案快照',
+                        description: err instanceof Error ? err.message : '请重新补录该命盘信息。',
+                      })
+                      openAddBirthWizard()
+                    }
+                  }}
+                  onStartConsult={async (profileIds) => {
+                    const defaultPus = pus.filter((p) => p.level === 'base').map((p) => p.slug)
+                    const res = await api.createSynastryConsult({
+                      profileIds,
+                      useHorosa: true,
+                      checkedPus: defaultPus,
+                    })
+                    if (!res.ok) {
+                      throw new Error(res.message)
+                    }
+                    registerCreatedSession(res.session)
+                    pushToast({ tone: 'success', title: '已基于合盘创建新问事', description: '对照快照已独立置于「本次依据」胶囊中。' })
+                    navigate(`/consult/${res.session.id}`)
+                  }}
+                />
               </>
             )}
           </div>

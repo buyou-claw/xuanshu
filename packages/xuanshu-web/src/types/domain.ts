@@ -254,12 +254,118 @@ export interface BestOfRound {
   rejected?: boolean
 }
 
+export interface SynastryMissingProfile {
+  id: string
+  label: string
+  relation: string
+  reason: string
+}
+
+export interface SynastryBasisDifference {
+  kind: string
+  severity: 'warning' | 'info'
+  message: string
+}
+
+export interface SynastryParticipant {
+  id: string
+  label: string
+  relation: string
+  gender: '男' | '女'
+  birth: {
+    date: string
+    time: string
+    place: string
+    longitude: number
+    latitude: number
+    zone: string
+    utcOffset: string
+    dstActive: boolean
+    dstNote: string
+    timeAlg: number
+    timeAlgLabel: string
+    calendar: string
+    lunar: string | null
+    trueSolar: string | null
+  }
+  pillars: { year: string; month: string; day: string; hour: string }
+  pillarMeta?: {
+    year: { tenGod: string; nayin: string }
+    month: { tenGod: string; nayin: string }
+    day: { tenGod: string; nayin: string }
+    hour: { tenGod: string; nayin: string }
+  } | null
+  dayMaster: { stem: string; element: string; polarity: string; desc: string }
+  pattern: string
+  elements: {
+    source: 'detail' | 'pillars-count'
+    items: Array<{ element: string; pct: number; label: string }>
+    strongest: string
+    weakest: string
+  }
+  dayun: {
+    currentStep: { order: string; gz: string; startYear: number; endYear: number; startAge: number } | null
+    currentYear: { year: number; age: number; gz: string; xiaoyun: string } | null
+  }
+  horosaVersion: string | null
+}
+
+export interface SynastryDayMasterRelation {
+  fromId: string
+  toId: string
+  fromLabel: string
+  toLabel: string
+  fromDayMaster: string
+  toDayMaster: string
+  relation: string
+  summary: string
+}
+
+export interface SynastryBranchInteraction {
+  pairLabel: string
+  fromLabel: string
+  toLabel: string
+  dayBranches: string
+  note: string
+}
+
+export interface SynastrySnapshot {
+  schema: 'xuanshu/synastry@1'
+  id: string
+  generatedAt: string
+  nowYear: number
+  basis: 'horosa-relative' | 'snapshot-deterministic'
+  basisLabel: string
+  fallbackReason: string | null
+  engine: {
+    tool: string | null
+    version: string | null
+    sourceLabel: string
+  }
+  horosaRelative: {
+    tool: string
+    version: string | null
+    summary: string
+    excerpt: string
+  } | null
+  participants: SynastryParticipant[]
+  basisDifferences: SynastryBasisDifference[]
+  dayMasterRelations: SynastryDayMasterRelation[]
+  branchInteractions: SynastryBranchInteraction[]
+  summaryLines: string[]
+}
+
+export type SynastryCompareResult =
+  | { ok: true; synastry: SynastrySnapshot }
+  | { ok: false; error: string; missing?: SynastryMissingProfile[]; message: string }
+
 export interface ContextSnapshot {
   baseplateIncluded: boolean
   digaoIncluded: boolean
   puTitles: string[]
   mounts: Array<{ name: string; kind: '工作区' | '配方'; keptChars: number; originalChars: number }>
   budgetChars: number
+  synastry?: SynastrySnapshot | null
 }
 
 export interface ChatMessage {
@@ -284,6 +390,8 @@ export interface ConsultSession {
   unread: boolean
   defaultPus: string[]
   defaultMounts: string[]
+  hasSynastry?: boolean
+  synastry?: SynastrySnapshot | null
   turnCount?: number
   messages: ChatMessage[]
 }
