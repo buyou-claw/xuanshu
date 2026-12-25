@@ -32,11 +32,11 @@
   --xs-border-subtle: rgba(34, 38, 48, 0.055);
   --xs-focus-ring: #2f3a5c;
 
-  /* 文字层 */
+  /* 文字层（均满足 WCAG AA >= 4.5:1 对比度） */
   --xs-text-primary: #1a1d24;
-  --xs-text-secondary: #4e5462;
-  --xs-text-tertiary: #737988;
-  --xs-text-muted: #9398a4;
+  --xs-text-secondary: #474d5a;
+  --xs-text-tertiary: #5c6270;
+  --xs-text-muted: #626875;
   --xs-text-on-brand: #fdfcfa;
   --xs-text-code: #2c3e68;
 
@@ -47,7 +47,7 @@
   --xs-brand-border: rgba(47, 58, 92, 0.22);
 
   /* 语义：底座(琥珀金) / 底稿(青黛) / 藏库(素墨无AI) / 谱级别 / 状态 */
-  --xs-baseplate-fg: #9a5814;
+  --xs-baseplate-fg: #8a4d0f;
   --xs-baseplate-bg: #fbf2e3;
   --xs-baseplate-border: #ead2ac;
 
@@ -67,7 +67,7 @@
   --xs-success-bg: #e9f5ef;
   --xs-success-border: #bfe0cf;
 
-  --xs-warning-fg: #9b5b10;
+  --xs-warning-fg: #8a500c;
   --xs-warning-bg: #fcf4e4;
   --xs-warning-border: #edd5a9;
 
@@ -113,9 +113,9 @@
   --xs-focus-ring: #a3b0e0;
 
   --xs-text-primary: #eceef2;
-  --xs-text-secondary: #b1b6c2;
-  --xs-text-tertiary: #848a98;
-  --xs-text-muted: #656b78;
+  --xs-text-secondary: #b8becc;
+  --xs-text-tertiary: #949cab;
+  --xs-text-muted: #838a9a;
   --xs-text-on-brand: #101218;
   --xs-text-code: #b5c4f0;
 
@@ -186,6 +186,16 @@
     border-color: var(--xs-border);
   }
 
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
   *:focus-visible {
     outline: 2px solid var(--xs-focus-ring);
     outline-offset: 2px;
@@ -218,7 +228,13 @@
   background: var(--xs-text-muted);
 }
 
-/* 骨架屏轻动画（尊重减少动态效果偏好） */
+/* 保证键盘焦点环不被局域 outline-none 吞掉（容器自绘焦点环的输入框通过 data-xs-no-outline 豁免） */
+:where(button, a, input, textarea, select, [role='button'], [role='tab'], [role='option']):not([data-xs-no-outline]):focus-visible {
+  outline: 2px solid var(--xs-focus-ring);
+  outline-offset: 2px;
+}
+
+/* 骨架屏轻动画与全局减少动态效果偏好 */
 @keyframes xs-shimmer {
   0% {
     opacity: 0.55;
@@ -238,6 +254,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
   .xs-skeleton {
     animation: none;
   }
