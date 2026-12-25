@@ -258,6 +258,69 @@ export interface ToolCallItem {
   createdAt?: string
 }
 
+export type HecanLaneStatus = 'done' | 'timeout' | 'error' | 'gate' | 'blocked'
+
+export interface HecanLane {
+  tool: string
+  label: string
+  status: HecanLaneStatus
+  durationMs: number
+  errorCode?: string
+  errorMessage?: string
+  recoveryHint?: string
+  summary?: string
+  evidenceCard: ToolCallItem
+}
+
+export interface HecanBirthBasis {
+  used: boolean
+  profileId?: string
+  label?: string
+  date?: string
+  time?: string
+  place?: string
+  note?: string
+}
+
+export interface HecanResult {
+  id: string
+  layer: 'evidence'
+  layerLabel: string
+  mode: 'horosa_hecan' | 'concurrent_fallback' | 'offline'
+  status: 'done' | 'partial' | 'degraded' | 'offline'
+  query: string
+  convergenceState: 'converged' | 'partial' | 'degraded' | 'offline'
+  convergenceLabel: string
+  requestedTools: string[]
+  maxTools: number
+  birthBasis?: HecanBirthBasis
+  totalCount: number
+  succeededCount: number
+  absentCount: number
+  lanes: HecanLane[]
+  convergenceSummary: string
+  agreements: string[]
+  divergences: string[]
+  caliberConflicts: string[]
+  synthesisMode: 'ai' | 'deterministic' | 'none'
+  synthesisNote?: string
+  fallbackReason?: string
+  errorCode?: string
+  errorMessage?: string
+  recoveryHint?: string
+  version?: string | null
+  createdAt: string
+}
+
+export interface HecanRunResponse {
+  ok: boolean
+  status: 'done' | 'partial' | 'degraded' | 'offline'
+  errorCode?: string
+  error?: string
+  message?: any
+  hecan: HecanResult
+}
+
 export interface ApprovalCard {
   id: string
   actionTitle: string
@@ -409,6 +472,7 @@ export interface ChatMessage {
   createdAt: string
   status?: 'done' | 'error'
   toolCalls?: ToolCallItem[]
+  hecan?: HecanResult
   approval?: ApprovalCard
   bestOf?: BestOfRound
   contextSnapshot?: ContextSnapshot

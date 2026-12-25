@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Compass,
   Copy,
   GitBranch,
   Layers,
@@ -25,6 +26,7 @@ import { useAppStore } from '../store/app-store'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
 import { MarkdownView } from '../components/ui/MarkdownView'
+import { HecanCard, HecanLaunchModal } from '../components/HecanCard'
 import { SynastryCapsulePillText, SynastrySnapshotView } from '../components/SynastryPanel'
 import {
   Badge,
@@ -333,6 +335,8 @@ export function ConsultPage() {
     setMode,
     horosaStatus,
     bazi,
+    baziProfiles,
+    activeBaziProfileId,
     pus,
     mounts,
     mountBudget,
@@ -342,6 +346,7 @@ export function ConsultPage() {
     createEmptySession,
     deleteSession,
     sendMessageInActive,
+    runHecanForSession,
     stopStreaming,
     streaming,
     resolveApproval,
@@ -357,6 +362,7 @@ export function ConsultPage() {
   const [searchResults, setSearchResults] = useState<typeof sessions | null>(null)
   const [puPopoverOpen, setPuPopoverOpen] = useState(false)
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
+  const [hecanModalOpen, setHecanModalOpen] = useState(false)
   const [bestOfConfirm, setBestOfConfirm] = useState<{ sessionId: string; lanes: number; text: string } | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const sessionsRef = useRef(sessions)
@@ -587,7 +593,7 @@ export function ConsultPage() {
             {draft.bestOfEnabled && (
               <Badge tone="brand">
                 <Scale className="h-3 w-3" />
-                合参模式 · {draft.bestOfLanes} 路
+                多 AI 合参（输出层） · {draft.bestOfLanes} 路
               </Badge>
             )}
             <Button
@@ -679,12 +685,15 @@ export function ConsultPage() {
                     </div>
                   ) : (
                     <div className="w-full space-y-2.5">
-                      {msg.toolCalls && msg.toolCalls.length > 0 && (
+                      {!msg.hecan && msg.toolCalls && msg.toolCalls.length > 0 && (
                         <div className="space-y-1.5">
                           {msg.toolCalls.map((tc) => <ToolCallStrip key={tc.id} item={tc} />)}
                         </div>
                       )}
 
+                      {msg.hecan ? (
+                        <HecanCard hecan={msg.hecan} />
+                      ) : (
                       <div
                         className={cn(
                           'rounded-[14px] border px-5 py-4 shadow-[var(--xs-shadow-xs)]',
@@ -782,6 +791,7 @@ export function ConsultPage() {
                           />
                         )}
                       </div>
+                      )}
 
                       {msg.content && (
                         <div className="flex items-center gap-1 px-1">
@@ -913,16 +923,29 @@ export function ConsultPage() {
                     : '底座技法 · 已关'}
                 </Button>
 
-                {/* 合参开关 */}
+                {/* 底座 · 多技法合参（证据层显式触发，区别于输出层「多 AI 合参」） */}
+                <Button
+                  variant="outline"
+                  size="xs"
+                  disabled={streaming}
+                  title="证据层：显式调用玄学底座多套只读术数并行核验，并披露收敛、分歧与口径冲突"
+                  onClick={() => setHecanModalOpen(true)}
+                >
+                  <Compass className="h-3.5 w-3.5 text-[var(--xs-baseplate-fg)]" />
+                  底座 · 多技法合参
+                </Button>
+
+                {/* 多 AI 合参开关（输出层：多模型/多视角并行） */}
                 <Button
                   variant={draft.bestOfEnabled ? 'primary' : 'outline'}
                   size="xs"
+                  title="输出层：同一问题交给多路 AI/视角并排生成，并由你拍板采用、合并或否决"
                   onClick={() =>
                     activeSession && updateDraft(activeSession.id, { bestOfEnabled: !draft.bestOfEnabled })
                   }
                 >
                   <GitBranch className="h-3.5 w-3.5" />
-                  合参模式
+                  多 AI 合参（输出层）
                 </Button>
 
                 {draft.bestOfEnabled && (
@@ -991,7 +1014,7 @@ export function ConsultPage() {
                     onClick={handleSend}
                   >
                     <Send className="h-3.5 w-3.5" />
-                    {draft.bestOfEnabled ? `发起 ${draft.bestOfLanes} 路合参` : '发送'}
+                    {draft.bestOfEnabled ? `发起 ${draft.bestOfLanes} 路多 AI 合参` : '发送'}
                   </Button>
                 )}
               </div>
@@ -1013,13 +1036,60 @@ export function ConsultPage() {
             if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
           }, 30)
         }}
-        title={`确认发起 ${bestOfConfirm?.lanes ?? draft.bestOfLanes} 路多 AI 合参？`}
+        title={`确认发起 ${bestOfConfirm?.lanes ?? draft.bestOfLanes} 路多 AI 合参（输出层）？`}
         description={
           <>
-            本次将并发调用 <strong>{bestOfConfirm?.lanes ?? draft.bestOfLanes}</strong> 路独立视角 + <strong>1</strong> 次判官择优（判官不携带临时挂载数据），约产生 <strong>{(bestOfConfirm?.lanes ?? draft.bestOfLanes) + 1}</strong> 次模型调用开销。最终仍由你拍板「采用 / 合并 / 否决」。
+            本次属于<strong>输出层 · 多模型并行</strong>，将并发调用 <strong>{bestOfConfirm?.lanes ?? draft.bestOfLanes}</strong> 路独立视角 + <strong>1</strong> 次判官择优（判官不携带临时挂载数据），约产生 <strong>{(bestOfConfirm?.lanes ?? draft.bestOfLanes) + 1}</strong> 次模型调用开销。最终仍由你拍板「采用 / 合并 / 否决」。
           </>
         }
-        confirmLabel="确认发起合参"
+        confirmLabel="确认发起多 AI 合参"
+      />
+
+      <HecanLaunchModal
+        open={hecanModalOpen}
+        onClose={() => setHecanModalOpen(false)}
+        defaultQuery={draft.draftText}
+        horosaReady={horosaStatus?.verdict === 'horosa-ready'}
+        profiles={baziProfiles}
+        activeProfileId={activeBaziProfileId}
+        submitting={streaming}
+        onSubmit={async (payload) => {
+          setHecanModalOpen(false)
+          try {
+            const res = await runHecanForSession(payload)
+            if (activeSession && draft.draftText.trim() === payload.query.trim()) {
+              updateDraft(activeSession.id, { draftText: '' })
+            }
+            if (res.status === 'offline') {
+              pushToast({
+                tone: 'warning',
+                title: '玄学底座当前未就绪',
+                description: res.hecan?.recoveryHint || '已诚实记录离线状态，未编造结果。',
+              })
+            } else if (res.hecan?.absentCount > 0) {
+              pushToast({
+                tone: 'warning',
+                title: `已完成 ${res.hecan.succeededCount}/${res.hecan.totalCount} 路技法`,
+                description: `缺席 ${res.hecan.absentCount} 路，已在依据卡中如实披露。`,
+              })
+            } else {
+              pushToast({
+                tone: 'success',
+                title: '底座多技法合参已完成',
+                description: '收敛判断、分歧与各路依据卡已写入对话流。',
+              })
+            }
+            window.setTimeout(() => {
+              if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+            }, 30)
+          } catch (err) {
+            pushToast({
+              tone: 'danger',
+              title: '发起多技法合参失败',
+              description: err instanceof Error ? err.message : String(err),
+            })
+          }
+        }}
       />
 
       <ConfirmDialog
