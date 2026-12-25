@@ -63,6 +63,47 @@ function safeStaticPath(distDir, rawPathname) {
   return { status: 200, path: candidate }
 }
 
+// WHATWG Fetch standard bad ports (https://fetch.spec.whatwg.org/#port-blocking)
+const UNSAFE_BROWSER_PORTS = new Set([
+  1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53,
+  69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115,
+  117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512,
+  513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587,
+  601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045,
+  4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697,
+  10080,
+])
+const MAX_EPHEMERAL_PORT_RETRIES = 16
+
+export function isUnsafeBrowserPort(port) {
+  return UNSAFE_BROWSER_PORTS.has(Number(port))
+}
+
+function listenOnce(server, listenPort, host) {
+  return new Promise((resolveListen, rejectListen) => {
+    server.once('error', rejectListen)
+    server.listen(listenPort, host, () => {
+      server.removeListener('error', rejectListen)
+      resolveListen()
+    })
+  })
+}
+
+async function listenAvoidingUnsafePorts(server, port, host) {
+  if (port !== 0) {
+    await listenOnce(server, port, host)
+    return
+  }
+  for (let attempt = 0; attempt < MAX_EPHEMERAL_PORT_RETRIES; attempt += 1) {
+    await listenOnce(server, 0, host)
+    const addr = server.address()
+    const picked = typeof addr === 'object' && addr ? addr.port : 0
+    if (!isUnsafeBrowserPort(picked)) return
+    await new Promise((r) => server.close(() => r()))
+  }
+  throw new Error(`连续 ${MAX_EPHEMERAL_PORT_RETRIES} 次分配到浏览器禁用端口，请重试或显式指定端口。`)
+}
+
 export async function createXuanshuServer({
   home: explicitHome,
   host = DEFAULT_HOST,
@@ -204,13 +245,7 @@ export async function createXuanshuServer({
     sendJson(res, 404, { ok: false, error: 'NOT_FOUND', message: '玄枢 v2 前端产物未构建或未指定静态目录。' })
   })
 
-  await new Promise((resolveListen, rejectListen) => {
-    server.once('error', rejectListen)
-    server.listen(port, host, () => {
-      server.removeListener('error', rejectListen)
-      resolveListen()
-    })
-  })
+  await listenAvoidingUnsafePorts(server, port, host)
 
   const address = server.address()
   const actualPort = typeof address === 'object' && address ? address.port : port

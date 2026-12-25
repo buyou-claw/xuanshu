@@ -359,6 +359,7 @@ describe('desktop-main orchestration (#109)', () => {
       serverEntry: 'packages/xuanshu-server/src/cli.mjs',
       preloadPath: 'packages/xuanshu-desktop/src/preload.cjs',
       timers,
+      platform: 'linux',
       stopTimeoutMs: 150,
       killTree: (pid) => killedPids.push(pid),
       cleanupExtra: async (info) => { cleanupCalls.push(info) },

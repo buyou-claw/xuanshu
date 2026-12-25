@@ -42,6 +42,7 @@ import {
   HOROSA_PINNED_TOOL_NAMES,
   HOROSA_SEARCH_TOOL_NAME,
   HOROSA_TOOL_CALL_TIMEOUT_MS,
+  isBlockedMountId,
   listAvailableMounts,
   listBaziProfiles,
   listHorosaTools,
@@ -197,8 +198,7 @@ export function createApiRouter({
     const mountById = new Map(availableMounts.map((m) => [m.id, m]))
     for (const id of mountedIds) {
       const rawId = String(id)
-      const lowerId = rawId.toLowerCase()
-      if (lowerId.startsWith('cang-') || lowerId.includes('credential') || lowerId.includes('.dsh')) {
+      if (isBlockedMountId(rawId)) {
         return { ok: false, message: '藏库、凭据与外部宿主目录永不进入 AI 上下文。' }
       }
       const found = mountById.get(rawId)

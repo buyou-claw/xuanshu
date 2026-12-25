@@ -67,21 +67,26 @@ function DesktopAutoStartCard() {
   useEffect(() => {
     if (!bridge) return
     let active = true
-    bridge
-      .getAutoStart()
-      .then((res) => {
-        if (active) setAutoStart(res)
-      })
-      .catch((err) => {
-        if (!active) return
-        setAutoStart({
-          supported: false,
-          enabled: false,
-          reason: err instanceof Error ? err.message : String(err),
+    const refresh = () => {
+      bridge
+        .getAutoStart()
+        .then((res) => {
+          if (active) setAutoStart(res)
         })
-      })
+        .catch((err) => {
+          if (!active) return
+          setAutoStart({
+            supported: false,
+            enabled: false,
+            reason: err instanceof Error ? err.message : String(err),
+          })
+        })
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
     return () => {
       active = false
+      window.removeEventListener('focus', refresh)
     }
   }, [bridge])
 

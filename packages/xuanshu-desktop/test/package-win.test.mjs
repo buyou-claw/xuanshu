@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  resolveAutoStartArgs,
   resolveBundledNodeBin,
   resolveDesktopNodeLaunch,
   shouldAutoRunElectronEntry,
@@ -122,6 +123,16 @@ describe('electron-entry bundled Node 24 resolution (#110)', () => {
       type: 'browser',
       entryUrl,
     })).toBe(true)
+  })
+
+  it('未打包源码直跑 electron 时传入入口脚本作为 autoStartArgs，打包后 XuanShu.exe 不传额外参数', () => {
+    const entryUrl = 'file:///C:/repo/packages/xuanshu-desktop/src/electron-entry.mjs'
+    const entryPath = join('C:\\repo', 'packages', 'xuanshu-desktop', 'src', 'electron-entry.mjs')
+
+    expect(resolveAutoStartArgs({ defaultApp: true, execPath: 'C:\\custom\\host.exe', entryUrl })).toEqual([entryPath])
+    expect(resolveAutoStartArgs({ defaultApp: false, execPath: 'C:\\tools\\electron.exe', entryUrl })).toEqual([entryPath])
+    expect(resolveAutoStartArgs({ defaultApp: false, execPath: '/usr/bin/electron', entryUrl })).toEqual([entryPath])
+    expect(resolveAutoStartArgs({ defaultApp: false, execPath: 'C:\\XuanShu\\XuanShu.exe', entryUrl })).toBeUndefined()
   })
 })
 

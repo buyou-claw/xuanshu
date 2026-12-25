@@ -76,15 +76,15 @@ node scripts/setup-v2.mjs --verify-only --home .xuanshu-dev
 
 - **`pnpm verify:all`（真实工具输出）**：
   - `typecheck:v2`：`tsc --noEmit -p tsconfig.json` 通过（0 错）
-  - `test:v2`：**Test Files 26 passed (26) · Tests 120 passed (120)**（30.85s）
-  - `build:v2`：`22` 个 JS 分片 + `1` 个 CSS（`dist/assets/index-qyNiFlgq.js 66.59 kB │ gzip: 19.87 kB`、`dist/assets/index-DJb8vs_9.css 54.61 kB │ gzip: 10.27 kB`、`dist/assets/react-vendor-WWpmTZo5.js 142.92 kB │ gzip: 45.78 kB`、`dist/assets/markdown-vendor-CVu9NXAS.js 167.96 kB │ gzip: 50.98 kB`，16.44s）
+  - `test:v2`：**Test Files 26 passed (26) · Tests 124 passed (124)**（25.50s）
+  - `build:v2`：`22` 个 JS 分片 + `1` 个 CSS（`dist/assets/index-CDlKLK5g.js 66.59 kB │ gzip: 19.86 kB`、`dist/assets/index-DJb8vs_9.css 54.61 kB │ gzip: 10.27 kB`、`dist/assets/react-vendor-WWpmTZo5.js 142.92 kB │ gzip: 45.78 kB`、`dist/assets/markdown-vendor-CVu9NXAS.js 167.96 kB │ gzip: 50.98 kB`，16.72s）
 - **`pnpm package:win --skip-web-build`（真实工具输出）**：
-  - 产物：`release/XuanShu-v2.1.0-win32-x64.zip`（`160785015` B，SHA256 `3da16f16c0673578b3b97d750f7c70cf37ed152f429b2466e3a3abcfba184148`），Electron `38.2.2`（自动跳过 1 个损坏缓存条目），随包 Node `v24.19.0`，扫描 `164` 文件 / `92` 文本文件 / `reparsePoints: 0`，`unsigned: true`
-  - 注：分发包版本号为 `2.1.0`，工作区与服务端运行期 `APP_VERSION` 仍为 `2.0.0-alpha.1`（见 `PACKAGE-MANIFEST.json`）
+  - 产物：`release/XuanShu-v2.1.0-win32-x64.zip`（`160787273` B，SHA256 `6d854d9eeca491227f863df393a135cba52f3e4f13d1eab39bb62d7121a47b44`），Electron `38.2.2`（自动跳过 1 个损坏缓存条目），随包 Node `v24.19.0`，扫描 `164` 文件 / `92` 文本文件 / `reparsePoints: 0`，`unsigned: true`
+  - 单源版本号：分发包与工作区、`APP_VERSION` 已统一为 `2.1.0`（`scripts/package-win.mjs` 直接导入 `packages/xuanshu-core/src/constants.mjs`）
 - **`pnpm verify:package:win`（真实工具输出）**：
   - `checksumsVerified: 4`，解压复扫 `165` 文件 / `93` 文本文件 / `reparsePoints: 0` / `findings: []`
-  - 干净隔离启动（空 `HOROSA_RUNTIME_ROOT`）：`/api/health`（`schemaVersion: 3`、`ftsEnabled: true`、`isolatedFromDsh: true`、`version: "2.0.0-alpha.1"`）、`staticAssetsVerified: 23`（`jsChunkCount: 22`）、`/api/horosa/status`（`statusVerdict: "free"`, `installedReady: false`）、`/api/horosa/tools`（`connected: false`, `toolsCount: 0`）、退出后主 PID `37580` 无残留且 `remainingChildren: []`、`uninstall.ps1` 硬拒 `~/.dsh` / 默认保留数据 / `-RemoveData` 清理全部通过
-- **真实系统 Edge 全旅程验证（2026-12-25，mock MCP + 离线 LLM）**：**17/17 PASS**（含 `horosa-tools-evidence-card`、`synastry-compare-consult-and-delete-restart`、`toast-stack-occlusion-and-route-cleanup`、`lazy-chunks-routes-and-overlays` `loadedJs=20/22`、`zero-unexpected-browser-errors`）—— 报告：`ux-reports/verify-xuanshu-v2-2026-12-25T15-30-17-399Z/report.json`
+  - 干净隔离启动（空 `HOROSA_RUNTIME_ROOT`）：`/api/health`（`schemaVersion: 3`、`ftsEnabled: true`、`isolatedFromDsh: true`、`version: "2.1.0"`）、`staticAssetsVerified: 23`（`jsChunkCount: 22`）、`/api/horosa/status`（`statusVerdict: "free"`, `installedReady: false`）、`/api/horosa/tools`（`connected: false`, `toolsCount: 0`）、退出后主 PID `37736` 无残留且 `remainingChildren: []`、`uninstall.ps1` 硬拒 `~/.dsh` / 默认保留数据 / `-RemoveData` 清理全部通过
+- **真实系统 Edge 全旅程验证（2026-12-25，mock MCP + 离线 LLM）**：**17/17 PASS**（含 `horosa-tools-evidence-card`、`synastry-compare-consult-and-delete-restart`、`toast-stack-occlusion-and-route-cleanup`、`lazy-chunks-routes-and-overlays` `loadedJs=20/22`、`zero-unexpected-browser-errors`）—— 报告：`ux-reports/verify-xuanshu-v2-2026-12-25T15-50-20-879Z/report.json`
 - **历史真底座基线（2026-12-24，`--with-real-horosa`）**：12/12 PASS —— `ux-reports/verify-xuanshu-v2-2026-12-24T13-12-33-554Z/report.json`（本次未重跑 `--with-real-horosa`）
 - **待人工 Windows 真机桌面目检**：单实例唤起、关窗退托盘首次气泡、托盘菜单点击、原生 Toast 点击直达「今日」、开机自启重启实测、SmartScreen 未签名提示详见 [desktop-v2-checklist.md](docs/runbook/desktop-v2-checklist.md) B 节。
 

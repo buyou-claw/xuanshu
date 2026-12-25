@@ -68,13 +68,37 @@ describe('desktop-bridge', () => {
     expect(getDesktopBridge()).toBeNull()
   })
 
-  it('App.tsx 挂载托盘/通知导航监听，SettingsPage 定时与通知标签页包含开机自启动同步与浏览器降级说明', () => {
+  it('ALLOWED_DESKTOP_ROUTES 与 desktop-main.mjs / preload.cjs 跨包完全一致，App.tsx 与 SettingsPage 正确接线', () => {
     const srcRoot = join(import.meta.dirname, '..', 'src')
+    const desktopSrcRoot = join(import.meta.dirname, '..', '..', 'xuanshu-desktop', 'src')
     const appSource = readFileSync(join(srcRoot, 'App.tsx'), 'utf8')
     const settingsSource = readFileSync(join(srcRoot, 'pages', 'SettingsPage.tsx'), 'utf8')
+    const desktopMainSource = readFileSync(join(desktopSrcRoot, 'desktop-main.mjs'), 'utf8')
+    const preloadSource = readFileSync(join(desktopSrcRoot, 'preload.cjs'), 'utf8')
+
+    const extractQuotedList = (source: string, pattern: RegExp, label: string): string[] => {
+      const match = pattern.exec(source)
+      if (!match) throw new Error(`未在 ${label} 中找到路由白名单定义`)
+      return [...match[1].matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1])
+    }
+    const mainRoutes = extractQuotedList(
+      desktopMainSource,
+      /ALLOWED_DESKTOP_ROUTES\s*=\s*Object\.freeze\(\[([^\]]*)\]\)/,
+      'desktop-main.mjs',
+    )
+    const preloadRoutes = extractQuotedList(
+      preloadSource,
+      /ALLOWED_ROUTES\s*=\s*new Set\(\[([^\]]*)\]\)/,
+      'preload.cjs',
+    )
+
+    expect([...ALLOWED_DESKTOP_ROUTES]).toEqual(mainRoutes)
+    expect([...ALLOWED_DESKTOP_ROUTES]).toEqual(preloadRoutes)
 
     expect(appSource).toContain('useDesktopNavigate(navigate)')
     expect(settingsSource).toContain('getDesktopBridge')
+    expect(settingsSource).toContain("window.addEventListener('focus'")
+    expect(settingsSource).toContain("window.removeEventListener('focus'")
     expect(settingsSource).toContain('开机自启动')
     expect(settingsSource).toContain('桌面壳安装后可启用')
   })

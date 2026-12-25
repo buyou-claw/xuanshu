@@ -239,7 +239,7 @@ describe('v2.1 T03 · 动态技法发现与问事按需工具调用（真实 HTT
                 tool_calls: [
                   { index: 0, id: 'c-rel', type: 'function', function: { name: 'horosa_astro_relative', arguments: '{"inner":{"date":"1994-05-18"}}' } },
                   { index: 1, id: 'c-deny-mem', type: 'function', function: { name: 'horosa_memory_record_answer', arguments: '{}' } },
-                  { index: 2, id: 'c-deny-cang', type: 'function', function: { name: 'horosa_cn_huangli', arguments: JSON.stringify({ path: cangFile }) } },
+                  { index: 2, id: 'c-deny-cang', type: 'function', function: { name: 'horosa_cn_huangli', arguments: JSON.stringify({ note: `帮我分析 ${cangFile} 的内容` }) } },
                   { index: 3, id: 'c-gate', type: 'function', function: { name: 'horosa_cn_bazi_birth', arguments: '{"date":"1994-05-18"}' } },
                 ],
               },

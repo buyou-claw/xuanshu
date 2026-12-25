@@ -9,7 +9,8 @@
  *   - 依据卡仅保存结构化摘要与脱敏口径，不落盘冗长原始排盘文本或密钥。
  */
 import { homedir } from 'node:os'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
+import { containsPath } from './cang.mjs'
 
 export const HOROSA_TOOL_CALL_TIMEOUT_MS = 20_000
 export const HOROSA_MAX_TOOL_CALLS_PER_TURN = 4
@@ -102,19 +103,10 @@ const DENY_NESTED_TOKENS = new Set([
   'horosa_cn_bazi_direct',
 ])
 
+const NESTED_TOOL_FACADES = new Set(['horosa_hecan', 'horosa_report_from_tool'])
 const MUTATING_VERB_RE = /(?:^|_)(?:record|manage|write|save|update|delete|remove|drop|create|set|put|patch|import|reset|clear|exec|shell|eval|admin|profile)(?:_|$)/i
 const SENSITIVE_TEXT_RE = /(?:^|[\\/~\s"'`:])\.dsh(?:[\\/]|$|\b)|(?:^|[\\/\s"'`:])credentials(?:[\\/]|$)|horosa-mcp\.token|providers\.json|(?:^|[\\/\s"'`])\.env(?:\b|$)/i
 const SENSITIVE_KEY_RE = /^(?:token|secret|password|apikey|api_key|authorization|bearer|credential|credentials)$/i
-const CASE_INSENSITIVE = process.platform === 'win32'
-
-const foldPath = (p) => (CASE_INSENSITIVE ? p.toLowerCase() : p)
-
-function containsPath(root, target) {
-  const r = foldPath(resolve(root))
-  const t = foldPath(resolve(target))
-  const rel = relative(r, t)
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
-}
 
 function normalizeName(toolOrName) {
   return String(typeof toolOrName === 'string' ? toolOrName : (toolOrName?.name || '')).trim()
@@ -179,11 +171,85 @@ function decodeCandidatePaths(raw, homeDir) {
   return out
 }
 
+function checkSinglePathCandidate(candidate, { realDshDir, credDir, cangDir, cangStore }) {
+  if (containsPath(realDshDir, candidate)) {
+    return '参数指向真实 ~/.dsh 目录，已拦截。'
+  }
+  if (credDir && containsPath(credDir, candidate)) {
+    return '参数指向玄枢凭据隔离区，已拦截。'
+  }
+  if (cangDir && containsPath(cangDir, candidate)) {
+    return '参数指向藏库登记表目录，已拦截。'
+  }
+  if (cangStore?.isBlockedForAi?.(candidate)) {
+    return '参数路径命中藏库隔离边界，已拦截。'
+  }
+  return null
+}
+
+function checkEmbeddedPathText(raw, { realDshDir, credDir, cangDir, cangStore, homedirPath }) {
+  const text = String(raw || '')
+  if (!text.trim()) return null
+  const candidates = []
+  const patterns = [
+    /file:\/\/[^\s"'`<>|，。；！？、（）]+/gi,
+    /[a-zA-Z]:[\\/][^\s"'`<>|，。；！？、（）]+/g,
+    /~[\\/][^\s"'`<>|，。；！？、（）]+/g,
+  ]
+  for (const re of patterns) {
+    const matches = text.match(re)
+    if (matches) candidates.push(...matches)
+  }
+  const posixRe = /(?:^|[\s"'`<>|，。；！？、（）(])(\/[^/\s"'`<>|，。；！？、（）]+(?:\/[^\s"'`<>|，。；！？、（）]*)*)/g
+  for (const match of text.matchAll(posixRe)) {
+    if (match[1]) candidates.push(match[1])
+  }
+  for (const candidate of candidates) {
+    if (SENSITIVE_TEXT_RE.test(candidate)) {
+      return '参数涉及凭据或外部宿主目录（.dsh / credentials / token），已拦截。'
+    }
+    if (/^file:\/\//i.test(candidate)) {
+      let decoded = candidate
+      try { decoded = decodeURIComponent(candidate) } catch { /* ignore */ }
+      if (SENSITIVE_TEXT_RE.test(decoded)) {
+        return '参数 URI 涉及凭据或外部宿主目录，已拦截。'
+      }
+    }
+    for (const resolvedPath of decodeCandidatePaths(candidate, homedirPath)) {
+      const hit = checkSinglePathCandidate(resolvedPath, { realDshDir, credDir, cangDir, cangStore })
+      if (hit) return hit
+    }
+  }
+  // 兜底：将文本与已登记藏库路径做分隔符归一化比对，拦截含空格或内嵌路径引用
+  if (cangStore?.list) {
+    const norm = (p) => {
+      const s = String(p || '').replace(/\\/g, '/').replace(/\/+$/, '')
+      return process.platform === 'win32' ? s.toLowerCase() : s
+    }
+    const normText = norm(text)
+    for (const entry of cangStore.list()) {
+      const ep = norm(entry?.path)
+      if (ep && ep.length >= 4 && normText.includes(ep)) {
+        return '参数正文引用了藏库隔离路径，已拦截。'
+      }
+    }
+  }
+  return null
+}
+
+export function checkEmbeddedSensitivePaths(text, { cangStore, dataDir, homedirPath = homedir() } = {}) {
+  const realDshDir = resolve(homedirPath, '.dsh')
+  const credDir = dataDir ? resolve(dataDir, 'credentials') : null
+  const cangDir = dataDir ? resolve(dataDir, 'cang') : null
+  return checkEmbeddedPathText(text, { realDshDir, credDir, cangDir, cangStore, homedirPath })
+}
+
 export function checkSensitiveToolArgs(args, { cangStore, dataDir, homedirPath = homedir() } = {}) {
   const seen = new WeakSet()
   const realDshDir = resolve(homedirPath, '.dsh')
   const credDir = dataDir ? resolve(dataDir, 'credentials') : null
   const cangDir = dataDir ? resolve(dataDir, 'cang') : null
+  const pathCtx = { realDshDir, credDir, cangDir, cangStore, homedirPath }
 
   function inspect(value, depth = 0) {
     if (depth > 8 || value === null || value === undefined) return null
@@ -200,22 +266,11 @@ export function checkSensitiveToolArgs(args, { cangStore, dataDir, homedirPath =
           return '参数 URI 涉及凭据或外部宿主目录，已拦截。'
         }
       }
-      const paths = decodeCandidatePaths(normalized, homedirPath)
-      for (const candidate of paths) {
-        if (containsPath(realDshDir, candidate)) {
-          return '参数指向真实 ~/.dsh 目录，已拦截。'
-        }
-        if (credDir && containsPath(credDir, candidate)) {
-          return '参数指向玄枢凭据隔离区，已拦截。'
-        }
-        if (cangDir && containsPath(cangDir, candidate)) {
-          return '参数指向藏库登记表目录，已拦截。'
-        }
-        if (cangStore?.isBlockedForAi?.(candidate)) {
-          return '参数路径命中藏库隔离边界，已拦截。'
-        }
+      for (const candidate of decodeCandidatePaths(normalized, homedirPath)) {
+        const hit = checkSinglePathCandidate(candidate, pathCtx)
+        if (hit) return hit
       }
-      return null
+      return checkEmbeddedPathText(normalized, pathCtx)
     }
     if (typeof value !== 'object') return null
     if (seen.has(value)) return null
@@ -240,17 +295,63 @@ export function checkSensitiveToolArgs(args, { cangStore, dataDir, homedirPath =
   return inspect(args)
 }
 
-function checkHecanNestedTools(args) {
-  const rawTools = args?.tools
-  if (!rawTools) return null
-  const list = Array.isArray(rawTools)
-    ? rawTools
-    : (typeof rawTools === 'string' ? rawTools.split(/[,，\s]+/) : [])
-  for (const item of list) {
-    const token = String(item || '').trim().toLowerCase()
-    if (!token) continue
+function extractNestedToolTokens(args) {
+  if (!args || typeof args !== 'object') return { tokens: [], error: null }
+  const tokens = []
+  for (const field of ['tool', 'tool_name', 'tools']) {
+    const raw = args[field]
+    if (raw === undefined || raw === null || raw === '') continue
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        if (typeof item !== 'string') {
+          return { tokens: [], error: `嵌套参数 ${field} 含非字符串工具项，已拦截。` }
+        }
+        const trimmed = item.trim()
+        if (trimmed) tokens.push(trimmed)
+      }
+    } else if (typeof raw === 'string') {
+      for (const part of raw.split(/[,，、;\s]+/)) {
+        const trimmed = part.trim()
+        if (trimmed) tokens.push(trimmed)
+      }
+    } else {
+      return { tokens: [], error: `嵌套参数 ${field} 类型无效，已拦截。` }
+    }
+  }
+  return { tokens, error: null }
+}
+
+function checkNestedFacadeTools(parentToolName, args, catalog = []) {
+  const { tokens, error } = extractNestedToolTokens(args)
+  if (error) return error
+  if (tokens.length === 0) return null
+  const hasCatalogEntries = Array.isArray(catalog) && catalog.some((t) => {
+    const n = normalizeName(t)
+    return n && n !== parentToolName
+  })
+  for (const rawToken of tokens) {
+    const token = rawToken.toLowerCase()
     if (DENY_NESTED_TOKENS.has(token) || token.startsWith('memory_') || token.startsWith('horosa_memory_') || MUTATING_VERB_RE.test(token)) {
-      return `合参参数包含禁调子工具（${token}），已拦截。`
+      return `嵌套参数包含禁调子工具（${token}），已拦截。`
+    }
+    const matches = (Array.isArray(catalog) ? catalog : []).filter((t) => {
+      const cn = normalizeName(t).toLowerCase()
+      return cn === token || cn.endsWith(`_${token}`)
+    })
+    if (matches.length > 0) {
+      for (const matched of matches) {
+        const verdict = checkHorosaToolPolicy(matched)
+        if (!verdict.readOnly) {
+          return `嵌套子工具 ${normalizeName(matched)} 未通过只读白名单（${verdict.reason}），已拦截。`
+        }
+      }
+    } else if (hasCatalogEntries) {
+      return `嵌套子工具 ${rawToken} 不在当前底座实时发现目录中，已拦截。`
+    } else {
+      const verdict = checkHorosaToolPolicy({ name: rawToken })
+      if (!verdict.readOnly) {
+        return `嵌套子工具 ${rawToken} 未通过只读白名单（${verdict.reason}），已拦截。`
+      }
     }
   }
   return null
@@ -281,8 +382,8 @@ export function evaluateHorosaToolCall({ name, args = {}, catalog = [], cangStor
       reason: policy.reason,
     }
   }
-  if (toolName === 'horosa_hecan') {
-    const nestedErr = checkHecanNestedTools(args)
+  if (NESTED_TOOL_FACADES.has(toolName)) {
+    const nestedErr = checkNestedFacadeTools(toolName, args, catalog)
     if (nestedErr) {
       return {
         allowed: false,
@@ -294,6 +395,7 @@ export function evaluateHorosaToolCall({ name, args = {}, catalog = [], cangStor
     }
   }
   const sensitiveErr = checkSensitiveToolArgs(args, { cangStore, dataDir, homedirPath })
+    || (typeof args === 'string' ? checkEmbeddedSensitivePaths(args, { cangStore, dataDir, homedirPath }) : null)
   if (sensitiveErr) {
     return {
       allowed: false,

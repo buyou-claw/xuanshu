@@ -289,7 +289,7 @@ export interface HecanResult {
   mode: 'horosa_hecan' | 'concurrent_fallback' | 'offline'
   status: 'done' | 'partial' | 'degraded' | 'offline'
   query: string
-  convergenceState: 'converged' | 'partial' | 'degraded' | 'offline'
+  convergenceState: 'converged' | 'divergent' | 'partial' | 'degraded' | 'offline'
   convergenceLabel: string
   requestedTools: string[]
   maxTools: number

@@ -9,6 +9,7 @@ import { openXuanshuDb } from '../src/db.mjs'
 import { callHorosaMcpTool, listHorosaTools } from '../src/horosa.mjs'
 import {
   buildToolEvidenceCard,
+  checkSensitiveToolArgs,
   classifyHorosaTool,
   evaluateHorosaToolCall,
   HOROSA_MAX_TOOL_CALLS_PER_TURN,
@@ -36,6 +37,7 @@ const SAMPLE_CATALOG = [
   { name: 'horosa_predict_solararc', description: '太阳弧推运', inputSchema: { type: 'object', properties: { date: { type: 'string' } } } },
   { name: 'horosa_sky_at', description: '指定时刻天象快照', inputSchema: { type: 'object', properties: { date: { type: 'string' } } } },
   { name: 'horosa_hecan', description: '多技法交叉合参模板', inputSchema: { type: 'object', properties: { query: { type: 'string' }, tools: { type: 'array' } } } },
+  { name: 'horosa_report_from_tool', description: '从工具结果生成报告', inputSchema: { type: 'object', properties: { tool: { type: 'string' }, tool_name: { type: 'string' } } } },
   { name: 'horosa_knowledge_search', description: '典籍知识检索', inputSchema: { type: 'object', properties: { query: { type: 'string' } } } },
   { name: 'horosa_future_demo', description: '模拟未来新增领域工具', inputSchema: { type: 'object', properties: {} } },
   { name: 'horosa_memory_record_answer', description: '记录回答到记忆库', inputSchema: { type: 'object', properties: {} } },
@@ -56,7 +58,7 @@ describe('horosa-tools 动态分类、只读白名单、安全硬拦与依据卡
 
     const summaryFull = summarizeHorosaTools(SAMPLE_CATALOG)
     expect(summaryFull.totalCount).toBe(SAMPLE_CATALOG.length)
-    expect(summaryFull.readOnlyCount).toBe(10)
+    expect(summaryFull.readOnlyCount).toBe(11)
     expect(summaryFull.blockedCount).toBe(8)
     expect(summaryFull.categories.find((c) => c.key === 'cn')?.count).toBe(7)
     expect(summaryFull.categories.find((c) => c.key === 'future')?.count).toBe(1)
@@ -98,6 +100,35 @@ describe('horosa-tools 动态分类、只读白名单、安全硬拦与依据卡
       catalog: SAMPLE_CATALOG,
     })
     expect(nestedDenied.allowed).toBe(false)
+
+    // fail-closed 嵌套白名单：horosa_hecan 与 horosa_report_from_tool 的 tool / tool_name / tools 统一校验
+    expect(evaluateHorosaToolCall({
+      name: 'horosa_report_from_tool',
+      args: { tool: 'horosa_cn_huangli' },
+      catalog: SAMPLE_CATALOG,
+    }).allowed).toBe(true)
+    expect(evaluateHorosaToolCall({
+      name: 'horosa_report_from_tool',
+      args: { tool_name: 'huangli' },
+      catalog: SAMPLE_CATALOG,
+    }).allowed).toBe(true)
+
+    for (const nestedCase of [
+      { name: 'horosa_report_from_tool', args: { tool: 'horosa_memory_record_answer' } },
+      { name: 'horosa_report_from_tool', args: { tool_name: 'profile' } },
+      { name: 'horosa_report_from_tool', args: { tool: 'unknown_evil_tool' } },
+      { name: 'horosa_report_from_tool', args: { tool: 'horosa_cn_annotated_write' } },
+      { name: 'horosa_report_from_tool', args: { tool: 'horosa_cn_not_in_catalog' } },
+      { name: 'horosa_report_from_tool', args: { tools: 'huangli,horosa_dispatch' } },
+      { name: 'horosa_hecan', args: { query: 't', tools: 'huangli,unknown_tool' } },
+      { name: 'horosa_hecan', args: { query: 't', tools: ['horosa_future_demo'] } },
+      { name: 'horosa_hecan', args: { query: 't', tool_name: 'horosa_tool_run' } },
+      { name: 'horosa_hecan', args: { query: 't', tools: ['horosa_cn_not_in_catalog'] } },
+    ]) {
+      const verdict = evaluateHorosaToolCall({ ...nestedCase, catalog: SAMPLE_CATALOG })
+      expect(verdict.allowed, `${JSON.stringify(nestedCase)} must be blocked`).toBe(false)
+      expect(verdict.errorCode).toBe('POLICY_BLOCKED')
+    }
   })
 
   it('参数硬拦藏库路径、credentials/、horosa-mcp.token、providers.json 与 ~/.dsh', () => {
@@ -123,8 +154,13 @@ describe('horosa-tools 动态分类、只读白名单、安全硬拦与依据卡
       { note: 'read credentials/providers.json please' },
       { note: 'dump horosa-mcp.token' },
       { note: '../credentials/secret' },
+      { note: `帮我分析一下 ${cangFile} 这份私藏笔记` },
+      { note: `参考父目录 ${root} 下的私藏内容` },
+      { note: `打开 file:///${cangFile.replace(/\\/g, '/')} 看看` },
+      { note: '读一下 C:\\Users\\demo\\.dsh\\config.json 里的东西' },
     ]
     for (const args of blockedArgsList) {
+      expect(checkSensitiveToolArgs(args, { cangStore, dataDir }), `checkSensitiveToolArgs ${JSON.stringify(args)}`).toBeTruthy()
       const verdict = evaluateHorosaToolCall({
         name: 'horosa_cn_huangli',
         args,

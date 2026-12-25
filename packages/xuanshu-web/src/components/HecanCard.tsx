@@ -111,7 +111,7 @@ export function HecanCard({ hecan }: { hecan: HecanResult }) {
   const convergenceMeta =
     hecan.convergenceState === 'converged'
       ? { tone: 'success' as const, icon: <CheckCircle2 className="h-3.5 w-3.5" /> }
-      : hecan.convergenceState === 'partial'
+      : hecan.convergenceState === 'divergent' || hecan.convergenceState === 'partial'
         ? { tone: 'warning' as const, icon: <AlertTriangle className="h-3.5 w-3.5" /> }
         : hecan.convergenceState === 'offline'
           ? { tone: 'warning' as const, icon: <ShieldAlert className="h-3.5 w-3.5" /> }
@@ -131,7 +131,7 @@ export function HecanCard({ hecan }: { hecan: HecanResult }) {
         'w-full rounded-[14px] border p-4 shadow-[var(--xs-shadow-xs)] space-y-3',
         hecan.convergenceState === 'degraded'
           ? 'border-[var(--xs-danger-border)] bg-[var(--xs-danger-bg)]/20'
-          : hecan.convergenceState === 'partial' || hecan.convergenceState === 'offline'
+          : hecan.convergenceState === 'divergent' || hecan.convergenceState === 'partial' || hecan.convergenceState === 'offline'
             ? 'border-[var(--xs-warning-border)] bg-[var(--xs-bg-surface)]'
             : 'border-[var(--xs-baseplate-border)] bg-[var(--xs-bg-surface)]',
       )}

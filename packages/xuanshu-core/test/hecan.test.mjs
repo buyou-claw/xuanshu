@@ -7,6 +7,7 @@ import {
   appendMessage,
   BAZI_SNAPSHOT_SCHEMA,
   buildLlmHistory,
+  buildSynastryComparison,
   createCangStore,
   createPuStore,
   createRecipeStore,
@@ -235,7 +236,8 @@ describe('v2.1 T04 · 底座多技法合参（hecan.mjs）', () => {
     expect(result.ok).toBe(true)
     expect(result.hecan.layer).toBe('evidence')
     expect(result.hecan.layerLabel).toBe('底座 · 证据层')
-    expect(result.hecan.convergenceState).toBe('converged')
+    expect(result.hecan.convergenceState).toBe('divergent')
+    expect(result.hecan.convergenceLabel).toBe('全路已返 · 存在分歧')
     expect(result.hecan.succeededCount).toBe(2)
     expect(result.hecan.absentCount).toBe(0)
     expect(result.hecan.synthesisMode).toBe('ai')
@@ -265,7 +267,7 @@ describe('v2.1 T04 · 底座多技法合参（hecan.mjs）', () => {
 
     const hecanMsg = detail.messages.find((m) => m.id === result.message.id)
     expect(hecanMsg.hecan).toBeTruthy()
-    expect(hecanMsg.hecan.convergenceState).toBe('converged')
+    expect(hecanMsg.hecan.convergenceState).toBe('divergent')
     expect(hecanMsg.hecan.lanes).toHaveLength(2)
     expect(hecanMsg.hecan.caliberConflicts).toContain('八字采用真太阳时，紫微未单独标明早晚子时切换口径')
     expect(hecanMsg.toolCalls).toHaveLength(2)
@@ -662,5 +664,102 @@ describe('v2.1 T04 · 底座多技法合参（hecan.mjs）', () => {
     expect(hecanHistoryMsg.content).toContain('缺席=1路')
     expect(hecanHistoryMsg.content).toContain('分歧=')
     expect(hecanHistoryMsg.content).toContain('口径冲突=')
+  })
+
+  it('无分歧且无口径冲突的全路成功标记 converged；合盘会话内发起 hecan 会把 synastry 快照带入上下文与 LLM system prompt', async () => {
+    const root = makeTempDir('xs-hecan-syn-')
+    const dataDir = join(root, 'data')
+    mkdirSync(dataDir, { recursive: true })
+    seedSnapshot(dataDir, { id: 'self', label: '本人', date: '1994-05-18', day: '甲辰' })
+    seedSnapshot(dataDir, { id: 'partner', label: '林晚', date: '1996-08-12', day: '庚午' })
+
+    const synRes = await buildSynastryComparison(dataDir, ['self', 'partner'], { useHorosa: false })
+    expect(synRes.ok).toBe(true)
+
+    const mcp = await startMockMcp({
+      tools: BASE_TOOLS,
+      onCall(rpc, res) {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: {
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                ok: true,
+                version: '0.57.0-mock',
+                data: {
+                  results: [
+                    { tool: 'horosa_cn_bazi_birth', label: '八字', status: 'done', data: { pattern: '食神格' } },
+                    { tool: 'horosa_cn_ziwei_birth', label: '紫微', status: 'done', data: { mingGong: '午宫天机' } },
+                  ],
+                  ai_fillable: {
+                    agreements: ['两路均指向合作互补'],
+                    disagreements: [],
+                    caliber_conflicts: [],
+                  },
+                },
+              }),
+            }],
+          },
+        }))
+      },
+    })
+
+    const llmReqs = []
+    const llm = await startHttpServer(async (req, res) => {
+      let raw = ''
+      for await (const chunk of req) raw += chunk.toString('utf8')
+      llmReqs.push(JSON.parse(raw || '{}'))
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              convergenceSummary: '两路结果基本一致，合作互补。',
+              agreements: ['两路均指向合作互补'],
+              divergences: [],
+              caliberConflicts: [],
+            }),
+          },
+        }],
+      }))
+    })
+
+    const opened = openXuanshuDb({ dbPath: ':memory:' })
+    cleanups.push(() => opened.close())
+    ensureBuiltinProviders(opened.db)
+    saveProvider(opened.db, dataDir, {
+      name: 'MockLLM',
+      protocol: 'OpenAI 兼容',
+      baseUrl: `${llm.url}/v1`,
+      model: 'mock-1',
+      apiKey: 'sk-hecan-syn',
+    })
+    const sess = createSession(opened.db, { title: '合盘合参', synastry: synRes.synastry })
+
+    const res = await runHorosaHecan({
+      db: opened.db,
+      dataDir,
+      puStore: createPuStore(dataDir),
+      recipeStore: createRecipeStore(dataDir),
+      cangStore: createCangStore(dataDir),
+      sessionId: sess.id,
+      query: '看双方协作节奏是否收敛',
+      tools: ['horosa_cn_bazi_birth', 'horosa_cn_ziwei_birth'],
+      horosaPort: mcp.port,
+    })
+
+    expect(res.ok).toBe(true)
+    expect(res.hecan.convergenceState).toBe('converged')
+    expect(res.hecan.convergenceLabel).toBe('全路已返 · 基本收敛')
+    expect(llmReqs).toHaveLength(1)
+    const systemPrompt = llmReqs[0].messages?.[0]?.content || ''
+    expect(systemPrompt).toContain('合盘')
+    expect(systemPrompt).toContain('林晚')
+    const detail = getSessionDetail(opened.db, sess.id)
+    const hecanMsg = detail.messages.find((m) => m.id === res.message.id)
+    expect(hecanMsg.contextSnapshot?.synastry?.participants?.map((p) => p.label)).toEqual(['本人', '林晚'])
   })
 })

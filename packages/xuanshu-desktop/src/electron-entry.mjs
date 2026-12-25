@@ -6,7 +6,7 @@
  */
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveXuanshuHome } from '../../xuanshu-core/src/home.mjs'
 import { createDesktopMain } from './desktop-main.mjs'
@@ -57,6 +57,18 @@ export function resolveDesktopNodeLaunch(options = {}) {
   return { nodeBin, baseEnv }
 }
 
+export function resolveAutoStartArgs({
+  defaultApp = process.defaultApp,
+  execPath = process.execPath,
+  entryUrl = import.meta.url,
+} = {}) {
+  const exeName = basename(String(execPath || '')).toLowerCase()
+  if (defaultApp === true || exeName === 'electron' || exeName === 'electron.exe') {
+    return [fileURLToPath(entryUrl)]
+  }
+  return undefined
+}
+
 export function shouldAutoRunElectronEntry({
   argv = process.argv,
   versions = process.versions,
@@ -101,6 +113,10 @@ async function main() {
     nodeBin,
     baseEnv,
     execPath: process.execPath,
+    autoStartArgs: resolveAutoStartArgs({
+      defaultApp: process.defaultApp,
+      execPath: process.execPath,
+    }),
   })
 
   await desktop.start()

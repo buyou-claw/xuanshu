@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HomeIsolationError } from '@xuanshu/core/home'
-import { createXuanshuServer } from '../src/server.mjs'
+import { createXuanshuServer, isUnsafeBrowserPort } from '../src/server.mjs'
 
 const tempDirs = []
 const servers = []
@@ -104,5 +104,14 @@ describe('xuanshu-server · 本地服务与健康检查', () => {
 
     const traversalRes = await fetch(`${srv.url}/..%2Fpackage.json`)
     expect(traversalRes.status).toBe(403)
+  })
+
+  it('识别 WHATWG Fetch 禁用端口，供 port: 0 随机监听避让 Error: bad port', () => {
+    expect(isUnsafeBrowserPort(6000)).toBe(true)
+    expect(isUnsafeBrowserPort(6665)).toBe(true)
+    expect(isUnsafeBrowserPort(6667)).toBe(true)
+    expect(isUnsafeBrowserPort(6669)).toBe(true)
+    expect(isUnsafeBrowserPort(10080)).toBe(true)
+    expect(isUnsafeBrowserPort(4318)).toBe(false)
   })
 })

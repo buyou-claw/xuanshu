@@ -31,12 +31,12 @@ import {
 import { homedir } from 'node:os'
 import { dirname, extname, join, parse, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { APP_VERSION } from '../packages/xuanshu-core/src/constants.mjs'
 import { assertIsolatedHome } from '../packages/xuanshu-core/src/home.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '..')
 const DEFAULT_OUT_DIR = join(REPO_ROOT, 'release')
-const DEFAULT_RELEASE_VERSION = '2.1.0'
 const DEFAULT_ELECTRON_TARGET = 'electron-v38.2.2-win32-x64.zip'
 const DEFAULT_NODE_CANDIDATE = 'E:\\nodejs\\node.exe'
 const SIGNING_NOTICE =
@@ -550,12 +550,6 @@ function readFlag(args, name) {
   return undefined
 }
 
-function readAppVersionFromConstants(repoRoot) {
-  const raw = readFileSync(join(repoRoot, 'packages', 'xuanshu-core', 'src', 'constants.mjs'), 'utf8')
-  const match = /export const APP_VERSION = ['"]([^'"]+)['"]/.exec(raw)
-  return match ? match[1] : null
-}
-
 function parseElectronVersionFromZip(zipPath) {
   const match = /electron-v(\d+\.\d+\.\d+)-win32-x64\.zip/i.exec(zipPath)
   return match ? match[1] : 'unknown'
@@ -564,7 +558,7 @@ function parseElectronVersionFromZip(zipPath) {
 export function packageWin({
   repoRoot = REPO_ROOT,
   outDir = DEFAULT_OUT_DIR,
-  releaseVersion = DEFAULT_RELEASE_VERSION,
+  releaseVersion = APP_VERSION,
   electronZip,
   nodeBin: explicitNodeBin,
   skipWebBuild = false,
@@ -580,7 +574,7 @@ export function packageWin({
   }
 
   const rootPkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'))
-  const appVersion = readAppVersionFromConstants(repoRoot)
+  const appVersion = APP_VERSION
 
   const webDir = join(repoRoot, 'packages', 'xuanshu-web')
   const webDistDir = join(webDir, 'dist')
@@ -756,7 +750,7 @@ if (isDirectRun) {
       electronZip: readFlag(args, '--electron-zip'),
       nodeBin: readFlag(args, '--node-bin'),
       outDir: readFlag(args, '--out-dir') || DEFAULT_OUT_DIR,
-      releaseVersion: readFlag(args, '--version') || DEFAULT_RELEASE_VERSION,
+      releaseVersion: readFlag(args, '--version') || APP_VERSION,
       skipWebBuild: args.includes('--skip-web-build'),
     })
     console.log(JSON.stringify({

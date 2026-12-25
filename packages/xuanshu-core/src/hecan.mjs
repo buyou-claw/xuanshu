@@ -9,10 +9,12 @@
  */
 import { randomUUID } from 'node:crypto'
 import { readBaziProfile, readBaziSnapshot, toHorosaLat, toHorosaLon, toUtcOffset } from './bazi.mjs'
+import { isBlockedMountId } from './cang.mjs'
 import { appendMessage, buildTurnContext } from './consult.mjs'
 import { callHorosaMcpTool, listHorosaTools } from './horosa.mjs'
 import {
   buildToolEvidenceCard,
+  checkEmbeddedSensitivePaths,
   checkHorosaToolPolicy,
   checkSensitiveToolArgs,
   evaluateHorosaToolCall,
@@ -21,6 +23,7 @@ import {
   selectToolsForTurn,
 } from './horosa-tools.mjs'
 import { completeJsonOrFallback, getDefaultProviderWithSecret } from './providers.mjs'
+import { formatSynastryContextMarkdown, normalizeSynastrySnapshot } from './synastry.mjs'
 
 export const HECAN_TOOL_NAME = 'horosa_hecan'
 export const HECAN_ENVELOPE_KIND = 'xuanshu-turn-tools'
@@ -74,40 +77,6 @@ function makePolicyError(message, code = 'POLICY_BLOCKED', statusCode = 403) {
   err.code = code
   err.statusCode = statusCode
   return err
-}
-
-function checkEmbeddedSensitivePaths(text, { cangStore, dataDir }) {
-  const raw = String(text || '')
-  if (!raw.trim()) return null
-  const candidates = []
-  const patterns = [
-    /file:\/\/[^\s"'`<>|，。；！？、（）]+/gi,
-    /[a-zA-Z]:[\\/][^\s"'`<>|，。；！？、（）]+/g,
-    /~[\\/][^\s"'`<>|，。；！？、（）]+/g,
-  ]
-  for (const re of patterns) {
-    const matches = raw.match(re)
-    if (matches) candidates.push(...matches)
-  }
-  for (const candidate of candidates) {
-    const hit = checkSensitiveToolArgs({ path: candidate }, { cangStore, dataDir })
-    if (hit) return hit
-  }
-  // 兜底：将查询文本与已登记藏库路径做分隔符归一化比对，拦截含空格或内嵌路径引用
-  if (cangStore?.list) {
-    const norm = (p) => {
-      const s = String(p || '').replace(/\\/g, '/').replace(/\/+$/, '')
-      return process.platform === 'win32' ? s.toLowerCase() : s
-    }
-    const normText = norm(raw)
-    for (const entry of cangStore.list()) {
-      const ep = norm(entry?.path)
-      if (ep && ep.length >= 4 && normText.includes(ep)) {
-        return '问题正文引用了藏库隔离路径，已拦截。'
-      }
-    }
-  }
-  return null
 }
 
 function validateRequestedTools(tokens, { cangStore, dataDir }) {
@@ -243,7 +212,8 @@ export function wrapTurnToolsEnvelope({ toolCalls, hecan } = {}) {
 export function formatHecanEvidenceForHistory(hecan) {
   if (!hecan || typeof hecan !== 'object') return ''
   const stateMap = {
-    converged: '全路完成',
+    converged: '全路已返 · 基本收敛',
+    divergent: '全路已返 · 存在分歧',
     partial: '部分缺席',
     degraded: '全部失败/未收敛',
     offline: '底座离线',
@@ -512,7 +482,7 @@ function buildPerToolArgs(toolDef, { query, birthArgs }) {
   return args
 }
 
-function computeConvergence(lanes) {
+function computeConvergence(lanes, { divergences = [], caliberConflicts = [] } = {}) {
   const totalCount = lanes.length
   const succeededCount = lanes.filter((l) => l.status === 'done').length
   const absentCount = totalCount - succeededCount
@@ -543,12 +513,21 @@ function computeConvergence(lanes) {
       convergenceLabel: '单路完成 · 不足双路合参',
     }
   }
+  if (divergences.length > 0 || caliberConflicts.length > 0) {
+    return {
+      totalCount,
+      succeededCount,
+      absentCount: 0,
+      convergenceState: 'divergent',
+      convergenceLabel: '全路已返 · 存在分歧',
+    }
+  }
   return {
     totalCount,
     succeededCount,
     absentCount: 0,
     convergenceState: 'converged',
-    convergenceLabel: `全路完成 · ${succeededCount}/${totalCount} 路`,
+    convergenceLabel: '全路已返 · 基本收敛',
   }
 }
 
@@ -596,8 +575,7 @@ export async function runHorosaHecan({
   // 安全硬拦：挂载项 / 查询文本 / profileId / 显式工具名
   if (Array.isArray(mountedIds) && mountedIds.length > 0) {
     for (const id of mountedIds) {
-      const lower = String(id || '').toLowerCase()
-      if (lower.startsWith('cang-') || lower.includes('credential') || lower.includes('.dsh')) {
+      if (isBlockedMountId(id)) {
         throw makePolicyError('藏库、凭据与外部宿主目录永不进入 AI 或合参上下文。')
       }
       if (cangStore?.isBlockedForAi?.(String(id || ''))) {
@@ -617,9 +595,17 @@ export async function runHorosaHecan({
   const safeMaxTools = Math.min(HECAN_MAX_TOOLS_LIMIT, Math.max(1, Number(maxTools) || HECAN_MAX_TOOLS_DEFAULT))
   const birthCtx = resolveBirthContext(dataDir, profileId)
 
-  const sessionRow = db.prepare('SELECT title, checked_pus_json, mounted_items_json FROM sessions WHERE id = ?').get(sessionId)
+  const sessionRow = db.prepare('SELECT title, checked_pus_json, mounted_items_json, synastry_json FROM sessions WHERE id = ?').get(sessionId)
   if (!sessionRow) {
     throw makePolicyError('会话不存在', 'NOT_FOUND', 404)
+  }
+  let sessionSynastry = null
+  if (sessionRow.synastry_json) {
+    try {
+      sessionSynastry = normalizeSynastrySnapshot(JSON.parse(sessionRow.synastry_json))
+    } catch {
+      sessionSynastry = null
+    }
   }
   const existingMsgCount = db.prepare('SELECT COUNT(*) AS c FROM messages WHERE session_id = ?').get(sessionId).c
   if (existingMsgCount === 0 && (!sessionRow.title || sessionRow.title === '新问事')) {
@@ -638,6 +624,7 @@ export async function runHorosaHecan({
     checkedPus,
     mountedIds,
     includeMounts: false,
+    synastry: sessionSynastry,
   })
 
   const catalog = await listHorosaTools({
@@ -831,10 +818,10 @@ export async function runHorosaHecan({
     parsed = { lanes, agreements: [], divergences: [], caliberConflicts: [], version: catalog.version }
   }
 
-  const convergence = computeConvergence(parsed.lanes)
   let agreements = dedupeStrings(parsed.agreements)
   let divergences = dedupeStrings(parsed.divergences)
   let caliberConflicts = dedupeStrings(parsed.caliberConflicts)
+  const convergence = computeConvergence(parsed.lanes, { divergences, caliberConflicts })
   let synthesisMode = 'none'
   let synthesisNote = null
   let convergenceSummary = ''
@@ -864,13 +851,16 @@ export async function runHorosaHecan({
         divergences.length ? `底座模板分歧：\n- ${divergences.join('\n- ')}` : '',
         caliberConflicts.length ? `底座模板口径冲突：\n- ${caliberConflicts.join('\n- ')}` : '',
       ].filter(Boolean).join('\n\n')
+      const synastryPromptSection = sessionSynastry ? formatSynastryContextMarkdown(sessionSynastry) : ''
+      const synthSystemPrompt = [
+        '你是玄枢「底座多技法合参（证据层）」的汇总器。注意：这不是输出层「多 AI 合参」，禁止混用术语。',
+        '仅基于提供的真实底座技法结果输出 JSON：{"convergenceSummary":"不超过120字","agreements":["..."],"divergences":["..."],"caliberConflicts":["..."]}。',
+        '若 absent > 0，必须在 convergenceSummary 中如实披露缺席路数与技法名，严禁使用“全路收敛”“全部收敛”“完全一致”等说法。',
+        ...(synastryPromptSection ? [`\n\n${synastryPromptSection}`] : []),
+      ].join('')
       const judged = await completeJsonOrFallback({
         provider,
-        systemPrompt: [
-          '你是玄枢「底座多技法合参（证据层）」的汇总器。注意：这不是输出层「多 AI 合参」，禁止混用术语。',
-          '仅基于提供的真实底座技法结果输出 JSON：{"convergenceSummary":"不超过120字","agreements":["..."],"divergences":["..."],"caliberConflicts":["..."]}。',
-          '若 absent > 0，必须在 convergenceSummary 中如实披露缺席路数与技法名，严禁使用“全路收敛”“全部收敛”“完全一致”等说法。',
-        ].join(''),
+        systemPrompt: synthSystemPrompt,
         prompt: synthPrompt,
         validate: (obj) => Boolean(obj && typeof obj.convergenceSummary === 'string' && obj.convergenceSummary.trim()),
         timeoutMs: 30_000,
@@ -897,22 +887,23 @@ export async function runHorosaHecan({
     }
   }
 
+  const finalConvergence = computeConvergence(parsed.lanes, { divergences, caliberConflicts })
   const toolCalls = parsed.lanes.map((l) => l.evidenceCard).filter(Boolean)
   const hecan = {
     id: hecanId,
     layer: 'evidence',
     layerLabel: '底座 · 证据层',
     mode: executionMode,
-    status: convergence.succeededCount > 0 ? (convergence.absentCount > 0 ? 'partial' : 'done') : 'degraded',
+    status: finalConvergence.succeededCount > 0 ? (finalConvergence.absentCount > 0 ? 'partial' : 'done') : 'degraded',
     query: cleanQuery,
-    convergenceState: convergence.convergenceState,
-    convergenceLabel: convergence.convergenceLabel,
+    convergenceState: finalConvergence.convergenceState,
+    convergenceLabel: finalConvergence.convergenceLabel,
     requestedTools: normalizedTools,
     maxTools: safeMaxTools,
     birthBasis: birthCtx.summary,
-    totalCount: convergence.totalCount,
-    succeededCount: convergence.succeededCount,
-    absentCount: convergence.absentCount,
+    totalCount: finalConvergence.totalCount,
+    succeededCount: finalConvergence.succeededCount,
+    absentCount: finalConvergence.absentCount,
     lanes: parsed.lanes,
     convergenceSummary,
     agreements,
