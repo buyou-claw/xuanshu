@@ -58,8 +58,8 @@ describe('horosa-tools 动态分类、只读白名单、安全硬拦与依据卡
 
     const summaryFull = summarizeHorosaTools(SAMPLE_CATALOG)
     expect(summaryFull.totalCount).toBe(SAMPLE_CATALOG.length)
-    expect(summaryFull.readOnlyCount).toBe(11)
-    expect(summaryFull.blockedCount).toBe(8)
+    expect(summaryFull.readOnlyCount).toBe(10)
+    expect(summaryFull.blockedCount).toBe(9)
     expect(summaryFull.categories.find((c) => c.key === 'cn')?.count).toBe(7)
     expect(summaryFull.categories.find((c) => c.key === 'future')?.count).toBe(1)
     expect(evaluateHorosaToolCall({ name: 'horosa_future_demo', args: {}, catalog: SAMPLE_CATALOG }).allowed).toBe(false)
@@ -101,25 +101,37 @@ describe('horosa-tools 动态分类、只读白名单、安全硬拦与依据卡
     })
     expect(nestedDenied.allowed).toBe(false)
 
-    // fail-closed 嵌套白名单：horosa_hecan 与 horosa_report_from_tool 的 tool / tool_name / tools 统一校验
+    // 真实 horosa-skill v0.57.0 _ANN_CALC 放行本地无破坏计算；destructive/openWorld/缺失声明严格拦截
+    const realCalcCatalog = [
+      { name: 'horosa_cn_bazi_birth', annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } },
+      { name: 'horosa_cn_huangli', annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } },
+      { name: 'horosa_hecan', annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } },
+      { name: 'horosa_report_render', annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false } },
+      { name: 'horosa_report_from_tool', annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false } },
+      { name: 'horosa_technique_report', annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false } },
+      { name: 'horosa_cn_remote_probe', annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true } },
+      { name: 'horosa_cn_unknown_write_flag', annotations: { readOnlyHint: false } },
+    ]
+    expect(evaluateHorosaToolCall({ name: 'horosa_cn_bazi_birth', args: { date: '1994-05-18' }, catalog: realCalcCatalog }).allowed).toBe(true)
+    expect(evaluateHorosaToolCall({ name: 'horosa_cn_huangli', args: { date: '2026-12-25' }, catalog: realCalcCatalog }).allowed).toBe(true)
+    expect(evaluateHorosaToolCall({ name: 'horosa_hecan', args: { query: '事业', tools: ['huangli', 'bazi_birth'] }, catalog: realCalcCatalog }).allowed).toBe(true)
+    for (const blockedName of [
+      'horosa_report_render',
+      'horosa_report_from_tool',
+      'horosa_technique_report',
+      'horosa_cn_remote_probe',
+      'horosa_cn_unknown_write_flag',
+    ]) {
+      expect(evaluateHorosaToolCall({ name: blockedName, args: {}, catalog: realCalcCatalog }).allowed, `${blockedName} must be blocked`).toBe(false)
+    }
+
+    // fail-closed 嵌套白名单：horosa_hecan 统一校验；horosa_report_from_tool 自身已被写磁盘策略拦截
     expect(evaluateHorosaToolCall({
       name: 'horosa_report_from_tool',
       args: { tool: 'horosa_cn_huangli' },
       catalog: SAMPLE_CATALOG,
-    }).allowed).toBe(true)
-    expect(evaluateHorosaToolCall({
-      name: 'horosa_report_from_tool',
-      args: { tool_name: 'huangli' },
-      catalog: SAMPLE_CATALOG,
-    }).allowed).toBe(true)
-
+    }).allowed).toBe(false)
     for (const nestedCase of [
-      { name: 'horosa_report_from_tool', args: { tool: 'horosa_memory_record_answer' } },
-      { name: 'horosa_report_from_tool', args: { tool_name: 'profile' } },
-      { name: 'horosa_report_from_tool', args: { tool: 'unknown_evil_tool' } },
-      { name: 'horosa_report_from_tool', args: { tool: 'horosa_cn_annotated_write' } },
-      { name: 'horosa_report_from_tool', args: { tool: 'horosa_cn_not_in_catalog' } },
-      { name: 'horosa_report_from_tool', args: { tools: 'huangli,horosa_dispatch' } },
       { name: 'horosa_hecan', args: { query: 't', tools: 'huangli,unknown_tool' } },
       { name: 'horosa_hecan', args: { query: 't', tools: ['horosa_future_demo'] } },
       { name: 'horosa_hecan', args: { query: 't', tool_name: 'horosa_tool_run' } },

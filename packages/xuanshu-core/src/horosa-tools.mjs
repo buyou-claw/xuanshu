@@ -57,14 +57,14 @@ const READONLY_FACADE_ALLOWLIST = new Set([
   'horosa_place_search',
   'horosa_agent_guidance',
   'horosa_hecan',
-  'horosa_technique_report',
   'horosa_report_template',
-  'horosa_report_render',
-  'horosa_report_from_tool',
 ])
 
 const KNOWN_FACADE_NAMES = new Set([
   ...READONLY_FACADE_ALLOWLIST,
+  'horosa_technique_report',
+  'horosa_report_render',
+  'horosa_report_from_tool',
   'horosa_dispatch',
   'horosa_profile',
   'horosa_tool_run',
@@ -135,11 +135,18 @@ export function checkHorosaToolPolicy(tool) {
     return { readOnly: false, reason: '工具名包含写入/变更/管理语义，已拦截。' }
   }
   const ann = tool && typeof tool === 'object' ? tool.annotations : null
-  if (ann?.destructiveHint === true || ann?.readOnlyHint === false) {
-    return { readOnly: false, reason: '底座工具标注为非只读或具破坏性，已拦截。' }
+  if (ann?.destructiveHint === true || ann?.openWorldHint === true) {
+    return { readOnly: false, reason: '底座工具标注为具破坏性或外网访问，已拦截。' }
   }
   const inAllowPrefix = READONLY_DOMAIN_PREFIXES.some((prefix) => name.startsWith(prefix))
   const inAllowFacade = READONLY_FACADE_ALLOWLIST.has(name)
+  const isSafeLocalCalc =
+    (inAllowPrefix || inAllowFacade) &&
+    ann?.destructiveHint === false &&
+    ann?.openWorldHint === false
+  if (ann?.readOnlyHint === false && !isSafeLocalCalc) {
+    return { readOnly: false, reason: '底座工具标注为非只读且未明确为本地无破坏计算，已拦截。' }
+  }
   const explicitlyReadOnly = ann?.readOnlyHint === true && ann?.destructiveHint !== true
   if (!inAllowPrefix && !inAllowFacade && !explicitlyReadOnly) {
     return { readOnly: false, reason: '不在玄枢只读白名单内（fail-closed 默认禁调）。' }

@@ -537,7 +537,13 @@ export async function buildSynastryComparison(
       } else {
         const called = await callHorosaMcpTool({
           name: HOROSA_RELATIVE_TOOL,
-          args: { inner, outer },
+          args: {
+            inner,
+            outer,
+            agent_confirmed_settings: true,
+            defaults_accepted: true,
+            clarification_notes: '玄枢 v2.1 合盘对照：用户显式点击「生成合盘对照」触发，透传两份已确认档案出生信息与默认合盘参数。',
+          },
           port: horosaPort,
           dataDir,
         })

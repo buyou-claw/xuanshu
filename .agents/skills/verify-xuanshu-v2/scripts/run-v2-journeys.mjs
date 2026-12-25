@@ -974,7 +974,9 @@ async function main() {
     assert.equal(toolsJson.ok, true, '/api/horosa/tools returns ok')
     assert.equal(toolsJson.connected, true, 'horosa tools connected')
     if (withRealHorosa) {
-      assert.ok(toolsJson.totalCount >= 1, `real horosa discovered ${toolsJson.totalCount} tools`)
+      assert.ok(toolsJson.totalCount >= 100, `real horosa discovered ${toolsJson.totalCount} tools`)
+      assert.ok(toolsJson.readOnlyCount >= 100, `real horosa calc/readOnly allowlist too strict: allowed=${toolsJson.readOnlyCount}, blocked=${toolsJson.blockedCount}`)
+      assert.ok(toolsJson.blockedCount < toolsJson.totalCount, `real horosa blocked=${toolsJson.blockedCount}/${toolsJson.totalCount}`)
     } else {
       assert.equal(toolsJson.totalCount, mockMcp.tools.length, 'mock MCP dynamic totalCount matches tool list')
       assert.equal(toolsJson.blockedCount, 2, 'mock MCP write/admin tools blocked by policy')
