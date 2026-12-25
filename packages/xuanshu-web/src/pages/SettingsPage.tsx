@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Bell,
   Check,
@@ -14,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { api } from '../lib/api'
+import { getDesktopBridge, type XuanshuDesktopAutoStart } from '../desktop-bridge'
 import { formatLocalTime } from '../lib/format'
 import { useAppStore } from '../store/app-store'
 import { useRouter } from '../router'
@@ -55,6 +56,99 @@ const PROTOCOL_DEFAULTS: Record<ModelProvider['protocol'], { baseUrl: string; mo
   'OpenAI 兼容': { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1' },
   'Anthropic 原生': { baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-4-20250514' },
   '本地服务': { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:14b' },
+}
+
+function DesktopAutoStartCard() {
+  const { pushToast } = useToast()
+  const bridge = getDesktopBridge()
+  const [autoStart, setAutoStart] = useState<XuanshuDesktopAutoStart | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!bridge) return
+    let active = true
+    bridge
+      .getAutoStart()
+      .then((res) => {
+        if (active) setAutoStart(res)
+      })
+      .catch((err) => {
+        if (!active) return
+        setAutoStart({
+          supported: false,
+          enabled: false,
+          reason: err instanceof Error ? err.message : String(err),
+        })
+      })
+    return () => {
+      active = false
+    }
+  }, [bridge])
+
+  if (!bridge) {
+    return (
+      <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="text-[14px] font-semibold">开机自启动</span>
+            <Badge tone="neutral">桌面壳专用</Badge>
+          </div>
+          <p className="mt-1 text-[12.5px] text-[var(--xs-text-secondary)]">
+            桌面壳安装后可启用（当前为普通浏览器模式）。
+          </p>
+        </div>
+        <span className="text-[12px] text-[var(--xs-text-tertiary)]">不可用</span>
+      </Card>
+    )
+  }
+
+  const supported = autoStart?.supported ?? false
+  const checked = autoStart?.enabled ?? false
+
+  return (
+    <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <div className="flex items-center gap-2">
+          <span className="text-[14px] font-semibold">开机自启动</span>
+          {autoStart?.outOfSync && <Badge tone="warning">状态已变更</Badge>}
+        </div>
+        <p className="mt-1 text-[12.5px] text-[var(--xs-text-secondary)]">
+          {autoStart === null
+            ? '正在读取系统登录项状态…'
+            : supported
+              ? '登录系统后自动在后台启动玄枢并驻留系统托盘。'
+              : (autoStart.reason || '当前桌面环境不支持开机自启动。')}
+        </p>
+      </div>
+      <label className={cn('inline-flex items-center gap-2 text-[12.5px]', supported && !saving ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed')}>
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={!supported || saving}
+          onChange={(e) => {
+            const next = e.target.checked
+            setSaving(true)
+            bridge
+              .setAutoStart(next)
+              .then((res) => {
+                setAutoStart(res)
+                if (res.error) {
+                  pushToast({ tone: 'danger', title: '更新开机自启动失败', description: res.error })
+                } else {
+                  pushToast({ tone: 'success', title: res.enabled ? '已开启开机自启动' : '已关闭开机自启动' })
+                }
+              })
+              .catch((err) => {
+                pushToast({ tone: 'danger', title: '更新开机自启动失败', description: err instanceof Error ? err.message : String(err) })
+              })
+              .finally(() => setSaving(false))
+          }}
+          className="accent-[var(--xs-brand)]"
+        />
+        {checked ? '已启用' : '未启用'}
+      </label>
+    </Card>
+  )
 }
 
 function ProviderCard({
@@ -505,6 +599,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                 </Button>
               </header>
               <div className="space-y-3.5">
+                <DesktopAutoStartCard />
                 {schedules.map((sch) => (
                   <Card key={sch.id} className="p-4 space-y-3">
                     <div className="flex flex-wrap items-start justify-between gap-3">

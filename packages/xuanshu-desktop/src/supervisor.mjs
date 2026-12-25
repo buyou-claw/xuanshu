@@ -46,6 +46,8 @@ export function createDesktopSupervisor({
   timers = { setTimeout, clearTimeout },
   restart = {},
   stopTimeoutMs = DEFAULT_STOP_TIMEOUT_MS,
+  killTree,
+  platform = process.platform,
   onState = () => {},
   logger = console,
 } = {}) {
@@ -156,7 +158,8 @@ export function createDesktopSupervisor({
 
     currentChild = child
     exitHandled = false
-    emit({ phase: 'starting', childPid: child.pid, url: undefined, nextRetryMs: undefined, detail: undefined })
+    const nextAttempt = (state.phase === 'failed' || state.phase === 'stopped') ? 0 : state.attempt
+    emit({ phase: 'starting', attempt: nextAttempt, childPid: child.pid, url: undefined, nextRetryMs: undefined, detail: undefined })
 
     child.stdout?.on('data', (chunk) => {
       for (const line of scanner.push(chunk)) {
@@ -213,11 +216,12 @@ export function createDesktopSupervisor({
       if (currentChild !== child) return
       escalated = true
       try {
-        if (process.platform === 'win32' && child.pid && typeof child.exitCode === 'number') {
-          // Real exited check handled elsewhere; kill tree when spawned on Windows
-        }
-        if (process.platform === 'win32' && child.pid && child.stdout && 'readable' in child.stdout) {
-          spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true })
+        if (typeof child.exitCode !== 'number' && child.pid) {
+          if (typeof killTree === 'function') {
+            killTree(child.pid)
+          } else if (platform === 'win32' && child.stdout && 'readable' in child.stdout) {
+            spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true })
+          }
         }
         child.kill('SIGKILL')
       } catch { /* ignore */ }
