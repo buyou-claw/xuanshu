@@ -40,6 +40,7 @@ export const api = {
 
   // T03 底座与八字
   horosaStatus: () => requestJson('/api/horosa/status'),
+  getHorosaTools: () => requestJson('/api/horosa/tools'),
   startHorosa: () => requestJson('/api/horosa/start', { method: 'POST' }),
   getBazi: () => requestJson('/api/bazi'),
   listBaziProfiles: () => requestJson<{ activeId: string | null; profiles: any[] }>('/api/bazi/profiles'),
@@ -122,10 +123,11 @@ export const api = {
     requestJson(`/api/consult/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   async streamChat(
     sessionId: string,
-    payload: { content: string; checkedPus?: string[]; mountedIds?: string[] },
+    payload: { content: string; checkedPus?: string[]; mountedIds?: string[]; autoTools?: boolean },
     handlers: {
       onContext?: (snap: any) => void
       onReasoning?: (info: { chars?: number }) => void
+      onTool?: (evt: { phase?: 'start' | 'result'; card: any }) => void
       onDelta?: (text: string) => void
       onDone?: (info: any) => void
       onError?: (msg: string) => void
@@ -160,6 +162,7 @@ export const api = {
             const data = JSON.parse(raw)
             if (currentEvent === 'context') handlers.onContext?.(data)
             else if (currentEvent === 'reasoning') handlers.onReasoning?.(data)
+            else if (currentEvent === 'tool') handlers.onTool?.(data)
             else if (currentEvent === 'delta') handlers.onDelta?.(data.text || '')
             else if (currentEvent === 'done') handlers.onDone?.(data)
             else if (currentEvent === 'error') handlers.onError?.(data.message || '生成出错')

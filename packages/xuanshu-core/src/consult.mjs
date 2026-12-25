@@ -3,6 +3,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { readBaziSnapshot } from './bazi.mjs'
+import { formatToolEvidenceForHistory } from './horosa-tools.mjs'
 import { readDigao } from './shiji-digao.mjs'
 import { listAvailableMounts, DEFAULT_MOUNT_BUDGET } from './mounts.mjs'
 
@@ -271,7 +272,9 @@ export function buildLlmHistory(session, limit = 10) {
       continue
     }
     if (m.role === 'user' || m.role === 'assistant') {
-      out.push({ role: m.role, content: m.content })
+      const toolHint = m.role === 'assistant' ? formatToolEvidenceForHistory(m.toolCalls) : ''
+      const content = toolHint ? `${m.content}\n\n${toolHint}` : m.content
+      out.push({ role: m.role, content })
     }
   }
   const sliced = out.slice(-limit)

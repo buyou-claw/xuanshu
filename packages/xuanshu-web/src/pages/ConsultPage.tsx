@@ -40,16 +40,38 @@ import type { BestOfRound, ChatMessage, ContextSnapshot, ToolCallItem } from '..
 
 function ToolCallStrip({ item }: { item: ToolCallItem }) {
   const [open, setOpen] = useState(false)
+  const statusMeta =
+    item.status === 'running'
+      ? { label: '调用中', tone: 'brand' as const }
+      : item.status === 'gate'
+        ? { label: '待澄清', tone: 'warning' as const }
+        : item.status === 'rejected'
+          ? { label: '已拦截', tone: 'danger' as const }
+          : item.status === 'error'
+            ? { label: item.errorCode === 'TOOL_TIMEOUT' ? '已超时' : '未就绪', tone: 'warning' as const }
+            : { label: '依据已取', tone: 'success' as const }
+  const showInlineHint = item.status === 'gate' || item.status === 'error' || item.status === 'rejected'
   return (
-    <div className="rounded-[10px] border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] overflow-hidden text-[12.5px]">
+    <div
+      className={cn(
+        'rounded-[10px] border overflow-hidden text-[12.5px]',
+        item.status === 'rejected'
+          ? 'border-[var(--xs-danger-border)] bg-[var(--xs-danger-bg)]/25'
+          : item.status === 'gate' || item.status === 'error'
+            ? 'border-[var(--xs-warning-border)] bg-[var(--xs-warning-bg)]/25'
+            : 'border-[var(--xs-border)] bg-[var(--xs-bg-subtle)]',
+      )}
+    >
       <button
         type="button"
         onClick={() => setOpen((p) => !p)}
+        aria-expanded={open}
         className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[var(--xs-bg-hover)] cursor-pointer transition-colors"
       >
         <span className="flex items-center gap-2 min-w-0">
           <Wrench className="h-3.5 w-3.5 shrink-0 text-[var(--xs-text-tertiary)]" />
           <span className="font-medium text-[var(--xs-text-primary)] truncate">{item.title}</span>
+          <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
           <span className="text-[var(--xs-text-tertiary)] truncate hidden sm:inline">{item.source}</span>
         </span>
         <span className="flex items-center gap-2 shrink-0 text-[var(--xs-text-tertiary)]">
@@ -57,10 +79,31 @@ function ToolCallStrip({ item }: { item: ToolCallItem }) {
           {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
         </span>
       </button>
+      {showInlineHint && !open && (
+        <div className="border-t border-[var(--xs-border)]/70 px-3 py-1.5 text-[11.5px] text-[var(--xs-text-secondary)]">
+          <span className="truncate block">{item.resultSummary}</span>
+        </div>
+      )}
       {open && (
         <div className="border-t border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-3 py-2.5 space-y-1.5 text-[12px] text-[var(--xs-text-secondary)]">
-          <div><strong className="text-[var(--xs-text-primary)]">输入口径：</strong>{item.paramsSummary}</div>
-          <div><strong className="text-[var(--xs-text-primary)]">摘要结果：</strong>{item.resultSummary}</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span><strong className="text-[var(--xs-text-primary)]">来源工具：</strong><span className="font-mono text-[11.5px]">{item.name || item.title}</span></span>
+            {item.version && <span><strong className="text-[var(--xs-text-primary)]">版本：</strong>v{item.version}</span>}
+          </div>
+          <div><strong className="text-[var(--xs-text-primary)]">口径参数：</strong>{item.paramsSummary}</div>
+          <div><strong className="text-[var(--xs-text-primary)]">关键结果：</strong>{item.resultSummary}</div>
+          {item.keyPoints && item.keyPoints.length > 0 && (
+            <ul className="list-disc pl-4 space-y-0.5 text-[11.5px]">
+              {item.keyPoints.map((pt, idx) => (
+                <li key={`${item.id}-kp-${idx}`}>{pt}</li>
+              ))}
+            </ul>
+          )}
+          {item.recoveryHint && (
+            <div className="rounded-md bg-[var(--xs-bg-subtle)] px-2.5 py-1.5 text-[11.5px] text-[var(--xs-text-primary)]">
+              <strong>恢复提示：</strong>{item.recoveryHint}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -268,6 +311,7 @@ export function ConsultPage() {
   const {
     mode,
     setMode,
+    horosaStatus,
     bazi,
     pus,
     mounts,
@@ -806,6 +850,28 @@ export function ConsultPage() {
                 >
                   <Paperclip className="h-3.5 w-3.5 text-[var(--xs-nonpu-fg)]" />
                   临时挂载{selectedMountCount > 0 ? `（${selectedMountCount}）` : ''}
+                </Button>
+
+                {/* 自动调用底座技法开关（按轮控制） */}
+                <Button
+                  variant={draft.autoTools ? 'secondary' : 'outline'}
+                  size="xs"
+                  aria-pressed={draft.autoTools}
+                  title={
+                    draft.autoTools
+                      ? (horosaStatus?.verdict === 'horosa-ready'
+                          ? '本轮允许按需调用玄学底座只读技法并落盘依据卡'
+                          : '已开启按需调用；当前底座未启动，不会编造排盘结果')
+                      : '本轮已关闭自动调用底座技法'
+                  }
+                  onClick={() =>
+                    activeSession && updateDraft(activeSession.id, { autoTools: !draft.autoTools, autoToolsTouched: true })
+                  }
+                >
+                  <Sparkles className={cn('h-3.5 w-3.5', draft.autoTools ? 'text-[var(--xs-baseplate-fg)]' : 'text-[var(--xs-text-muted)]')} />
+                  {draft.autoTools
+                    ? (horosaStatus?.verdict === 'horosa-ready' ? '底座技法' : '底座技法 · 待启动')
+                    : '底座技法 · 已关'}
                 </Button>
 
                 {/* 合参开关 */}

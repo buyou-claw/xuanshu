@@ -1,6 +1,7 @@
 /**
  * 玄枢 v2 REST + SSE API 路由（覆盖 T02–T13 全部最小可行接口）。
  */
+import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import {
   addProject,
@@ -8,10 +9,14 @@ import {
   BUILTIN_PROVIDER_TEMPLATES,
   backupDataDir,
   buildLlmHistory,
+  buildToolEvidenceCard,
   buildTurnContext,
+  callHorosaMcpTool,
   callProviderChat,
   castOrSaveBazi,
   checkHorosaEndpoint,
+  checkHorosaToolPolicy,
+  classifyHorosaTool,
   commitSediment,
   createCangStore,
   createPuStore,
@@ -25,13 +30,20 @@ import {
   deleteShiji,
   ensureBuiltinProviders,
   ensureDefaultSchedules,
+  evaluateHorosaToolCall,
   generateTouchEntry,
   getDataOverview,
   getDefaultProviderWithSecret,
   getExcludeRules,
   getSessionDetail,
+  HOROSA_MAX_SEARCH_CALLS_PER_TURN,
+  HOROSA_MAX_TOOL_CALLS_PER_TURN,
+  HOROSA_PINNED_TOOL_NAMES,
+  HOROSA_SEARCH_TOOL_NAME,
+  HOROSA_TOOL_CALL_TIMEOUT_MS,
   listAvailableMounts,
   listBaziProfiles,
+  listHorosaTools,
   listProjects,
   listProviders,
   listSchedules,
@@ -52,6 +64,8 @@ import {
   saveProvider,
   scanProjectsIntoShiji,
   searchCities,
+  searchHorosaCatalog,
+  selectToolsForTurn,
   sendDesktopNotification,
   setDefaultProvider,
   setExcludeRules,
@@ -129,7 +143,47 @@ function openWithOs(targetPath, reveal = false) {
   }
 }
 
-export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = false, notify = {} }) {
+function compactToolResultForModel(card, callRes) {
+  if (card.status === 'done' && callRes?.ok && callRes.envelope) {
+    let serialized = ''
+    try {
+      const env = callRes.envelope
+      const exportText = env?.data?.export_snapshot?.export_text
+      if (typeof exportText === 'string' && exportText.length > 4500) {
+        serialized = JSON.stringify({
+          ...env,
+          data: {
+            ...env.data,
+            export_snapshot: { ...env.data.export_snapshot, export_text: `${exportText.slice(0, 4500)}\n…（输出已截断）` },
+          },
+        })
+      } else {
+        serialized = JSON.stringify(env)
+      }
+    } catch {
+      serialized = JSON.stringify({ ok: true, summary: card.resultSummary })
+    }
+    return serialized.length > 6000
+      ? JSON.stringify({ ok: true, truncated: true, summary: card.resultSummary, keyPoints: card.keyPoints || [] })
+      : serialized
+  }
+  return JSON.stringify({
+    ok: false,
+    status: card.status,
+    errorCode: card.errorCode || 'TOOL_ERROR',
+    message: card.resultSummary,
+    recoveryHint: card.recoveryHint || '请如实向用户说明原因，切勿编造排盘结果。',
+  })
+}
+
+export function createApiRouter({
+  db,
+  dataDir,
+  horosaPort,
+  autoStartHorosa = false,
+  horosaToolTimeoutMs = HOROSA_TOOL_CALL_TIMEOUT_MS,
+  notify = {},
+}) {
   ensureBuiltinProviders(db)
   ensureDefaultSchedules(db)
   const cangStore = createCangStore(dataDir)
@@ -196,6 +250,40 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
       // ─── T03: 玄学底座与八字 ───
       if (pathname === '/api/horosa/status' && method === 'GET') {
         return sendJson(res, 200, await checkHorosaEndpoint({ port: horosaPort, dataDir }))
+      }
+      if (pathname === '/api/horosa/tools' && method === 'GET') {
+        const discovered = await listHorosaTools({ port: horosaPort, dataDir })
+        return sendJson(res, 200, {
+          ok: true,
+          connected: discovered.connected,
+          url: discovered.url,
+          version: discovered.version,
+          targetVersion: discovered.targetVersion,
+          reason: discovered.reason,
+          detail: discovered.detail,
+          totalCount: discovered.totalCount,
+          readOnlyCount: discovered.readOnlyCount,
+          blockedCount: discovered.blockedCount,
+          categories: discovered.categories,
+          pinnedNames: discovered.pinnedNames,
+          pinnedMax: HOROSA_PINNED_TOOL_NAMES.length,
+          maxCallsPerTurn: HOROSA_MAX_TOOL_CALLS_PER_TURN,
+          timeoutMs: horosaToolTimeoutMs,
+          searchToolName: HOROSA_SEARCH_TOOL_NAME,
+          strategy: 'few-pinned-plus-on-demand',
+          tools: discovered.tools.map((t) => {
+            const cat = classifyHorosaTool(t)
+            const policy = checkHorosaToolPolicy(t)
+            return {
+              name: t.name,
+              description: String(t.description || '').slice(0, 140),
+              category: cat.key,
+              categoryLabel: cat.label,
+              readOnly: policy.readOnly,
+              blockedReason: policy.reason,
+            }
+          }),
+        })
       }
       if (pathname === '/api/horosa/start' && method === 'POST') {
         return sendJson(res, 200, await startHorosaServe({ dataDir, port: horosaPort }))
@@ -457,39 +545,290 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
         // Node 24: body 已读取完毕后 req 'close' 不再触发，必须监听 res 'close'
         res.on('close', () => { if (!res.writableEnded) ctrl.abort() })
 
+        const autoToolsRequested = body?.autoTools === true
+        const autoToolsEnabled = body?.autoTools !== false
+        const toolCards = []
+        let effectiveSystemPrompt = systemPrompt
+        let catalog = null
+
+        if (autoToolsEnabled) {
+          catalog = await listHorosaTools({ port: horosaPort, dataDir, timeoutMs: 2500 })
+          if (catalog.connected && catalog.readOnlyCount > 0) {
+            effectiveSystemPrompt = `${systemPrompt}\n\n## 玄学底座按需只读工具\n当前已连接玄学底座${catalog.version ? ` v${catalog.version}` : ''}（共动态发现 ${catalog.totalCount} 项技法，其中只读白名单放行 ${catalog.readOnlyCount} 项）。你默认拿到少量常驻工具与本地目录检索工具 \`${HOROSA_SEARCH_TOOL_NAME}\`；需要其他技法（如奇门、六爻、紫微、合盘、推运、神数等）时先调用 \`${HOROSA_SEARCH_TOOL_NAME}\` 检索，再按需调用。仅依据工具返回的真实结果作答；遇澄清闸、超时、拦截或未就绪时必须如实说明原因与恢复提示，绝不编造排盘结果。`
+          } else {
+            effectiveSystemPrompt = `${systemPrompt}\n\n## 玄学底座状态提示\n当前玄学底座未就绪（${catalog.detail}）。如用户问题涉及排盘、黄历或术数查算，请如实说明底座未启动并提示前往「设置 → 玄学底座」启动底座，切勿编造排盘结果。`
+            if (autoToolsRequested) {
+              const offlineCard = buildToolEvidenceCard({
+                id: `tc-${randomUUID().slice(0, 8)}`,
+                name: 'horosa_discovery',
+                title: '玄学底座未就绪',
+                source: 'horosa-skill',
+                version: catalog.version,
+                status: 'error',
+                durationMs: 0,
+                args: {},
+                errorCode: 'HOROSA_OFFLINE',
+                errorMessage: catalog.detail,
+                recoveryHint: '请前往「设置 → 玄学底座」点击启动底座后重试，本轮不会编造排盘结果。',
+              })
+              toolCards.push(offlineCard)
+              sendEvent('tool', { phase: 'result', card: offlineCard })
+            }
+          }
+        }
+
         let fullText = ''
         let reasoningChars = 0
         let lastReasoningEmit = 0
         try {
-          const chatRes = await callProviderChat({
-            provider,
-            systemPrompt,
-            messages: history,
-            stream: true,
-            signal: ctrl.signal,
-            timeoutMs: 120_000,
-            maxTokens: 8192,
-            sessionId,
-            onReasoning: (chunk) => {
-              if (ctrl.signal.aborted) return
-              reasoningChars += chunk.length
-              const nowMs = Date.now()
-              if (lastReasoningEmit === 0 || nowMs - lastReasoningEmit >= 300) {
-                lastReasoningEmit = nowMs
-                sendEvent('reasoning', { chars: reasoningChars })
+          let chatRes = null
+          const loopMessages = [...history]
+          const discoveredExtraNames = []
+          let horosaCallCount = 0
+          let searchCallCount = 0
+          const maxSteps = (catalog?.connected && catalog.readOnlyCount > 0)
+            ? HOROSA_MAX_TOOL_CALLS_PER_TURN + HOROSA_MAX_SEARCH_CALLS_PER_TURN + 2
+            : 1
+
+          for (let step = 0; step < maxSteps; step += 1) {
+            const activeTools = (catalog?.connected && catalog.readOnlyCount > 0)
+              ? selectToolsForTurn({ catalog: catalog.tools, query: prompt, extraToolNames: discoveredExtraNames })
+              : undefined
+            let stepText = ''
+            let needSeparator = fullText.length > 0 && !/\s$/.test(fullText)
+            chatRes = await callProviderChat({
+              provider,
+              systemPrompt: effectiveSystemPrompt,
+              messages: loopMessages,
+              tools: activeTools,
+              stream: true,
+              signal: ctrl.signal,
+              timeoutMs: 120_000,
+              maxTokens: 8192,
+              sessionId,
+              onReasoning: (chunk) => {
+                if (ctrl.signal.aborted) return
+                reasoningChars += chunk.length
+                const nowMs = Date.now()
+                if (lastReasoningEmit === 0 || nowMs - lastReasoningEmit >= 300) {
+                  lastReasoningEmit = nowMs
+                  sendEvent('reasoning', { chars: reasoningChars })
+                }
+              },
+              onDelta: (chunk) => {
+                if (ctrl.signal.aborted) return
+                let emitChunk = chunk
+                if (needSeparator && chunk) {
+                  emitChunk = `\n\n${chunk}`
+                  needSeparator = false
+                }
+                stepText += chunk
+                fullText += emitChunk
+                sendEvent('delta', { text: emitChunk })
+              },
+            })
+            if (ctrl.signal.aborted) break
+            const requestedCalls = Array.isArray(chatRes?.toolCalls) ? chatRes.toolCalls : []
+            if (!activeTools || requestedCalls.length === 0) break
+
+            loopMessages.push({ role: 'assistant', content: stepText, toolCalls: requestedCalls })
+
+            for (const tc of requestedCalls) {
+              if (ctrl.signal.aborted) break
+              const cardId = `tc-${randomUUID().slice(0, 8)}`
+              if (tc.name === HOROSA_SEARCH_TOOL_NAME) {
+                searchCallCount += 1
+                const t0 = Date.now()
+                if (searchCallCount > HOROSA_MAX_SEARCH_CALLS_PER_TURN) {
+                  const limitCard = buildToolEvidenceCard({
+                    id: cardId,
+                    name: tc.name,
+                    source: '玄枢本地目录',
+                    status: 'rejected',
+                    durationMs: 0,
+                    args: tc.args,
+                    errorCode: 'TOOL_LIMIT_EXCEEDED',
+                    blockedReason: `单轮最多检索 ${HOROSA_MAX_SEARCH_CALLS_PER_TURN} 次本地技法目录。`,
+                    recoveryHint: '请直接基于已检索到的技法作答，或开启下一轮继续追问。',
+                  })
+                  toolCards.push(limitCard)
+                  sendEvent('tool', { phase: 'result', card: limitCard })
+                  loopMessages.push({ role: 'tool', toolCallId: tc.id, name: tc.name, content: compactToolResultForModel(limitCard) })
+                  continue
+                }
+                const hits = searchHorosaCatalog(catalog.tools, tc.args?.query || prompt, {
+                  category: tc.args?.category,
+                  limit: tc.args?.limit,
+                })
+                for (const h of hits) {
+                  if (!discoveredExtraNames.includes(h.name)) discoveredExtraNames.push(h.name)
+                }
+                const searchCard = buildToolEvidenceCard({
+                  id: cardId,
+                  name: tc.name,
+                  title: '技法目录检索',
+                  source: '玄枢本地目录',
+                  version: catalog.version,
+                  status: 'done',
+                  durationMs: Date.now() - t0,
+                  args: { query: tc.args?.query || prompt, ...(tc.args?.category ? { category: tc.args.category } : {}) },
+                  resultSummary: hits.length > 0
+                    ? `匹配到 ${hits.length} 项只读技法：${hits.map((h) => h.name).join('、')}`
+                    : '未检索到匹配的只读技法。',
+                  keyPoints: hits.slice(0, 5).map((h) => `${h.name} · ${h.description || h.categoryLabel}`),
+                })
+                toolCards.push(searchCard)
+                sendEvent('tool', { phase: 'result', card: searchCard })
+                loopMessages.push({
+                  role: 'tool',
+                  toolCallId: tc.id,
+                  name: tc.name,
+                  content: JSON.stringify({ ok: true, totalCatalog: catalog.totalCount, matches: hits }),
+                })
+                continue
               }
-            },
-            onDelta: (chunk) => {
-              if (ctrl.signal.aborted) return
-              fullText += chunk
-              sendEvent('delta', { text: chunk })
-            },
-          })
+
+              if (tc.parseError) {
+                const badArgsCard = buildToolEvidenceCard({
+                  id: cardId,
+                  name: tc.name,
+                  source: catalog.version ? `horosa-skill v${catalog.version}` : 'horosa-skill',
+                  version: catalog.version,
+                  status: 'error',
+                  durationMs: 0,
+                  args: {},
+                  errorCode: 'INVALID_ARGS',
+                  errorMessage: '工具参数不是有效 JSON，已跳过调用。',
+                  recoveryHint: '请重新组织问题或稍后重试。',
+                })
+                toolCards.push(badArgsCard)
+                sendEvent('tool', { phase: 'result', card: badArgsCard })
+                loopMessages.push({ role: 'tool', toolCallId: tc.id, name: tc.name, content: compactToolResultForModel(badArgsCard) })
+                continue
+              }
+
+              const policyCheck = evaluateHorosaToolCall({
+                name: tc.name,
+                args: tc.args,
+                catalog: catalog.tools,
+                cangStore,
+                dataDir,
+              })
+              if (!policyCheck.allowed) {
+                const blockedCard = buildToolEvidenceCard({
+                  id: cardId,
+                  name: tc.name,
+                  source: catalog.version ? `horosa-skill v${catalog.version}` : 'horosa-skill',
+                  version: catalog.version,
+                  durationMs: 0,
+                  args: tc.args,
+                  errorCode: policyCheck.errorCode || 'POLICY_BLOCKED',
+                  blockedReason: policyCheck.reason,
+                })
+                toolCards.push(blockedCard)
+                sendEvent('tool', { phase: 'result', card: blockedCard })
+                loopMessages.push({ role: 'tool', toolCallId: tc.id, name: tc.name, content: compactToolResultForModel(blockedCard) })
+                continue
+              }
+
+              if (horosaCallCount >= HOROSA_MAX_TOOL_CALLS_PER_TURN) {
+                const limitCard = buildToolEvidenceCard({
+                  id: cardId,
+                  name: tc.name,
+                  source: catalog.version ? `horosa-skill v${catalog.version}` : 'horosa-skill',
+                  version: catalog.version,
+                  status: 'rejected',
+                  durationMs: 0,
+                  args: tc.args,
+                  errorCode: 'TOOL_LIMIT_EXCEEDED',
+                  blockedReason: `已达单轮最多调用 ${HOROSA_MAX_TOOL_CALLS_PER_TURN} 次底座技法的上限。`,
+                  recoveryHint: '请先总结已有依据，其余问题可在下一轮继续追问。',
+                })
+                toolCards.push(limitCard)
+                sendEvent('tool', { phase: 'result', card: limitCard })
+                loopMessages.push({ role: 'tool', toolCallId: tc.id, name: tc.name, content: compactToolResultForModel(limitCard) })
+                continue
+              }
+
+              horosaCallCount += 1
+              const runningCard = buildToolEvidenceCard({
+                id: cardId,
+                name: tc.name,
+                version: catalog.version,
+                status: 'running',
+                durationMs: 0,
+                args: tc.args,
+                resultSummary: '正在调用玄学底座只读技法…',
+              })
+              sendEvent('tool', { phase: 'start', card: runningCard })
+
+              const t0 = Date.now()
+              const callRes = await callHorosaMcpTool({
+                name: tc.name,
+                args: tc.args,
+                port: horosaPort,
+                dataDir,
+                timeoutMs: horosaToolTimeoutMs,
+              })
+              const durationMs = Date.now() - t0
+              const finalCard = callRes.ok
+                ? buildToolEvidenceCard({
+                    id: cardId,
+                    name: tc.name,
+                    version: callRes.serverVersion || catalog.version,
+                    durationMs,
+                    args: tc.args,
+                    envelope: callRes.envelope,
+                  })
+                : buildToolEvidenceCard({
+                    id: cardId,
+                    name: tc.name,
+                    version: catalog.version,
+                    status: 'error',
+                    durationMs,
+                    args: tc.args,
+                    errorCode: callRes.error === 'TIMEOUT'
+                      ? 'TOOL_TIMEOUT'
+                      : (callRes.error === 'UNAVAILABLE' ? 'HOROSA_OFFLINE' : 'MCP_ERROR'),
+                    errorMessage: callRes.detail || '底座调用失败。',
+                    recoveryHint: callRes.error === 'TIMEOUT'
+                      ? '单次调用超时，请缩小查询范围或稍后重试，本会话不会受影响。'
+                      : '底座当前不可用或返回异常，请前往「设置 → 玄学底座」检查状态后重试。',
+                  })
+              toolCards.push(finalCard)
+              sendEvent('tool', { phase: 'result', card: finalCard })
+              loopMessages.push({ role: 'tool', toolCallId: tc.id, name: tc.name, content: compactToolResultForModel(finalCard, callRes) })
+            }
+
+            if (step === maxSteps - 1 && !ctrl.signal.aborted) {
+              let wrapNeedSep = fullText.length > 0 && !/\s$/.test(fullText)
+              chatRes = await callProviderChat({
+                provider,
+                systemPrompt: effectiveSystemPrompt,
+                messages: loopMessages,
+                stream: true,
+                signal: ctrl.signal,
+                timeoutMs: 120_000,
+                maxTokens: 8192,
+                sessionId,
+                onDelta: (chunk) => {
+                  if (ctrl.signal.aborted) return
+                  const emitChunk = wrapNeedSep && chunk ? `\n\n${chunk}` : chunk
+                  wrapNeedSep = false
+                  fullText += emitChunk
+                  sendEvent('delta', { text: emitChunk })
+                },
+              })
+            }
+          }
+
+          const persistedTools = toolCards.length > 0 ? toolCards : undefined
           if (ctrl.signal.aborted) {
             appendMessage(db, {
               sessionId,
               role: 'assistant',
               content: fullText ? `${fullText}\n\n（已停止生成）` : '（已停止生成）',
+              toolCalls: persistedTools,
               status: 'error',
               contextSnapshot: snapshot,
             })
@@ -503,6 +842,7 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
               sessionId,
               role: 'assistant',
               content: emptyErrMsg,
+              toolCalls: persistedTools,
               status: 'error',
               contextSnapshot: snapshot,
             })
@@ -517,17 +857,20 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
               sessionId,
               role: 'assistant',
               content: fullText,
+              toolCalls: persistedTools,
               contextSnapshot: snapshot,
             })
             sendEvent('done', { messageId: msgId, finishReason: chatRes?.finishReason ?? null })
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
+          const persistedTools = toolCards.length > 0 ? toolCards : undefined
           if (ctrl.signal.aborted) {
             appendMessage(db, {
               sessionId,
               role: 'assistant',
               content: fullText ? `${fullText}\n\n（已停止生成）` : '（已停止生成）',
+              toolCalls: persistedTools,
               status: 'error',
               contextSnapshot: snapshot,
             })
@@ -537,6 +880,7 @@ export function createApiRouter({ db, dataDir, horosaPort, autoStartHorosa = fal
             sessionId,
             role: 'assistant',
             content: fullText ? `${fullText}\n\n（生成中断：${msg}）` : `生成失败：${msg}`,
+            toolCalls: persistedTools,
             status: 'error',
             contextSnapshot: snapshot,
           })

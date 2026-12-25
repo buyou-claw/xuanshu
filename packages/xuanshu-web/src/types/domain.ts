@@ -214,14 +214,48 @@ export interface MountItem {
   summary: string
 }
 
+export interface HorosaToolCategory {
+  key: string
+  label: string
+  count: number
+  readOnlyCount: number
+  blockedCount: number
+  sampleNames: string[]
+}
+
+export interface HorosaToolsInfo {
+  connected: boolean
+  url: string
+  version: string | null
+  targetVersion: string
+  reason?: string | null
+  detail: string
+  totalCount: number
+  readOnlyCount: number
+  blockedCount: number
+  categories: HorosaToolCategory[]
+  pinnedNames: string[]
+  pinnedMax: number
+  maxCallsPerTurn: number
+  timeoutMs: number
+  searchToolName: string
+  strategy: string
+}
+
 export interface ToolCallItem {
   id: string
+  name?: string
   title: string
   source: string
-  status: 'done' | 'running' | 'rejected'
+  version?: string
+  status: 'done' | 'running' | 'rejected' | 'error' | 'gate'
   durationMs: number
   paramsSummary: string
   resultSummary: string
+  errorCode?: string
+  recoveryHint?: string
+  keyPoints?: string[]
+  createdAt?: string
 }
 
 export interface ApprovalCard {
@@ -294,6 +328,8 @@ export interface SessionDraftState {
   mountedIds: string[]
   bestOfEnabled: boolean
   bestOfLanes: number
+  autoTools: boolean
+  autoToolsTouched?: boolean
   scrollTop: number
 }
 

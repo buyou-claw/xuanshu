@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Bell,
   Check,
@@ -19,7 +19,7 @@ import { useAppStore } from '../store/app-store'
 import { useRouter } from '../router'
 import { useTheme, type ThemePreference } from '../theme'
 import { useToast } from '../components/ui/ToastProvider'
-import type { ModelProvider, SettingsTab } from '../types/domain'
+import type { HorosaToolsInfo, ModelProvider, SettingsTab } from '../types/domain'
 import {
   Badge,
   Banner,
@@ -55,6 +55,115 @@ const PROTOCOL_DEFAULTS: Record<ModelProvider['protocol'], { baseUrl: string; mo
   'OpenAI 兼容': { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1' },
   'Anthropic 原生': { baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-4-20250514' },
   '本地服务': { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:14b' },
+}
+
+function HorosaToolsSummaryCard({
+  verdict,
+  refreshToken,
+}: {
+  verdict?: string
+  refreshToken: string
+}) {
+  const [info, setInfo] = useState<HorosaToolsInfo | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const load = async () => {
+    setLoading(true)
+    setErr(null)
+    try {
+      const res = await api.getHorosaTools()
+      setInfo(res)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    load()
+  }, [verdict, refreshToken])
+
+  return (
+    <Card className="p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[15px] font-semibold">可用技法动态发现</span>
+            {info?.connected ? (
+              <Badge tone="success">
+                已发现 {info.totalCount} 项 · 只读放行 {info.readOnlyCount} 项
+              </Badge>
+            ) : (
+              <Badge tone="warning">{loading ? '正在拉取…' : '底座未连接'}</Badge>
+            )}
+            {info?.version && <Badge tone="baseplate">v{info.version.replace(/^v/i, '')}</Badge>}
+            {info && info.blockedCount > 0 && (
+              <Badge tone="neutral">已拦截 {info.blockedCount} 项写/管理类</Badge>
+            )}
+          </div>
+          <p className="text-[12.5px] text-[var(--xs-text-secondary)]">
+            实时通过本地 MCP <code className="font-mono text-[11.5px]">tools/list</code> 发现，不写死技法总数。
+            采用「<strong>少数常驻 + 全量按需调用</strong>」：默认仅挂载最多 {info?.pinnedMax ?? 4} 项常驻只读技法与目录检索工具，其余技法在问事时按问题与检索结果动态加载（单轮上限 {info?.maxCallsPerTurn ?? 4} 次，单次超时 {Math.round((info?.timeoutMs ?? 20_000) / 1000)}s）。
+          </p>
+        </div>
+        <Button variant="outline" size="sm" disabled={loading} onClick={load}>
+          <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
+          刷新技法清单
+        </Button>
+      </div>
+
+      {err && (
+        <Banner tone="danger" title="拉取技法清单失败">
+          {err}
+        </Banner>
+      )}
+
+      {!err && info && !info.connected && (
+        <Banner tone="warning" title="底座尚未启动，已安全降级">
+          {info.detail} 启动底座后点击「刷新技法清单」即可查看实时技法分类摘要；未启动时问事与界面均不受影响，也不会编造排盘结果。
+        </Banner>
+      )}
+
+      {info && info.connected && info.categories.length > 0 && (
+        <div className="space-y-3 pt-2 border-t border-[var(--xs-border)]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {info.categories.map((cat) => (
+              <div key={cat.key} className="rounded-[10px] border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] p-3 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-medium text-[var(--xs-text-primary)] truncate">{cat.label}</span>
+                  <span className="tabular-nums text-[12px] text-[var(--xs-text-secondary)] shrink-0">{cat.count} 项</span>
+                </div>
+                <div className="text-[11.5px] text-[var(--xs-text-tertiary)]">
+                  只读放行 {cat.readOnlyCount} 项{cat.blockedCount > 0 ? ` · 拦截 ${cat.blockedCount} 项` : ''}
+                </div>
+                {cat.sampleNames.length > 0 && (
+                  <div className="font-mono text-[10.5px] text-[var(--xs-text-muted)] truncate">
+                    {cat.sampleNames.join(', ')}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {info.pinnedNames.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--xs-text-secondary)]">
+              <span className="text-[var(--xs-text-tertiary)]">常驻只读技法：</span>
+              {info.pinnedNames.map((name) => (
+                <Badge key={name} tone="brand">
+                  <span className="font-mono text-[11px]">{name}</span>
+                </Badge>
+              ))}
+              <Badge tone="neutral">
+                <span className="font-mono text-[11px]">{info.searchToolName}</span>
+              </Badge>
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  )
 }
 
 function ProviderCard({
@@ -695,6 +804,10 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                   排盘与交互口径对齐星阙最新桌面规范（v3.17.0），玄枢独立实现，不依赖其他桌面工具。
                 </Banner>
               </Card>
+              <HorosaToolsSummaryCard
+                verdict={horosaStatus?.verdict}
+                refreshToken={`${horosaStatus?.verdict ?? ''}:${horosaStatus?.detail ?? ''}:${horosaStatus?.installed?.version ?? ''}`}
+              />
             </>
           )}
 

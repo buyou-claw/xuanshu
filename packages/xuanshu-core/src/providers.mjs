@@ -311,6 +311,127 @@ function buildHeaders(provider, sessionId) {
   }
 }
 
+function safeParseToolArgs(rawArgs) {
+  if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
+    return { args: rawArgs, rawArgs: JSON.stringify(rawArgs) }
+  }
+  const text = typeof rawArgs === 'string' ? rawArgs.trim() : ''
+  if (!text) return { args: {}, rawArgs: '{}' }
+  try {
+    const parsed = JSON.parse(text)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return { args: parsed, rawArgs: text }
+    }
+    return { args: { value: parsed }, rawArgs: text }
+  } catch {
+    return { args: {}, rawArgs: text, parseError: '工具参数不是有效 JSON' }
+  }
+}
+
+function normalizeToolsForOpenAi(tools) {
+  if (!Array.isArray(tools) || tools.length === 0) return []
+  return tools.map((t) => {
+    if (t?.type === 'function' && t?.function?.name) return t
+    return {
+      type: 'function',
+      function: {
+        name: t.name,
+        description: t.description || '',
+        parameters: t.inputSchema || t.parameters || { type: 'object', properties: {} },
+      },
+    }
+  })
+}
+
+function normalizeToolsForAnthropic(tools) {
+  if (!Array.isArray(tools) || tools.length === 0) return []
+  return tools.map((t) => {
+    const fn = t?.type === 'function' ? t.function : t
+    return {
+      name: fn.name,
+      description: fn.description || '',
+      input_schema: fn.inputSchema || fn.parameters || fn.input_schema || { type: 'object', properties: {} },
+    }
+  })
+}
+
+function formatMessagesForOpenAi(messages) {
+  return messages.map((m) => {
+    if (m.role === 'tool') {
+      return {
+        role: 'tool',
+        tool_call_id: m.toolCallId || m.tool_call_id || '',
+        ...(m.name ? { name: m.name } : {}),
+        content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? ''),
+      }
+    }
+    if (m.role === 'assistant' && Array.isArray(m.toolCalls) && m.toolCalls.length > 0) {
+      return {
+        role: 'assistant',
+        content: m.content || null,
+        tool_calls: m.toolCalls.map((tc) => ({
+          id: tc.id,
+          type: 'function',
+          function: {
+            name: tc.name,
+            arguments: typeof tc.rawArgs === 'string' ? tc.rawArgs : JSON.stringify(tc.args ?? {}),
+          },
+        })),
+      }
+    }
+    return m
+  })
+}
+
+function formatMessagesForAnthropic(messages) {
+  const out = []
+  for (const m of messages) {
+    if (m.role === 'system') continue
+    if (m.role === 'tool') {
+      const block = {
+        type: 'tool_result',
+        tool_use_id: m.toolCallId || m.tool_call_id || '',
+        content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? ''),
+      }
+      const prev = out[out.length - 1]
+      if (prev && prev.role === 'user' && Array.isArray(prev.content) && prev.content.some((b) => b?.type === 'tool_result')) {
+        prev.content.push(block)
+      } else {
+        out.push({ role: 'user', content: [block] })
+      }
+      continue
+    }
+    if (m.role === 'assistant' && Array.isArray(m.toolCalls) && m.toolCalls.length > 0) {
+      const blocks = []
+      if (m.content) blocks.push({ type: 'text', text: m.content })
+      for (const tc of m.toolCalls) {
+        blocks.push({
+          type: 'tool_use',
+          id: tc.id,
+          name: tc.name,
+          input: tc.args && typeof tc.args === 'object' ? tc.args : safeParseToolArgs(tc.rawArgs).args,
+        })
+      }
+      out.push({ role: 'assistant', content: blocks })
+      continue
+    }
+    out.push({ role: m.role, content: m.content })
+  }
+  return out
+}
+
+function normalizeAnthropicToolChoice(toolChoice) {
+  if (toolChoice === undefined) return { type: 'auto' }
+  if (toolChoice === null) return undefined
+  if (typeof toolChoice === 'string') {
+    if (toolChoice === 'auto') return { type: 'auto' }
+    if (toolChoice === 'none') return { type: 'none' }
+    if (toolChoice === 'required') return { type: 'any' }
+    return { type: 'tool', name: toolChoice }
+  }
+  return toolChoice
+}
+
 /**
  * 统一非流式/流式聊天请求（兼容 OpenAI 协议、本地 Ollama 与 Anthropic 原生）。
  */
@@ -326,6 +447,8 @@ export async function callProviderChat({
   jsonMode = false,
   maxTokens = 8192,
   sessionId,
+  tools,
+  toolChoice,
 }) {
   if (!provider) throw new Error('尚未配置可用的 AI 模型')
   const controller = new AbortController()
@@ -339,23 +462,33 @@ export async function callProviderChat({
   try {
     const url = endpointForChat(provider)
     const isAnthropic = provider.protocol === 'Anthropic 原生'
+    const hasTools = Array.isArray(tools) && tools.length > 0
+    const openAiTools = hasTools && !isAnthropic ? normalizeToolsForOpenAi(tools) : []
+    const anthropicTools = hasTools && isAnthropic ? normalizeToolsForAnthropic(tools) : []
+    const anthropicChoice = hasTools && isAnthropic ? normalizeAnthropicToolChoice(toolChoice) : undefined
     const body = isAnthropic
       ? {
           model: provider.model,
           max_tokens: maxTokens,
           ...(systemPrompt ? { system: systemPrompt } : {}),
-          messages: messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role, content: m.content })),
+          messages: formatMessagesForAnthropic(messages),
           stream,
+          ...(anthropicTools.length > 0 ? { tools: anthropicTools } : {}),
+          ...(anthropicChoice !== undefined ? { tool_choice: anthropicChoice } : {}),
         }
       : {
           model: provider.model,
           messages: [
             ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
-            ...messages,
+            ...formatMessagesForOpenAi(messages),
           ],
           stream,
           max_tokens: maxTokens,
           ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+          ...(openAiTools.length > 0 ? { tools: openAiTools } : {}),
+          ...(openAiTools.length > 0 && toolChoice !== null
+            ? { tool_choice: toolChoice !== undefined ? toolChoice : 'auto' }
+            : {}),
         }
 
     const res = await fetch(url, {
@@ -374,18 +507,31 @@ export async function callProviderChat({
     if (!stream || !ct.includes('text/event-stream')) {
       const data = await res.json()
       const text = isAnthropic
-        ? (data?.content || []).map((b) => b?.text || '').join('')
+        ? (data?.content || []).filter((b) => b?.type !== 'tool_use').map((b) => b?.text || '').join('')
         : (data?.choices?.[0]?.message?.content ?? '')
       const reasoningText = isAnthropic
         ? (data?.content || []).map((b) => b?.thinking || '').join('')
         : (data?.choices?.[0]?.message?.reasoning_content ?? data?.choices?.[0]?.message?.reasoning ?? '')
+      const toolCalls = isAnthropic
+        ? (data?.content || [])
+            .filter((b) => b?.type === 'tool_use' && b?.name)
+            .map((b, idx) => {
+              const parsed = safeParseToolArgs(b.input ?? {})
+              return { id: b.id || `toolu_${idx}`, name: b.name, ...parsed }
+            })
+        : (data?.choices?.[0]?.message?.tool_calls || [])
+            .filter((tc) => tc?.function?.name)
+            .map((tc, idx) => {
+              const parsed = safeParseToolArgs(tc.function.arguments ?? '{}')
+              return { id: tc.id || `call_${idx}`, name: tc.function.name, ...parsed }
+            })
       const rawFinishReason = isAnthropic
         ? (data?.stop_reason ?? null)
         : (data?.choices?.[0]?.finish_reason ?? null)
       const finishReason = rawFinishReason === 'max_tokens' ? 'length' : rawFinishReason
       if (onReasoning && reasoningText) onReasoning(reasoningText)
       if (onDelta && text) onDelta(text)
-      return { text, reasoningText, finishReason, raw: data }
+      return { text, reasoningText, toolCalls, finishReason, raw: data }
     }
 
     const reader = res.body.getReader()
@@ -394,6 +540,8 @@ export async function callProviderChat({
     let full = ''
     let reasoningText = ''
     let finishReason = null
+    const openAiToolAcc = new Map()
+    const anthropicToolAcc = new Map()
 
     const consumeLine = (line) => {
       if (!line.startsWith('data:')) return
@@ -411,6 +559,22 @@ export async function callProviderChat({
           : (parsed.error?.message || JSON.stringify(parsed.error))
         throw new Error(errMsg)
       }
+      if (isAnthropic && parsed?.type === 'content_block_start' && parsed?.content_block?.type === 'tool_use') {
+        const idx = parsed.index ?? anthropicToolAcc.size
+        const initialInput = parsed.content_block.input
+        anthropicToolAcc.set(idx, {
+          id: parsed.content_block.id || `toolu_${idx}`,
+          name: parsed.content_block.name || '',
+          initialInput: initialInput && typeof initialInput === 'object' ? initialInput : null,
+          partialJson: '',
+        })
+      }
+      if (isAnthropic && parsed?.type === 'content_block_delta' && parsed?.delta?.type === 'input_json_delta') {
+        const entry = anthropicToolAcc.get(parsed.index ?? 0)
+        if (entry && typeof parsed.delta.partial_json === 'string') {
+          entry.partialJson += parsed.delta.partial_json
+        }
+      }
       const reasoningDelta = isAnthropic
         ? (parsed?.delta?.thinking ?? '')
         : (parsed?.choices?.[0]?.delta?.reasoning_content ?? parsed?.choices?.[0]?.delta?.reasoning ?? '')
@@ -424,6 +588,21 @@ export async function callProviderChat({
       if (delta) {
         full += delta
         if (onDelta) onDelta(delta)
+      }
+      if (!isAnthropic) {
+        const deltaCalls = parsed?.choices?.[0]?.delta?.tool_calls
+        if (Array.isArray(deltaCalls)) {
+          for (const dc of deltaCalls) {
+            const idx = dc?.index ?? 0
+            if (!openAiToolAcc.has(idx)) {
+              openAiToolAcc.set(idx, { id: '', name: '', arguments: '' })
+            }
+            const entry = openAiToolAcc.get(idx)
+            if (dc.id) entry.id += dc.id
+            if (dc.function?.name) entry.name += dc.function.name
+            if (typeof dc.function?.arguments === 'string') entry.arguments += dc.function.arguments
+          }
+        }
       }
       const fr = isAnthropic
         ? (parsed?.delta?.stop_reason ?? parsed?.stop_reason)
@@ -449,7 +628,20 @@ export async function callProviderChat({
       }
     }
 
-    return { text: full, reasoningText, finishReason }
+    const toolCalls = isAnthropic
+      ? [...anthropicToolAcc.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .filter(([, entry]) => entry.name)
+          .map(([idx, entry]) => {
+            const source = entry.partialJson.trim() ? entry.partialJson : (entry.initialInput ?? {})
+            return { id: entry.id || `toolu_${idx}`, name: entry.name, ...safeParseToolArgs(source) }
+          })
+      : [...openAiToolAcc.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .filter(([, entry]) => entry.name)
+          .map(([idx, entry]) => ({ id: entry.id || `call_${idx}`, name: entry.name, ...safeParseToolArgs(entry.arguments) }))
+
+    return { text: full, reasoningText, toolCalls, finishReason }
   } finally {
     clearTimeout(timer)
     if (signal) signal.removeEventListener('abort', onOuterAbort)
