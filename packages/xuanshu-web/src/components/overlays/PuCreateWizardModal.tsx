@@ -1,16 +1,16 @@
 import { useRef, useState } from 'react'
 import { Check, Mic, Paperclip, Sparkles } from 'lucide-react'
 import { api } from '../../lib/api'
-import { usePrototype } from '../../store/prototype-store'
+import { useAppStore } from '../../store/app-store'
 import { useToast } from '../ui/ToastProvider'
-import type { PuLevel } from '../../types/prototype'
+import type { PuLevel } from '../../types/domain'
 import { Badge, Banner, Button, Input, Modal, Textarea } from '../ui/primitives'
 
 /**
  * T05: AI 辅助创建新谱分步向导（文字/文本附件输入 → AI 结构化预览 → 人确认后落盘）。
  */
 export function PuCreateWizardModal() {
-  const { savePu, overlays, setOverlays } = usePrototype()
+  const { savePu, overlays, setOverlays } = useAppStore()
   const { pushToast } = useToast()
   const fileRef = useRef<HTMLInputElement>(null)
   const previewAbortRef = useRef<AbortController | null>(null)

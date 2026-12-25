@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Check, MapPin, Minus, Plus, Search } from 'lucide-react'
 import { api } from '../../lib/api'
 import { FALLBACK_CITIES } from '../../data/cities'
-import { usePrototype } from '../../store/prototype-store'
+import { useAppStore } from '../../store/app-store'
 import { useToast } from '../ui/ToastProvider'
 import { Banner, Button, Input, Modal, cn } from '../ui/primitives'
 
@@ -22,7 +22,7 @@ const RELATION_OPTIONS = ['本人', '伴侣', '家人', '朋友', '同事', '其
  * SLOT(T03): 冷启动 / 新增 / 编辑八字录入向导（支持多人命盘档案、城市检索 / 手动经纬度 / 4 分钟微调 / 上游澄清闸）。
  */
 export function BaziWizardModal() {
-  const { bazi, setBaziEstablished, skipColdStart, overlays, setOverlays } = usePrototype()
+  const { bazi, setBaziEstablished, skipColdStart, overlays, setOverlays } = useAppStore()
   const { pushToast } = useToast()
 
   const isAddMode = Boolean(overlays.baziWizardIsNew)

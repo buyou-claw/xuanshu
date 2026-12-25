@@ -1,12 +1,14 @@
 {
   "name": "@xuanshu/desktop",
-  "version": "2.0.0-alpha.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
+  "main": "./src/electron-entry.mjs",
   "exports": {
     ".": "./src/index.mjs"
   },
   "scripts": {
-    "test": "node ../../node_modules/vitest/vitest.mjs run --config ../../vitest.v2.config.mjs"
+    "test": "node ../../node_modules/vitest/vitest.mjs run --config ../../vitest.v2.config.mjs",
+    "start": "electron ./src/electron-entry.mjs"
   }
 }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   Archive,
   Bookmark,
@@ -15,6 +15,7 @@ import {
 import { BrandMark } from '../BrandMark'
 import { useRouter } from '../../router'
 import { useTheme } from '../../theme'
+import { getTopLevelRoute, useToast } from '../ui/ToastProvider'
 import { cn } from '../ui/primitives'
 
 export interface HealthState {
@@ -47,7 +48,12 @@ export function AppShell({
 }) {
   const { pathname, navigate } = useRouter()
   const { resolved, toggleTheme } = useTheme()
+  const { syncRoute } = useToast()
   const [workshopOpen, setWorkshopOpen] = useState(true)
+
+  useEffect(() => {
+    syncRoute(getTopLevelRoute(pathname))
+  }, [pathname, syncRoute])
 
   const inWorkshop = pathname.startsWith('/workshop')
   const inSettings = pathname.startsWith('/settings')
@@ -55,7 +61,7 @@ export function AppShell({
   return (
     <div className="flex h-full w-full overflow-hidden bg-[var(--xs-bg-app)] text-[var(--xs-text-primary)]">
       {/* 4+1 克制侧栏 */}
-      <aside className="flex w-[212px] lg:w-[228px] shrink-0 flex-col border-r border-[var(--xs-border)] bg-[var(--xs-bg-sidebar)] select-none">
+      <aside className="flex w-[196px] xl:w-[220px] shrink-0 flex-col border-r border-[var(--xs-border)] bg-[var(--xs-bg-sidebar)] select-none">
         {/* 品牌 */}
         <div className="flex items-center justify-between px-4 pt-4 pb-3">
           <button
@@ -88,7 +94,7 @@ export function AppShell({
               <Search className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">跳转或搜索…</span>
             </span>
-            <kbd className="rounded border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] px-1 text-[10px] leading-[1.5]">
+            <kbd className="shrink-0 rounded border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] px-1 text-[10px] leading-[1.5]">
               Ctrl K
             </kbd>
           </button>
@@ -127,7 +133,7 @@ export function AppShell({
                   </span>
                 )}
                 {item.id === 'cang' && (
-                  <span className="text-[10.5px] text-[var(--xs-text-muted)]">仅本地</span>
+                  <span className="shrink-0 text-[10.5px] text-[var(--xs-text-muted)]">仅本地</span>
                 )}
               </button>
             )
@@ -137,8 +143,9 @@ export function AppShell({
           <div className="pt-4 mt-4 border-t border-[var(--xs-border)]">
             <button
               type="button"
+              aria-expanded={workshopOpen}
               onClick={() => setWorkshopOpen((prev) => !prev)}
-              className="flex w-full items-center justify-between px-2.5 py-1 text-[11.5px] font-medium text-[var(--xs-text-tertiary)] hover:text-[var(--xs-text-secondary)] cursor-pointer"
+              className="flex w-full items-center justify-between rounded-md px-2.5 py-1 text-[11.5px] font-medium text-[var(--xs-text-tertiary)] hover:text-[var(--xs-text-secondary)] cursor-pointer"
             >
               <span>工坊</span>
               {workshopOpen ? (
@@ -171,7 +178,7 @@ export function AppShell({
           </div>
         </nav>
 
-        {/* 底部固定区：原型切换（如有）+ 设置 + 双模 + 服务状态 */}
+        {/* 底部固定区：底部扩展（如有）+ 设置 + 双模 + 服务状态 */}
         <div className="border-t border-[var(--xs-border)] p-2.5 space-y-1.5">
           {sidebarFooterExtra}
           <button

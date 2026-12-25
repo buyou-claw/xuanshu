@@ -13,12 +13,14 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react'
-import { usePrototype } from '../store/prototype-store'
+import { api } from '../lib/api'
+import { useAppStore } from '../store/app-store'
 import { formatLocalTime } from '../lib/format'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
-import type { ArchiveTab } from '../types/prototype'
+import type { ArchiveTab } from '../types/domain'
 import { MingpanBoard } from '../components/MingpanBoard'
+import { SynastryPanel } from '../components/SynastryPanel'
 import {
   Badge,
   Banner,
@@ -47,6 +49,7 @@ export function ArchivePage() {
     mode,
     bazi,
     baziProfiles,
+    activeBaziProfileId,
     recastBazi,
     switchBaziProfile,
     deleteBaziProfile,
@@ -61,7 +64,8 @@ export function ArchivePage() {
     restoreShiji,
     setOverlays,
     createSessionFromPrompt,
-  } = usePrototype()
+    registerCreatedSession,
+  } = useAppStore()
   const { pushToast } = useToast()
 
   const activeTab = tabFromPath(pathname)
@@ -94,8 +98,8 @@ export function ArchivePage() {
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-[960px] px-6 py-8 lg:px-10 space-y-6">
-        <header className="flex flex-wrap items-end justify-between gap-4">
-          <div>
+        <header className="flex flex-wrap lg:flex-nowrap items-end justify-between gap-4">
+          <div className="min-w-0 flex-1">
             <h1 className="font-serif-xs text-[28px] font-semibold leading-tight text-[var(--xs-text-primary)]">
               档案
             </h1>
@@ -104,6 +108,7 @@ export function ArchivePage() {
             </p>
           </div>
           <SegmentedTabs<ArchiveTab>
+            className="shrink-0"
             value={activeTab}
             onChange={(next) => navigate(`/archive/${next}`)}
             items={[
@@ -265,15 +270,23 @@ export function ArchivePage() {
             {/* 恒在场的底座与底稿提示 */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Card
-                className="p-4 flex items-center justify-between gap-3 bg-[var(--xs-baseplate-bg)]/45 border-[var(--xs-baseplate-border)] cursor-pointer"
+                role="button"
+                tabIndex={0}
+                className="p-4 flex items-center justify-between gap-3 bg-[var(--xs-baseplate-bg)]/45 border-[var(--xs-baseplate-border)] cursor-pointer hover:shadow-[var(--xs-shadow-sm)] transition-all"
                 onClick={() => navigate('/archive/mingpan')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    navigate('/archive/mingpan')
+                  }
+                }}
               >
-                <div>
-                  <div className="flex items-center gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold text-[14px]">八字底座</span>
-                    <Badge tone="baseplate"><Lock className="h-3 w-3" />默认在场 · 不可删</Badge>
+                    <Badge tone="baseplate" className="shrink-0"><Lock className="h-3 w-3" />默认在场 · 不可删</Badge>
                   </div>
-                  <div className="mt-1 text-[12.5px] text-[var(--xs-text-secondary)]">
+                  <div className="mt-1 text-[12.5px] text-[var(--xs-text-secondary)] break-words">
                     {bazi.established ? `${bazi.dayMaster} · ${bazi.pattern}` : '尚未立盘，点击查看或录入'}
                   </div>
                 </div>
@@ -281,13 +294,21 @@ export function ArchivePage() {
               </Card>
 
               <Card
-                className="p-4 flex items-center justify-between gap-3 bg-[var(--xs-digao-bg)]/50 border-[var(--xs-digao-border)] cursor-pointer"
+                role="button"
+                tabIndex={0}
+                className="p-4 flex items-center justify-between gap-3 bg-[var(--xs-digao-bg)]/50 border-[var(--xs-digao-border)] cursor-pointer hover:shadow-[var(--xs-shadow-sm)] transition-all"
                 onClick={() => navigate('/archive/digao')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    navigate('/archive/digao')
+                  }
+                }}
               >
-                <div>
-                  <div className="flex items-center gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold text-[14px]">底稿</span>
-                    <Badge tone="digao"><Lock className="h-3 w-3" />默认在场 · 纯派生</Badge>
+                    <Badge tone="digao" className="shrink-0"><Lock className="h-3 w-3" />默认在场 · 纯派生</Badge>
                   </div>
                   <div className="mt-1 text-[12.5px] text-[var(--xs-text-secondary)]">最近更新：{digaoUpdatedAt}</div>
                 </div>
@@ -313,12 +334,20 @@ export function ArchivePage() {
                       {basePus.map((pu) => (
                         <Card
                           key={pu.slug}
+                          role="button"
+                          tabIndex={0}
                           className="p-4 hover:border-[var(--xs-brand-border)] hover:shadow-[var(--xs-shadow-sm)] transition-all cursor-pointer space-y-2"
                           onClick={() => setOverlays((p) => ({ ...p, puEditSlug: pu.slug }))}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              setOverlays((p) => ({ ...p, puEditSlug: pu.slug }))
+                            }
+                          }}
                         >
                           <div className="flex items-start justify-between gap-2">
-                            <h3 className="text-[15px] font-semibold text-[var(--xs-text-primary)]">{pu.title}</h3>
-                            <Badge tone="brand">基础</Badge>
+                            <h3 className="min-w-0 text-[15px] font-semibold text-[var(--xs-text-primary)] break-words">{pu.title}</h3>
+                            <Badge tone="brand" className="shrink-0">基础</Badge>
                           </div>
                           <p className="text-[13px] leading-relaxed text-[var(--xs-text-secondary)] line-clamp-2">
                             {pu.summary}
@@ -342,12 +371,20 @@ export function ArchivePage() {
                       {optPus.map((pu) => (
                         <Card
                           key={pu.slug}
+                          role="button"
+                          tabIndex={0}
                           className="p-4 hover:border-[var(--xs-border-strong)] hover:shadow-[var(--xs-shadow-sm)] transition-all cursor-pointer space-y-2"
                           onClick={() => setOverlays((p) => ({ ...p, puEditSlug: pu.slug }))}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              setOverlays((p) => ({ ...p, puEditSlug: pu.slug }))
+                            }
+                          }}
                         >
                           <div className="flex items-start justify-between gap-2">
-                            <h3 className="text-[15px] font-semibold text-[var(--xs-text-primary)]">{pu.title}</h3>
-                            <Badge tone="neutral">可选</Badge>
+                            <h3 className="min-w-0 text-[15px] font-semibold text-[var(--xs-text-primary)] break-words">{pu.title}</h3>
+                            <Badge tone="neutral" className="shrink-0">可选</Badge>
                           </div>
                           <p className="text-[13px] leading-relaxed text-[var(--xs-text-secondary)] line-clamp-2">
                             {pu.summary}
@@ -399,13 +436,13 @@ export function ArchivePage() {
                   <Card key={entry.id} className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                     <div className="space-y-1.5 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="font-mono text-[14.5px] font-semibold text-[var(--xs-text-primary)]">
+                        <h3 className="font-mono text-[14.5px] font-semibold text-[var(--xs-text-primary)] break-words">
                           {entry.projectName}
                         </h3>
                         {entry.frozen && <Badge tone="warning">已冻结</Badge>}
                         {entry.deleted && <Badge tone="neutral">已删除 · 不再自动重生</Badge>}
                       </div>
-                      <p className="text-[13.5px] leading-relaxed text-[var(--xs-text-secondary)]">
+                      <p className="text-[13.5px] leading-relaxed text-[var(--xs-text-secondary)] break-words">
                         {entry.summary}
                       </p>
                       <div className="text-[12px] text-[var(--xs-text-tertiary)] tabular-nums">
@@ -524,6 +561,41 @@ export function ArchivePage() {
                 <Banner tone="readonly" title="双时口径说明">
                   出生地点：{bazi.city}（{Math.abs(bazi.longitude)}°{bazi.longitude >= 0 ? 'E' : 'W'}, {Math.abs(bazi.latitude)}°{bazi.latitude >= 0 ? 'N' : 'S'}），时区 {bazi.timezone}，计算口径：{bazi.timeAlg}。录入层不做手动换算，以玄学底座返回的真太阳时为准。
                 </Banner>
+                <SynastryPanel
+                  profiles={baziProfiles}
+                  onAddProfile={openAddBirthWizard}
+                  onFixProfile={async (profileId) => {
+                    if (profileId === activeBaziProfileId) {
+                      openEditBirthWizard()
+                      return
+                    }
+                    try {
+                      await switchBaziProfile(profileId)
+                      openEditBirthWizard()
+                    } catch (err) {
+                      pushToast({
+                        tone: 'warning',
+                        title: '未找到可编辑的档案快照',
+                        description: err instanceof Error ? err.message : '请重新补录该命盘信息。',
+                      })
+                      openAddBirthWizard()
+                    }
+                  }}
+                  onStartConsult={async (profileIds) => {
+                    const defaultPus = pus.filter((p) => p.level === 'base').map((p) => p.slug)
+                    const res = await api.createSynastryConsult({
+                      profileIds,
+                      useHorosa: true,
+                      checkedPus: defaultPus,
+                    })
+                    if (!res.ok) {
+                      throw new Error(res.message)
+                    }
+                    registerCreatedSession(res.session)
+                    pushToast({ tone: 'success', title: '已基于合盘创建新问事', description: '对照快照已独立置于「本次依据」胶囊中。' })
+                    navigate(`/consult/${res.session.id}`)
+                  }}
+                />
               </>
             )}
           </div>

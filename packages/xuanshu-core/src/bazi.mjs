@@ -9,7 +9,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { writeFileAtomic } from './atomic.mjs'
 import {
   callHorosaMcpTool,
@@ -20,7 +20,7 @@ import {
 
 export const BAZI_SNAPSHOT_SCHEMA = 'xuanshu/bazi-snapshot@1'
 export const BAZI_PROFILES_SCHEMA = 'xuanshu/bazi-profiles@1'
-const PROFILE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/i
+export const PROFILE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/i
 export const TIME_ALG_LABELS = {
   0: '真太阳时（经度 + 均时差校正）',
   1: '钟表时（直接时间，不做校正）',
@@ -63,7 +63,94 @@ function baziProfileFile(dataDir, profileId) {
   if (!PROFILE_ID_RE.test(id)) {
     throw new Error('无效的命盘档案标识')
   }
-  return join(baziProfilesDir(dataDir), `${id}.json`)
+  const baseDir = resolve(baziProfilesDir(dataDir))
+  const target = resolve(baseDir, `${id}.json`)
+  if (!target.startsWith(`${baseDir}${sep}`)) {
+    throw new Error('无效的命盘档案标识')
+  }
+  return target
+}
+
+/**
+ * 只读读取命盘索引元数据（不触发迁移写入）。
+ */
+export function readBaziProfilesMeta(dataDir) {
+  const index = readProfilesIndex(dataDir, { migrate: false })
+  if (index.profiles.length > 0) return index
+  const legacyFile = baziSnapshotFile(dataDir)
+  if (!existsSync(legacyFile)) return index
+  try {
+    const snap = JSON.parse(readFileSync(legacyFile, 'utf8'))
+    if (snap?.schema === BAZI_SNAPSHOT_SCHEMA && snap?.birth) {
+      const id = 'self'
+      const label = String(snap.profile?.label || '本人').trim() || '本人'
+      const relation = String(snap.profile?.relation || '本人').trim() || '本人'
+      return {
+        schema: BAZI_PROFILES_SCHEMA,
+        activeId: id,
+        profiles: [{ id, label, relation, updatedAt: snap.generatedAt || '' }],
+      }
+    }
+  } catch { /* ignore broken legacy snapshot */ }
+  return index
+}
+
+/**
+ * 只读读取单份命盘档案完整快照（校验 PROFILE_ID_RE 与路径边界，绝不改写 snapshot.json / activeId / manifest.md）。
+ */
+export function readBaziProfile(dataDir, profileId) {
+  const id = String(profileId || '').trim()
+  const file = baziProfileFile(dataDir, id)
+  const index = readProfilesIndex(dataDir, { migrate: false })
+  const meta = index.profiles.find((p) => p.id === id) || null
+
+  if (existsSync(file)) {
+    try {
+      const data = JSON.parse(readFileSync(file, 'utf8'))
+      if (data?.schema !== BAZI_SNAPSHOT_SCHEMA || !data?.birth) {
+        return { state: 'error', snapshot: null, reason: '命盘档案格式不符合当前版本' }
+      }
+      const synced = {
+        ...data,
+        profile: {
+          id,
+          label: meta?.label || data.profile?.label || (id === 'self' ? '本人' : id),
+          relation: meta?.relation || data.profile?.relation || (id === 'self' ? '本人' : '家人'),
+        },
+      }
+      return { state: 'ready', snapshot: synced, reason: null }
+    } catch (error) {
+      return {
+        state: 'error',
+        snapshot: null,
+        reason: `读取命盘档案失败：${error instanceof Error ? error.message : String(error)}`,
+      }
+    }
+  }
+
+  // 兼容尚未迁移为 profiles/self.json 的旧 snapshot.json（仅只读回落，不写入）
+  if (id === 'self' && !existsSync(baziProfilesIndexFile(dataDir))) {
+    const legacy = readBaziSnapshot(dataDir)
+    if (legacy.state === 'ready' && legacy.snapshot) {
+      return {
+        state: 'ready',
+        snapshot: {
+          ...legacy.snapshot,
+          profile: {
+            id: 'self',
+            label: legacy.snapshot.profile?.label || '本人',
+            relation: legacy.snapshot.profile?.relation || '本人',
+          },
+        },
+        reason: null,
+      }
+    }
+    if (legacy.state === 'error') {
+      return legacy
+    }
+  }
+
+  return { state: 'empty', snapshot: null, reason: '档案不存在或已被删除' }
 }
 
 function loadProfileSnapshot(dataDir, profileId) {

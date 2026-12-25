@@ -46,6 +46,8 @@ export function createDesktopSupervisor({
   timers = { setTimeout, clearTimeout },
   restart = {},
   stopTimeoutMs = DEFAULT_STOP_TIMEOUT_MS,
+  killTree,
+  platform = process.platform,
   onState = () => {},
   logger = console,
 } = {}) {
@@ -156,7 +158,8 @@ export function createDesktopSupervisor({
 
     currentChild = child
     exitHandled = false
-    emit({ phase: 'starting', childPid: child.pid, url: undefined, nextRetryMs: undefined, detail: undefined })
+    const nextAttempt = (state.phase === 'failed' || state.phase === 'stopped') ? 0 : state.attempt
+    emit({ phase: 'starting', attempt: nextAttempt, childPid: child.pid, url: undefined, nextRetryMs: undefined, detail: undefined })
 
     child.stdout?.on('data', (chunk) => {
       for (const line of scanner.push(chunk)) {
@@ -197,6 +200,19 @@ export function createDesktopSupervisor({
     })
   }
 
+  function invokeKillTree(child) {
+    if (typeof child.exitCode === 'number' || typeof child.pid !== 'number') return false
+    if (typeof killTree === 'function') {
+      killTree(child.pid)
+      return true
+    }
+    if (platform === 'win32' && child.stdout && 'readable' in child.stdout) {
+      spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true })
+      return true
+    }
+    return false
+  }
+
   function stop() {
     if (stopDeferred) return stopDeferred.promise
     stopping = true
@@ -213,15 +229,14 @@ export function createDesktopSupervisor({
       if (currentChild !== child) return
       escalated = true
       try {
-        if (process.platform === 'win32' && child.pid && typeof child.exitCode === 'number') {
-          // Real exited check handled elsewhere; kill tree when spawned on Windows
-        }
-        if (process.platform === 'win32' && child.pid && child.stdout && 'readable' in child.stdout) {
-          spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true })
-        }
+        invokeKillTree(child)
         child.kill('SIGKILL')
       } catch { /* ignore */ }
     }, stopTimeoutMs)
+    if (platform === 'win32') {
+      // Windows 上 child.kill('SIGTERM') 直接走 TerminateProcess，JS 信号 handler 不执行，必须先整树回收
+      try { invokeKillTree(child) } catch { /* ignore */ }
+    }
     try { child.kill('SIGTERM') } catch { /* ignore */ }
     if (child.exited === true && currentChild === child) finishStop(false)
     return promise

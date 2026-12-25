@@ -1,3 +1,5 @@
+import type { HecanRunResponse, SynastryCompareResult, SynastryMissingProfile, SynastrySnapshot } from '../types/domain'
+
 /**
  * 玄枢 v2 前端 API 客户端（REST + SSE）。
  */
@@ -40,6 +42,7 @@ export const api = {
 
   // T03 底座与八字
   horosaStatus: () => requestJson('/api/horosa/status'),
+  getHorosaTools: () => requestJson('/api/horosa/tools'),
   startHorosa: () => requestJson('/api/horosa/start', { method: 'POST' }),
   getBazi: () => requestJson('/api/bazi'),
   listBaziProfiles: () => requestJson<{ activeId: string | null; profiles: any[] }>('/api/bazi/profiles'),
@@ -55,6 +58,51 @@ export const api = {
     requestJson('/api/bazi/cast', { method: 'POST', body: JSON.stringify(payload) }),
   recastBazi: (profileId?: string) =>
     requestJson('/api/bazi/recast', { method: 'POST', body: JSON.stringify(profileId ? { profileId } : {}) }),
+  compareBaziProfiles: async (
+    profileIds: string[],
+    opts?: { useHorosa?: boolean },
+  ): Promise<SynastryCompareResult> => {
+    const res = await fetch('/api/bazi/compare', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ profileIds, useHorosa: opts?.useHorosa ?? true }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || data?.ok === false) {
+      return {
+        ok: false,
+        error: String(data?.error || `HTTP_${res.status}`),
+        missing: Array.isArray(data?.missing) ? (data.missing as SynastryMissingProfile[]) : undefined,
+        message: String(data?.message || `合盘对照失败（HTTP ${res.status}）`),
+      }
+    }
+    return data as SynastryCompareResult
+  },
+  createSynastryConsult: async (payload: {
+    profileIds: string[]
+    useHorosa?: boolean
+    title?: string
+    checkedPus?: string[]
+  }): Promise<
+    | { ok: true; session: any; synastry: SynastrySnapshot }
+    | { ok: false; error: string; missing?: SynastryMissingProfile[]; message: string }
+  > => {
+    const res = await fetch('/api/bazi/compare/consult', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || data?.ok === false) {
+      return {
+        ok: false,
+        error: String(data?.error || `HTTP_${res.status}`),
+        missing: Array.isArray(data?.missing) ? (data.missing as SynastryMissingProfile[]) : undefined,
+        message: String(data?.message || `创建合盘问事失败（HTTP ${res.status}）`),
+      }
+    }
+    return data
+  },
 
   // T04 藏库
   listCang: () => requestJson<{ entries: any[] }>('/api/cang'),
@@ -122,10 +170,11 @@ export const api = {
     requestJson(`/api/consult/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   async streamChat(
     sessionId: string,
-    payload: { content: string; checkedPus?: string[]; mountedIds?: string[] },
+    payload: { content: string; checkedPus?: string[]; mountedIds?: string[]; autoTools?: boolean },
     handlers: {
       onContext?: (snap: any) => void
       onReasoning?: (info: { chars?: number }) => void
+      onTool?: (evt: { phase?: 'start' | 'result'; card: any }) => void
       onDelta?: (text: string) => void
       onDone?: (info: any) => void
       onError?: (msg: string) => void
@@ -160,6 +209,7 @@ export const api = {
             const data = JSON.parse(raw)
             if (currentEvent === 'context') handlers.onContext?.(data)
             else if (currentEvent === 'reasoning') handlers.onReasoning?.(data)
+            else if (currentEvent === 'tool') handlers.onTool?.(data)
             else if (currentEvent === 'delta') handlers.onDelta?.(data.text || '')
             else if (currentEvent === 'done') handlers.onDone?.(data)
             else if (currentEvent === 'error') handlers.onError?.(data.message || '生成出错')
@@ -177,6 +227,34 @@ export const api = {
     }
     buffer += decoder.decode()
     if (buffer.trim()) flushLines(buffer.split(/\r?\n/))
+  },
+  runHecan: async (
+    sessionId: string,
+    payload: {
+      query: string
+      tools?: string[]
+      maxTools?: number
+      profileId?: string
+      checkedPus?: string[]
+      mountedIds?: string[]
+    },
+    signal?: AbortSignal,
+  ): Promise<HecanRunResponse> => {
+    const res = await fetch(`/api/consult/sessions/${encodeURIComponent(sessionId)}/hecan`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    })
+    const data = await res.json().catch(() => ({}))
+    // 底座离线（503）会返回完整的诚实 hecan 卡片并已落盘，交由前端渲染而非抛错丢弃
+    if (res.status === 503 && data?.status === 'offline' && data?.hecan) {
+      return data as HecanRunResponse
+    }
+    if (!res.ok || data?.ok === false) {
+      throw new Error(data?.message || data?.error || `多技法合参失败（HTTP ${res.status}）`)
+    }
+    return data as HecanRunResponse
   },
   runBestOf: (
     sessionId: string,

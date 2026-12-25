@@ -2,18 +2,18 @@ import { useEffect, useState } from 'react'
 import { Check, RefreshCw, Save, Trash2 } from 'lucide-react'
 import { api } from '../../lib/api'
 import { formatLocalTime } from '../../lib/format'
-import { usePrototype } from '../../store/prototype-store'
+import { useAppStore } from '../../store/app-store'
 import { useToast } from '../ui/ToastProvider'
 import { DiffViewer } from '../ui/DiffViewer'
 import { MarkdownView } from '../ui/MarkdownView'
-import type { PuLevel } from '../../types/prototype'
+import type { PuLevel } from '../../types/domain'
 import { Badge, Button, ConfirmDialog, Drawer, Input, SegmentedTabs, Textarea } from '../ui/primitives'
 
 /**
  * SLOT(T05): 谱侧滑编辑抽屉（含未保存离开拦截 + 重建汇总 diff 对比）。
  */
 export function PuEditDrawer() {
-  const { pus, savePu, deletePu, overlays, setOverlays } = usePrototype()
+  const { pus, savePu, deletePu, overlays, setOverlays } = useAppStore()
   const { pushToast } = useToast()
 
   const item = pus.find((p) => p.slug === overlays.puEditSlug) ?? null

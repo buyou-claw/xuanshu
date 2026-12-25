@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { FileText, FolderOpen, Lock, Plus, X } from 'lucide-react'
 import { api } from '../../lib/api'
-import { usePrototype } from '../../store/prototype-store'
+import { useAppStore } from '../../store/app-store'
 import { useToast } from '../ui/ToastProvider'
 import { Badge, Banner, Button, Drawer, Input, Textarea } from '../ui/primitives'
 
@@ -9,7 +9,7 @@ import { Badge, Banner, Button, Drawer, Input, Textarea } from '../ui/primitives
  * SLOT(T04): 藏库登记抽屉 —— 双通道「选择文件…」「选择文件夹…」+ 实时路径校验。
  */
 export function CangRegisterDrawer() {
-  const { cang, saveCang, overlays, setOverlays } = usePrototype()
+  const { cang, saveCang, overlays, setOverlays } = useAppStore()
   const { pushToast } = useToast()
 
   const editing = cang.find((c) => c.id === overlays.cangEditId) ?? null

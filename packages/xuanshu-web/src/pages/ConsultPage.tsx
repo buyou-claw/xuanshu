@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Compass,
   Copy,
   GitBranch,
   Layers,
@@ -21,10 +22,12 @@ import {
   X,
 } from 'lucide-react'
 import { api } from '../lib/api'
-import { usePrototype } from '../store/prototype-store'
+import { useAppStore } from '../store/app-store'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
 import { MarkdownView } from '../components/ui/MarkdownView'
+import { HecanCard, HecanLaunchModal } from '../components/HecanCard'
+import { SynastryCapsulePillText, SynastrySnapshotView } from '../components/SynastryPanel'
 import {
   Badge,
   Banner,
@@ -36,20 +39,42 @@ import {
   Textarea,
   cn,
 } from '../components/ui/primitives'
-import type { BestOfRound, ChatMessage, ContextSnapshot, ToolCallItem } from '../types/prototype'
+import type { BestOfRound, ChatMessage, ContextSnapshot, ToolCallItem } from '../types/domain'
 
 function ToolCallStrip({ item }: { item: ToolCallItem }) {
   const [open, setOpen] = useState(false)
+  const statusMeta =
+    item.status === 'running'
+      ? { label: '调用中', tone: 'brand' as const }
+      : item.status === 'gate'
+        ? { label: '待澄清', tone: 'warning' as const }
+        : item.status === 'rejected'
+          ? { label: '已拦截', tone: 'danger' as const }
+          : item.status === 'error'
+            ? { label: item.errorCode === 'TOOL_TIMEOUT' ? '已超时' : '未就绪', tone: 'warning' as const }
+            : { label: '依据已取', tone: 'success' as const }
+  const showInlineHint = item.status === 'gate' || item.status === 'error' || item.status === 'rejected'
   return (
-    <div className="rounded-[10px] border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] overflow-hidden text-[12.5px]">
+    <div
+      className={cn(
+        'rounded-[10px] border overflow-hidden text-[12.5px]',
+        item.status === 'rejected'
+          ? 'border-[var(--xs-danger-border)] bg-[var(--xs-danger-bg)]/25'
+          : item.status === 'gate' || item.status === 'error'
+            ? 'border-[var(--xs-warning-border)] bg-[var(--xs-warning-bg)]/25'
+            : 'border-[var(--xs-border)] bg-[var(--xs-bg-subtle)]',
+      )}
+    >
       <button
         type="button"
         onClick={() => setOpen((p) => !p)}
+        aria-expanded={open}
         className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[var(--xs-bg-hover)] cursor-pointer transition-colors"
       >
         <span className="flex items-center gap-2 min-w-0">
           <Wrench className="h-3.5 w-3.5 shrink-0 text-[var(--xs-text-tertiary)]" />
           <span className="font-medium text-[var(--xs-text-primary)] truncate">{item.title}</span>
+          <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
           <span className="text-[var(--xs-text-tertiary)] truncate hidden sm:inline">{item.source}</span>
         </span>
         <span className="flex items-center gap-2 shrink-0 text-[var(--xs-text-tertiary)]">
@@ -57,10 +82,31 @@ function ToolCallStrip({ item }: { item: ToolCallItem }) {
           {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
         </span>
       </button>
+      {showInlineHint && !open && (
+        <div className="border-t border-[var(--xs-border)]/70 px-3 py-1.5 text-[11.5px] text-[var(--xs-text-secondary)]">
+          <span className="truncate block">{item.resultSummary}</span>
+        </div>
+      )}
       {open && (
         <div className="border-t border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-3 py-2.5 space-y-1.5 text-[12px] text-[var(--xs-text-secondary)]">
-          <div><strong className="text-[var(--xs-text-primary)]">输入口径：</strong>{item.paramsSummary}</div>
-          <div><strong className="text-[var(--xs-text-primary)]">摘要结果：</strong>{item.resultSummary}</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span><strong className="text-[var(--xs-text-primary)]">来源工具：</strong><span className="font-mono text-[11.5px]">{item.name || item.title}</span></span>
+            {item.version && <span><strong className="text-[var(--xs-text-primary)]">版本：</strong>v{item.version}</span>}
+          </div>
+          <div><strong className="text-[var(--xs-text-primary)]">口径参数：</strong>{item.paramsSummary}</div>
+          <div><strong className="text-[var(--xs-text-primary)]">关键结果：</strong>{item.resultSummary}</div>
+          {item.keyPoints && item.keyPoints.length > 0 && (
+            <ul className="list-disc pl-4 space-y-0.5 text-[11.5px]">
+              {item.keyPoints.map((pt, idx) => (
+                <li key={`${item.id}-kp-${idx}`}>{pt}</li>
+              ))}
+            </ul>
+          )}
+          {item.recoveryHint && (
+            <div className="rounded-md bg-[var(--xs-bg-subtle)] px-2.5 py-1.5 text-[11.5px] text-[var(--xs-text-primary)]">
+              <strong>恢复提示：</strong>{item.recoveryHint}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -71,6 +117,7 @@ function ContextCapsule({ snapshot }: { snapshot?: ContextSnapshot }) {
   const [expanded, setExpanded] = useState(false)
   if (!snapshot) return null
   const keptSum = snapshot.mounts.reduce((sum, m) => sum + m.keptChars, 0)
+  const syn = snapshot.synastry || null
   return (
     <div className="w-full max-w-[780px]">
       <button
@@ -82,6 +129,11 @@ function ContextCapsule({ snapshot }: { snapshot?: ContextSnapshot }) {
         <span className="font-medium text-[var(--xs-text-primary)]">本次依据</span>
         <span>·</span>
         <span>{snapshot.baseplateIncluded ? '底座' : '未立底座'} + 底稿</span>
+        {syn && (
+          <span className="text-[var(--xs-brand)] font-medium">
+            + {SynastryCapsulePillText(syn)}
+          </span>
+        )}
         {snapshot.puTitles.length > 0 && <span>+ {snapshot.puTitles.length} 份谱</span>}
         {snapshot.mounts.length > 0 && (
           <span className="tabular-nums text-[var(--xs-nonpu-fg)]">
@@ -92,10 +144,15 @@ function ContextCapsule({ snapshot }: { snapshot?: ContextSnapshot }) {
       </button>
 
       {expanded && (
-        <div className="mt-2 rounded-[12px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] p-3.5 text-[12.5px] space-y-2.5 shadow-[var(--xs-shadow-xs)]">
+        <div className="mt-2 rounded-[12px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] p-3.5 text-[12.5px] space-y-3 shadow-[var(--xs-shadow-xs)]">
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge tone="baseplate"><Lock className="h-3 w-3" />{snapshot.baseplateIncluded ? '八字底座 · 默认在场' : '未立底座'}</Badge>
             <Badge tone="digao"><Lock className="h-3 w-3" />底稿 · 默认在场</Badge>
+            {syn && (
+              <Badge tone={syn.basis === 'horosa-relative' ? 'success' : 'brand'}>
+                合盘快照 · {syn.participants.length} 人（{syn.basis === 'horosa-relative' ? '底座关系盘' : '确定性对照'}）
+              </Badge>
+            )}
             {snapshot.puTitles.map((t) => <Badge key={t} tone="brand">谱：{t}</Badge>)}
             {snapshot.mounts.map((m) => (
               <Badge key={m.name} tone="nonpu">
@@ -103,6 +160,14 @@ function ContextCapsule({ snapshot }: { snapshot?: ContextSnapshot }) {
               </Badge>
             ))}
           </div>
+          {syn && (
+            <div className="border-t border-[var(--xs-border-subtle)] pt-3 space-y-2">
+              <SynastrySnapshotView synastry={syn} compact />
+              <div className="text-[11px] text-[var(--xs-text-tertiary)]">
+                此合盘对照快照已独立随会话持久化保存，后续删除原命盘档案仍完整可读。
+              </div>
+            </div>
+          )}
           <div className="text-[11.5px] text-[var(--xs-text-tertiary)]">
             上述依据独立装配于系统上下文中，不会混入你的提问正文。
           </div>
@@ -110,6 +175,12 @@ function ContextCapsule({ snapshot }: { snapshot?: ContextSnapshot }) {
       )}
     </div>
   )
+}
+
+export function isRedundantBestOfIntro(content: string): boolean {
+  const plain = (content || '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim()
+  if (!plain) return false
+  return /^已发起\s*多\s*AI\s*合参/.test(plain)
 }
 
 function BestOfBlock({
@@ -128,58 +199,96 @@ function BestOfBlock({
   const decided = Boolean(round.adoptedId || round.mergedContent || round.rejected)
   const adopted = round.candidates.find((c) => c.id === round.adoptedId)
   const validCandidates = round.candidates.filter((c) => c.status === 'done' && c.content.trim().length > 0)
+  const judgeModeLabel = round.judgeMode
 
   return (
-    <div className="mt-3 space-y-3">
-      {/* 判官说明栏 */}
-      <div className="rounded-[12px] border border-[var(--xs-brand-border)] bg-[var(--xs-brand-soft)]/55 px-3.5 py-2.5 text-[12.5px] flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 font-medium text-[var(--xs-brand)]">
-            <Scale className="h-3.5 w-3.5" />
-            <span>{cancelled ? '合参已取消' : `判官说明 · ${round.judgeMode}`}</span>
-          </div>
-          <div className="mt-0.5 text-[var(--xs-text-secondary)]">{round.judgeSummary}</div>
-        </div>
-        {!decided && !cancelled && (
-          <div className="flex items-center gap-1.5 shrink-0">
-            <Button variant="outline" size="xs" disabled={validCandidates.length === 0} onClick={onMerge}>合并各路要点</Button>
-            <Button variant="ghost" size="xs" onClick={onReject}>否决本轮</Button>
-          </div>
-        )}
-      </div>
-
-      {/* 已拍板态 */}
-      {decided && !showAll ? (
-        <div className="rounded-[12px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] p-4 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              {round.rejected ? (
-                <Badge tone="neutral">已否决本轮 · 历史不携带候选正文</Badge>
-              ) : round.mergedContent ? (
-                <Badge tone="success"><Check className="h-3 w-3" />已采用合并稿</Badge>
-              ) : (
-                <Badge tone="success"><Check className="h-3 w-3" />已采用：{adopted?.laneLabel}</Badge>
+    <div className="space-y-3">
+      {/* 合参头与判官建议（未拍板或展开回看时突出显示；已采用折叠态作为克制副栏呈现） */}
+      {!decided || showAll ? (
+        <div className="rounded-[12px] border border-[var(--xs-brand-border)] bg-[var(--xs-brand-soft)]/55 px-3.5 py-2.5 text-[12.5px] flex flex-wrap items-start justify-between gap-2.5">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--xs-brand)]">
+                <Scale className="h-3.5 w-3.5 shrink-0" />
+                {cancelled ? '合参已取消' : '判官建议'}
+              </span>
+              {!cancelled && judgeModeLabel && (
+                <Badge tone={judgeModeLabel === '降级回落' ? 'warning' : 'brand'}>{judgeModeLabel}</Badge>
               )}
+              <span className="text-[11.5px] text-[var(--xs-text-tertiary)] tabular-nums">
+                {round.candidates.length} 路并列
+              </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowAll(true)}
-              className="text-[12px] text-[var(--xs-brand)] hover:underline cursor-pointer whitespace-nowrap shrink-0"
-            >
-              展开全部候选回看
-            </button>
+            <div className="text-[var(--xs-text-secondary)] leading-relaxed break-words">{round.judgeSummary}</div>
           </div>
-          {adopted && <MarkdownView content={adopted.content} />}
-          {round.mergedContent && <p className="text-[14px] leading-relaxed">{round.mergedContent}</p>}
+          {!decided && !cancelled && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button variant="outline" size="xs" disabled={validCandidates.length === 0} onClick={onMerge}>合并各路要点</Button>
+              <Button variant="ghost" size="xs" onClick={onReject}>否决本轮</Button>
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {/* 已拍板折叠态：采用稿为主体，判官建议为次要一行说明，展开候选独立右置 */}
+      {decided && !showAll ? (
+        <div className="space-y-2.5">
+          <div
+            className={cn(
+              'rounded-[12px] border p-4 space-y-2.5 bg-[var(--xs-bg-surface)]',
+              round.rejected ? 'border-[var(--xs-border)]' : 'border-[var(--xs-success-border)]',
+            )}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--xs-border-subtle)]">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                {round.rejected ? (
+                  <Badge tone="neutral">已否决本轮</Badge>
+                ) : round.mergedContent ? (
+                  <Badge tone="success"><Check className="h-3 w-3" />采用合并稿</Badge>
+                ) : (
+                  <Badge tone="success"><Check className="h-3 w-3" />已采用稿</Badge>
+                )}
+                {!round.rejected && !round.mergedContent && adopted?.laneLabel && (
+                  <span className="text-[12.5px] font-medium text-[var(--xs-text-primary)] truncate">
+                    {adopted.laneLabel}
+                  </span>
+                )}
+                {round.rejected && (
+                  <span className="text-[12px] text-[var(--xs-text-tertiary)]">
+                    后续对话不携带本轮候选正文
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAll(true)}
+                className="rounded text-[12px] font-medium text-[var(--xs-brand)] hover:underline cursor-pointer whitespace-nowrap shrink-0"
+              >
+                展开全部候选（{round.candidates.length} 路）
+              </button>
+            </div>
+            {adopted && <MarkdownView content={adopted.content} />}
+            {round.mergedContent && <p className="text-[14px] leading-relaxed">{round.mergedContent}</p>}
+          </div>
+
+          <div className="flex items-start gap-2 rounded-[10px] border border-[var(--xs-border-subtle)] bg-[var(--xs-bg-subtle)]/75 px-3 py-2 text-[12px] text-[var(--xs-text-secondary)]">
+            <Scale className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--xs-brand)]" />
+            <div className="min-w-0 flex-1 leading-relaxed break-words">
+              <span className="font-medium text-[var(--xs-text-primary)] mr-1.5">
+                判官建议{judgeModeLabel ? `（${judgeModeLabel}）` : ''}：
+              </span>
+              {round.judgeSummary}
+            </div>
+          </div>
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           {decided && (
             <div className="flex justify-end">
               <button
                 type="button"
                 onClick={() => setShowAll(false)}
-                className="text-[12px] text-[var(--xs-brand)] hover:underline cursor-pointer"
+                className="rounded text-[12px] font-medium text-[var(--xs-brand)] hover:underline cursor-pointer"
               >
                 收起未采用候选
               </button>
@@ -201,7 +310,7 @@ function BestOfBlock({
                 <div
                   key={cand.id}
                   className={cn(
-                    'flex flex-col rounded-[12px] border p-3.5 bg-[var(--xs-bg-surface)] transition-all',
+                    'flex flex-col min-w-0 rounded-[12px] border p-3.5 bg-[var(--xs-bg-surface)] transition-all',
                     isAdopted
                       ? 'border-[var(--xs-success-border)] ring-1 ring-[var(--xs-success-border)]'
                       : isFailed
@@ -211,24 +320,29 @@ function BestOfBlock({
                           : 'border-[var(--xs-border)]',
                   )}
                 >
-                  <div className="flex flex-col gap-1.5 pb-2.5 border-b border-[var(--xs-border)]">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-[var(--xs-text-tertiary)] tabular-nums truncate">
-                        {cand.modelName}{cand.durationSec ? ` · ${cand.durationSec}s` : ''}
-                      </span>
-                      {isAdopted ? (
-                        <Badge tone="success">已采用</Badge>
-                      ) : isFailed ? (
-                        <Badge tone="danger">未返回</Badge>
-                      ) : isRec ? (
-                        <Badge tone="brand">判官优先</Badge>
-                      ) : null}
+                  <div className="space-y-1 pb-2.5 border-b border-[var(--xs-border)]">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 text-[13.5px] font-semibold text-[var(--xs-text-primary)] leading-snug break-words">
+                        {cand.laneLabel}
+                      </div>
+                      <div className="shrink-0">
+                        {isAdopted ? (
+                          <Badge tone="success">已采用</Badge>
+                        ) : isFailed ? (
+                          <Badge tone="danger">未返回</Badge>
+                        ) : isRec ? (
+                          <Badge tone="brand">判官优先</Badge>
+                        ) : null}
+                      </div>
                     </div>
-                    <div className="text-[13.5px] font-semibold text-[var(--xs-text-primary)] leading-snug">
-                      {cand.laneLabel}
+                    <div
+                      className="text-[11.5px] text-[var(--xs-text-tertiary)] tabular-nums truncate"
+                      title={`${cand.modelName}${cand.durationSec ? ` · ${cand.durationSec}s` : ''}`}
+                    >
+                      {cand.modelName}{cand.durationSec ? ` · ${cand.durationSec}s` : ''}
                     </div>
                   </div>
-                  <div className="flex-1 py-3 text-[13.5px]">
+                  <div className="flex-1 py-3 text-[13.5px] break-words">
                     {isFailed ? (
                       <div className="text-[13px] text-[var(--xs-danger-fg)] leading-relaxed">
                         {cand.error ? `本路调用失败：${cand.error}` : '本路未返回有效正文。'}
@@ -268,7 +382,10 @@ export function ConsultPage() {
   const {
     mode,
     setMode,
+    horosaStatus,
     bazi,
+    baziProfiles,
+    activeBaziProfileId,
     pus,
     mounts,
     mountBudget,
@@ -278,6 +395,7 @@ export function ConsultPage() {
     createEmptySession,
     deleteSession,
     sendMessageInActive,
+    runHecanForSession,
     stopStreaming,
     streaming,
     resolveApproval,
@@ -285,14 +403,15 @@ export function ConsultPage() {
     getDraft,
     updateDraft,
     setOverlays,
-  } = usePrototype()
-  const { navigate } = useRouter()
+  } = useAppStore()
+  const { pathname, navigate } = useRouter()
   const { pushToast } = useToast()
 
   const [historyQuery, setHistoryQuery] = useState('')
   const [searchResults, setSearchResults] = useState<typeof sessions | null>(null)
   const [puPopoverOpen, setPuPopoverOpen] = useState(false)
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
+  const [hecanModalOpen, setHecanModalOpen] = useState(false)
   const [bestOfConfirm, setBestOfConfirm] = useState<{ sessionId: string; lanes: number; text: string } | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const sessionsRef = useRef(sessions)
@@ -303,6 +422,19 @@ export function ConsultPage() {
     [sessions, activeSessionId],
   )
   const draft = getDraft(activeSession?.id ?? '')
+
+  const lastRouteSessionRef = useRef('')
+  // 支持 /consult/<sessionId> 深链直达指定问事会话（仅在路径参数变化时同步，不覆盖侧栏切换）
+  useEffect(() => {
+    const m = /^\/consult\/([^/]+)/.exec(pathname)
+    const routeSessionId = m ? decodeURIComponent(m[1]) : ''
+    if (routeSessionId && routeSessionId !== lastRouteSessionRef.current) {
+      lastRouteSessionRef.current = routeSessionId
+      setActiveSessionId(routeSessionId)
+    } else if (!routeSessionId) {
+      lastRouteSessionRef.current = ''
+    }
+  }, [pathname, setActiveSessionId])
 
   // 恢复该会话独立的阅读滚动位置，并收起上一会话的谱弹层避免串味
   useEffect(() => {
@@ -333,6 +465,7 @@ export function ConsultPage() {
             unread: s.unread,
             defaultPus: s.checkedPus || [],
             defaultMounts: s.mountedIds || [],
+            hasSynastry: Boolean(s.hasSynastry),
             turnCount: s.turnCount,
             messages: sessionsRef.current.find((x) => x.id === s.id)?.messages || [],
           }))
@@ -399,13 +532,14 @@ export function ConsultPage() {
             .filter((m) => draft.mountedIds.includes(m.id))
             .map((m) => ({ name: m.name, kind: m.kind, keptChars: m.keptChars, originalChars: m.totalChars })),
           budgetChars: mountBudget > 0 ? mountBudget : 8000,
+          synastry: activeSession.synastry || null,
         }
       : undefined)
 
   return (
     <div className="flex h-full min-h-0 overflow-hidden">
       {/* 左栏：历史列表 */}
-      <aside className="flex w-[232px] lg:w-[264px] shrink-0 flex-col border-r border-[var(--xs-border)] bg-[var(--xs-bg-sidebar)]/55">
+      <aside className="flex w-[216px] xl:w-[256px] shrink-0 flex-col border-r border-[var(--xs-border)] bg-[var(--xs-bg-sidebar)]/55">
         <div className="p-3 space-y-2.5 border-b border-[var(--xs-border)]">
           <div className="flex items-center justify-between gap-2">
             <h1 className="text-[15px] font-semibold text-[var(--xs-text-primary)]">问事记录</h1>
@@ -458,32 +592,38 @@ export function ConsultPage() {
                       <div
                         key={sess.id}
                         className={cn(
-                          'group relative rounded-[10px] border px-2.5 py-2 transition-all cursor-pointer',
+                          'group relative rounded-[10px] border transition-all',
                           active
                             ? 'bg-[var(--xs-bg-surface)] border-[var(--xs-border-strong)] shadow-[var(--xs-shadow-xs)]'
                             : 'bg-transparent border-transparent hover:bg-[var(--xs-bg-hover)]',
                         )}
-                        onClick={() => setActiveSessionId(sess.id)}
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="text-[13px] font-medium leading-snug text-[var(--xs-text-primary)] line-clamp-2">
-                            {sess.title}
-                          </div>
+                        <div className="flex items-start gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setActiveSessionId(sess.id)}
+                            aria-current={active ? 'true' : undefined}
+                            className="min-w-0 flex-1 rounded-[10px] px-2.5 py-2 text-left cursor-pointer"
+                          >
+                            <div className="text-[13px] font-medium leading-snug text-[var(--xs-text-primary)] line-clamp-2 break-words">
+                              {sess.title}
+                            </div>
+                            <div className="mt-1 flex items-center justify-between text-[11px] text-[var(--xs-text-tertiary)]">
+                              <span>{sess.updatedAt}</span>
+                              <span className="tabular-nums">{turnCount} 轮</span>
+                            </div>
+                          </button>
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation()
                               setDeleteTargetId(sess.id)
                             }}
-                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 rounded p-0.5 text-[var(--xs-text-muted)] hover:text-[var(--xs-danger-fg)] cursor-pointer transition-opacity shrink-0"
+                            className="mt-1.5 mr-1.5 opacity-0 group-hover:opacity-100 focus:opacity-100 rounded p-1 text-[var(--xs-text-muted)] hover:text-[var(--xs-danger-fg)] cursor-pointer transition-opacity shrink-0"
                             aria-label={`删除 ${sess.title}`}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
-                        </div>
-                        <div className="mt-1 flex items-center justify-between text-[11px] text-[var(--xs-text-tertiary)]">
-                          <span>{sess.updatedAt}</span>
-                          <span className="tabular-nums">{turnCount} 轮</span>
                         </div>
                       </div>
                     )
@@ -498,9 +638,12 @@ export function ConsultPage() {
       {/* 主栏：聊问合一对话工作台 */}
       <section className="flex-1 min-w-0 flex flex-col bg-[var(--xs-bg-app)]">
         {/* 顶栏 */}
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--xs-border)] bg-[var(--xs-bg-surface)]/80 backdrop-blur-sm px-5 py-3 shrink-0">
-          <div className="min-w-0">
-            <h2 className="truncate text-[15.5px] font-semibold text-[var(--xs-text-primary)]">
+        <header className="flex flex-nowrap items-center justify-between gap-3 border-b border-[var(--xs-border)] bg-[var(--xs-bg-surface)]/80 backdrop-blur-sm px-5 py-3 shrink-0">
+          <div className="min-w-0 flex-1">
+            <h2
+              className="truncate text-[15.5px] font-semibold text-[var(--xs-text-primary)]"
+              title={mode === 'empty' || !activeSession ? '新建问事' : activeSession.title}
+            >
               {mode === 'empty' || !activeSession ? '新建问事' : activeSession.title}
             </h2>
           </div>
@@ -508,7 +651,7 @@ export function ConsultPage() {
             {draft.bestOfEnabled && (
               <Badge tone="brand">
                 <Scale className="h-3 w-3" />
-                合参模式 · {draft.bestOfLanes} 路
+                多 AI 合参（输出层） · {draft.bestOfLanes} 路
               </Badge>
             )}
             <Button
@@ -563,7 +706,7 @@ export function ConsultPage() {
               </Banner>
             )}
 
-            {activeSession && mode !== 'empty' && <ContextCapsule snapshot={latestSnapshot} />}
+            {activeSession && (mode !== 'empty' || Boolean(latestSnapshot?.synastry)) && <ContextCapsule snapshot={latestSnapshot} />}
 
             {mode === 'loading' ? (
               <div className="space-y-4 pt-2">
@@ -574,8 +717,12 @@ export function ConsultPage() {
               <EmptyState
                 className="mt-8"
                 icon={<Sparkles className="h-5 w-5" />}
-                title="带着问题直接开问"
-                description="每次问事默认带上先天底座与底稿。你可以按需勾选谱、临时挂载工作区或开启多 AI 合参对比。"
+                title={activeSession?.synastry ? '已带入合盘对照依据，直接提问即可' : '带着问题直接开问'}
+                description={
+                  activeSession?.synastry
+                    ? '上方「本次依据」胶囊已独立保存参与人、关系、出生口径与分析依据（不会伪装成你的消息）。继续追问或开启多 AI 合参都会自动携带此依据。'
+                    : '每次问事默认带上先天底座与底稿。你可以按需勾选谱、临时挂载工作区或开启多 AI 合参对比。'
+                }
               />
             ) : (
               activeSession.messages.map((msg: ChatMessage) => (
@@ -596,12 +743,15 @@ export function ConsultPage() {
                     </div>
                   ) : (
                     <div className="w-full space-y-2.5">
-                      {msg.toolCalls && msg.toolCalls.length > 0 && (
+                      {!msg.hecan && msg.toolCalls && msg.toolCalls.length > 0 && (
                         <div className="space-y-1.5">
                           {msg.toolCalls.map((tc) => <ToolCallStrip key={tc.id} item={tc} />)}
                         </div>
                       )}
 
+                      {msg.hecan ? (
+                        <HecanCard hecan={msg.hecan} />
+                      ) : (
                       <div
                         className={cn(
                           'rounded-[14px] border px-5 py-4 shadow-[var(--xs-shadow-xs)]',
@@ -624,7 +774,7 @@ export function ConsultPage() {
                                 : '正在思考并组织回答…'}
                             </span>
                           </div>
-                        ) : (
+                        ) : msg.bestOf && isRedundantBestOfIntro(msg.content) ? null : (
                           <MarkdownView content={msg.content} />
                         )}
 
@@ -699,6 +849,7 @@ export function ConsultPage() {
                           />
                         )}
                       </div>
+                      )}
 
                       {msg.content && (
                         <div className="flex items-center gap-1 px-1">
@@ -808,16 +959,51 @@ export function ConsultPage() {
                   临时挂载{selectedMountCount > 0 ? `（${selectedMountCount}）` : ''}
                 </Button>
 
-                {/* 合参开关 */}
+                {/* 自动调用底座技法开关（按轮控制） */}
+                <Button
+                  variant={draft.autoTools ? 'secondary' : 'outline'}
+                  size="xs"
+                  aria-pressed={draft.autoTools}
+                  title={
+                    draft.autoTools
+                      ? (horosaStatus?.verdict === 'horosa-ready'
+                          ? '本轮允许按需调用玄学底座只读技法并落盘依据卡'
+                          : '已开启按需调用；当前底座未启动，不会编造排盘结果')
+                      : '本轮已关闭自动调用底座技法'
+                  }
+                  onClick={() =>
+                    activeSession && updateDraft(activeSession.id, { autoTools: !draft.autoTools, autoToolsTouched: true })
+                  }
+                >
+                  <Sparkles className={cn('h-3.5 w-3.5', draft.autoTools ? 'text-[var(--xs-baseplate-fg)]' : 'text-[var(--xs-text-muted)]')} />
+                  {draft.autoTools
+                    ? (horosaStatus?.verdict === 'horosa-ready' ? '底座技法' : '底座技法 · 待启动')
+                    : '底座技法 · 已关'}
+                </Button>
+
+                {/* 底座 · 多技法合参（证据层显式触发，区别于输出层「多 AI 合参」） */}
+                <Button
+                  variant="outline"
+                  size="xs"
+                  disabled={streaming}
+                  title="证据层：显式调用玄学底座多套只读术数并行核验，并披露收敛、分歧与口径冲突"
+                  onClick={() => setHecanModalOpen(true)}
+                >
+                  <Compass className="h-3.5 w-3.5 text-[var(--xs-baseplate-fg)]" />
+                  底座 · 多技法合参
+                </Button>
+
+                {/* 多 AI 合参开关（输出层：多模型/多视角并行） */}
                 <Button
                   variant={draft.bestOfEnabled ? 'primary' : 'outline'}
                   size="xs"
+                  title="输出层：同一问题交给多路 AI/视角并排生成，并由你拍板采用、合并或否决"
                   onClick={() =>
                     activeSession && updateDraft(activeSession.id, { bestOfEnabled: !draft.bestOfEnabled })
                   }
                 >
                   <GitBranch className="h-3.5 w-3.5" />
-                  合参模式
+                  多 AI 合参（输出层）
                 </Button>
 
                 {draft.bestOfEnabled && (
@@ -886,7 +1072,7 @@ export function ConsultPage() {
                     onClick={handleSend}
                   >
                     <Send className="h-3.5 w-3.5" />
-                    {draft.bestOfEnabled ? `发起 ${draft.bestOfLanes} 路合参` : '发送'}
+                    {draft.bestOfEnabled ? `发起 ${draft.bestOfLanes} 路多 AI 合参` : '发送'}
                   </Button>
                 )}
               </div>
@@ -908,13 +1094,60 @@ export function ConsultPage() {
             if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
           }, 30)
         }}
-        title={`确认发起 ${bestOfConfirm?.lanes ?? draft.bestOfLanes} 路多 AI 合参？`}
+        title={`确认发起 ${bestOfConfirm?.lanes ?? draft.bestOfLanes} 路多 AI 合参（输出层）？`}
         description={
           <>
-            本次将并发调用 <strong>{bestOfConfirm?.lanes ?? draft.bestOfLanes}</strong> 路独立视角 + <strong>1</strong> 次判官择优（判官不携带临时挂载数据），约产生 <strong>{(bestOfConfirm?.lanes ?? draft.bestOfLanes) + 1}</strong> 次模型调用开销。最终仍由你拍板「采用 / 合并 / 否决」。
+            本次属于<strong>输出层 · 多模型并行</strong>，将并发调用 <strong>{bestOfConfirm?.lanes ?? draft.bestOfLanes}</strong> 路独立视角 + <strong>1</strong> 次判官择优（判官不携带临时挂载数据），约产生 <strong>{(bestOfConfirm?.lanes ?? draft.bestOfLanes) + 1}</strong> 次模型调用开销。最终仍由你拍板「采用 / 合并 / 否决」。
           </>
         }
-        confirmLabel="确认发起合参"
+        confirmLabel="确认发起多 AI 合参"
+      />
+
+      <HecanLaunchModal
+        open={hecanModalOpen}
+        onClose={() => setHecanModalOpen(false)}
+        defaultQuery={draft.draftText}
+        horosaReady={horosaStatus?.verdict === 'horosa-ready'}
+        profiles={baziProfiles}
+        activeProfileId={activeBaziProfileId}
+        submitting={streaming}
+        onSubmit={async (payload) => {
+          setHecanModalOpen(false)
+          try {
+            const res = await runHecanForSession(payload)
+            if (activeSession && draft.draftText.trim() === payload.query.trim()) {
+              updateDraft(activeSession.id, { draftText: '' })
+            }
+            if (res.status === 'offline') {
+              pushToast({
+                tone: 'warning',
+                title: '玄学底座当前未就绪',
+                description: res.hecan?.recoveryHint || '已诚实记录离线状态，未编造结果。',
+              })
+            } else if (res.hecan?.absentCount > 0) {
+              pushToast({
+                tone: 'warning',
+                title: `已完成 ${res.hecan.succeededCount}/${res.hecan.totalCount} 路技法`,
+                description: `缺席 ${res.hecan.absentCount} 路，已在依据卡中如实披露。`,
+              })
+            } else {
+              pushToast({
+                tone: 'success',
+                title: '底座多技法合参已完成',
+                description: '收敛判断、分歧与各路依据卡已写入对话流。',
+              })
+            }
+            window.setTimeout(() => {
+              if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+            }, 30)
+          } catch (err) {
+            pushToast({
+              tone: 'danger',
+              title: '发起多技法合参失败',
+              description: err instanceof Error ? err.message : String(err),
+            })
+          }
+        }}
       />
 
       <ConfirmDialog

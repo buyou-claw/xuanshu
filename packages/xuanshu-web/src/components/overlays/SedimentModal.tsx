@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Sparkles } from 'lucide-react'
 import { api } from '../../lib/api'
-import { usePrototype } from '../../store/prototype-store'
+import { useAppStore } from '../../store/app-store'
 import { useRouter } from '../../router'
 import { useToast } from '../ui/ToastProvider'
 import { DiffViewer } from '../ui/DiffViewer'
-import type { DiffLine } from '../../types/prototype'
+import type { DiffLine } from '../../types/domain'
 import { Badge, Banner, Button, Modal } from '../ui/primitives'
 
 /**
  * T10: 沉淀到谱确认弹窗（真实生成草稿 + 差异预览 + 人工确认后原子落盘）。
  */
 export function SedimentModal() {
-  const { pus, sessions, overlays, setOverlays, refreshAll } = usePrototype()
+  const { pus, sessions, overlays, setOverlays, refreshAll } = useAppStore()
   const { navigate } = useRouter()
   const { pushToast } = useToast()
   const [targetSlug, setTargetSlug] = useState('')
@@ -90,12 +90,21 @@ export function SedimentModal() {
     <Modal
       open={Boolean(sessionId)}
       onClose={close}
-      widthClass="max-w-[620px]"
+      widthClass="max-w-[640px]"
       title="沉淀到谱（确认写入）"
       subtitle={
-        sourceSession
-          ? `来源问事：「${sourceSession.title}」 · 取消或关闭不会改动任何本地文件。`
-          : '只有点击「确认写入」后才会更新目标谱，取消或关闭不会改动任何本地文件。'
+        sourceSession ? (
+          <span className="block space-y-0.5">
+            <span className="block break-words">来源问事：「{sourceSession.title}」</span>
+            <span className="block">
+              取消或关闭不会改动任何<span className="whitespace-nowrap">本地文件。</span>
+            </span>
+          </span>
+        ) : (
+          <span>
+            点击「确认写入」后才会更新目标谱，取消或关闭不会改动<span className="whitespace-nowrap">本地文件。</span>
+          </span>
+        )
       }
       footer={
         <>
@@ -167,7 +176,7 @@ export function SedimentModal() {
                 setTargetSlug(e.target.value)
                 setPlan(null)
               }}
-              className="h-9 w-full rounded-[10px] border border-[var(--xs-border-strong)] bg-[var(--xs-bg-surface)] px-3 text-sm text-[var(--xs-text-primary)] focus:border-[var(--xs-brand)] focus:outline-none"
+              className="h-9 w-full rounded-[10px] border border-[var(--xs-border-strong)] bg-[var(--xs-bg-surface)] px-3 text-sm text-[var(--xs-text-primary)] focus:border-[var(--xs-brand)]"
             >
               {pus.map((p) => (
                 <option key={p.slug} value={p.slug}>

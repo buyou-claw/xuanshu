@@ -16,11 +16,16 @@ function isValidAbsolutePath(input) {
   )
 }
 
-function containsPath(root, target) {
+export function containsPath(root, target) {
   const r = fold(resolve(root))
   const t = fold(resolve(target))
   const rel = relative(r, t)
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+export function isBlockedMountId(id) {
+  const lower = String(id || '').toLowerCase()
+  return lower.startsWith('cang-') || lower.includes('credential') || lower.includes('.dsh')
 }
 
 function readableFsError(code, message) {

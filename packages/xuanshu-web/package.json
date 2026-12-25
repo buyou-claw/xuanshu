@@ -1,6 +1,6 @@
 {
   "name": "@xuanshu/web",
-  "version": "2.0.0-alpha.1",
+  "version": "2.1.0",
   "private": true,
   "description": "玄枢 v2 独立 Web 前端（React + Vite + Tailwind CSS v4）",
   "type": "module",

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { api } from '../lib/api'
 import { formatLocalTime } from '../lib/format'
-import { usePrototype } from '../store/prototype-store'
+import { useAppStore } from '../store/app-store'
 import { useToast } from '../components/ui/ToastProvider'
 import {
   Badge,
@@ -31,7 +31,7 @@ import {
  * 按条去重（多签不重复出卡）；严禁出现任何 AI 动作按钮。
  */
 export function CangPage() {
-  const { mode, cang, removeCang, setOverlays } = usePrototype()
+  const { mode, cang, removeCang, setOverlays } = useAppStore()
   const { pushToast } = useToast()
 
   const ALL_TAG_KEY = '__xs_all_tags__'
@@ -66,9 +66,9 @@ export function CangPage() {
   return (
     <div className="flex-1 overflow-y-auto bg-[var(--xs-bg-inset)]/45">
       <div className="mx-auto max-w-[960px] px-6 py-8 lg:px-10 space-y-6">
-        <header className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2.5">
+        <header className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="font-serif-xs text-[28px] font-semibold leading-tight text-[var(--xs-text-primary)]">
                 藏库
               </h1>
@@ -84,6 +84,7 @@ export function CangPage() {
           <Button
             variant="primary"
             size="sm"
+            className="shrink-0"
             onClick={() => setOverlays((p) => ({ ...p, cangDrawerOpen: true, cangEditId: null }))}
           >
             <Plus className="h-4 w-4" />
@@ -98,7 +99,7 @@ export function CangPage() {
         {/* 工具条 */}
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="relative flex-1 min-w-[220px] max-w-[340px]">
+            <div className="relative flex-1 min-w-[180px] max-w-[340px]">
               <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--xs-text-muted)]" />
               <Input
                 value={query}
@@ -172,8 +173,8 @@ export function CangPage() {
                       <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--xs-noai-border)] bg-[var(--xs-noai-bg)] text-[var(--xs-noai-fg)]">
                         {item.kind === 'file' ? <FileText className="h-4 w-4" /> : <FolderOpen className="h-4 w-4" />}
                       </span>
-                      <div className="min-w-0">
-                        <h3 className="text-[14.5px] font-semibold text-[var(--xs-text-primary)] truncate">
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-[14.5px] font-semibold leading-snug text-[var(--xs-text-primary)] line-clamp-2 break-words" title={item.name}>
                           {item.name}
                         </h3>
                         <div className="mt-0.5 font-mono text-[11.5px] text-[var(--xs-text-tertiary)] truncate" title={item.path}>
@@ -181,7 +182,7 @@ export function CangPage() {
                         </div>
                       </div>
                     </div>
-                    <Badge tone={item.valid ? 'success' : 'danger'}>
+                    <Badge tone={item.valid ? 'success' : 'danger'} className="shrink-0">
                       {item.valid ? '有效' : '失效'}
                     </Badge>
                   </div>

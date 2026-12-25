@@ -7,9 +7,10 @@ import type {
   CangItem,
   ConsultSession,
   DigaoSegment,
+  HecanRunResponse,
   ModelProvider,
   MountItem,
-  PrototypeMode,
+  AppMode,
   PuItem,
   RecipeItem,
   ScanDirectory,
@@ -17,7 +18,7 @@ import type {
   SessionDraftState,
   ShijiEntry,
   TouchEntry,
-} from '../types/prototype'
+} from '../types/domain'
 
 function hasReadyProvider(list: ModelProvider[]) {
   return list.some((p) => p.enabled && (p.keyConfigured || p.protocol === '本地服务'))
@@ -65,6 +66,8 @@ const DEFAULT_DRAFT: SessionDraftState = {
   mountedIds: [],
   bestOfEnabled: false,
   bestOfLanes: 2,
+  autoTools: true,
+  autoToolsTouched: false,
   scrollTop: 0,
 }
 
@@ -172,9 +175,9 @@ function mapBaziFromApi(res: any): BaziSnapshot {
   }
 }
 
-export interface PrototypeContextValue {
-  mode: PrototypeMode
-  setMode: (mode: PrototypeMode) => void
+export interface AppStoreContextValue {
+  mode: AppMode
+  setMode: (mode: AppMode) => void
   liveConnected: boolean
   notifyChannel: 'desktop-loopback' | 'os-native' | 'off'
   refreshAll: () => Promise<void>
@@ -223,8 +226,15 @@ export interface PrototypeContextValue {
   setActiveSessionId: (id: string) => void
   createSessionFromPrompt: (promptText: string) => Promise<string>
   createEmptySession: () => Promise<string>
+  registerCreatedSession: (session: any) => void
   deleteSession: (id: string) => Promise<void>
   sendMessageInActive: (content: string) => Promise<void>
+  runHecanForSession: (payload: {
+    query: string
+    tools?: string[]
+    maxTools?: number
+    profileId?: string
+  }) => Promise<HecanRunResponse>
   stopStreaming: () => void
   streaming: boolean
   resolveApproval: (sessionId: string, messageId: string, decision: 'allowed_once' | 'denied') => Promise<void>
@@ -271,10 +281,10 @@ export interface PrototypeContextValue {
   setTodayDraft: (value: string) => void
 }
 
-const PrototypeContext = createContext<PrototypeContextValue | null>(null)
+const AppStoreContext = createContext<AppStoreContextValue | null>(null)
 
-export function PrototypeProvider({ children }: { children: React.ReactNode }) {
-  const [mode, setModeState] = useState<PrototypeMode>('normal')
+export function AppStoreProvider({ children }: { children: React.ReactNode }) {
+  const [mode, setModeState] = useState<AppMode>('normal')
   const [liveConnected, setLiveConnected] = useState(false)
   const [notifyChannel, setNotifyChannel] = useState<'desktop-loopback' | 'os-native' | 'off'>('off')
   const [streaming, setStreaming] = useState(false)
@@ -461,6 +471,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
         unread: s.unread,
         defaultPus: s.checkedPus || [],
         defaultMounts: s.mountedIds || [],
+        hasSynastry: Boolean(s.hasSynastry),
         turnCount: s.turnCount,
         messages: [],
       }))
@@ -488,7 +499,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     refreshAll()
   }, [])
 
-  const setMode = useCallback((next: PrototypeMode) => {
+  const setMode = useCallback((next: AppMode) => {
     setModeState(next)
     if (next === 'coldStart') setColdStartSkipped(false)
   }, [])
@@ -658,6 +669,29 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     setStreaming(false)
   }, [])
 
+  const registerCreatedSession = useCallback((session: any) => {
+    if (!session?.id) return
+    const mapped: ConsultSession = {
+      id: session.id,
+      title: session.title,
+      group: session.group || '今天',
+      updatedAt: session.updatedAt || '刚刚',
+      unread: Boolean(session.unread),
+      defaultPus: session.checkedPus || [],
+      defaultMounts: session.mountedIds || [],
+      hasSynastry: Boolean(session.synastry || session.hasSynastry),
+      synastry: session.synastry || null,
+      turnCount: 0,
+      messages: Array.isArray(session.messages) ? session.messages : [],
+    }
+    setSessions((prev) => [mapped, ...prev.filter((s) => s.id !== mapped.id)])
+    setDrafts((prev) => ({
+      ...prev,
+      [mapped.id]: { ...DEFAULT_DRAFT, checkedPus: mapped.defaultPus, mountedIds: mapped.defaultMounts },
+    }))
+    setActiveSessionIdState(mapped.id)
+  }, [])
+
   const createEmptySession = useCallback(async () => {
     const { session } = await api.createSession({ title: '新问事', checkedPus: pus.filter((p) => p.level === 'base').map((p) => p.slug) })
     setSessions((prev) => [session, ...prev])
@@ -699,8 +733,8 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
             (listRes.sessions || []).map((s: any) => {
               const existing = prev.find((p) => p.id === s.id)
               return existing
-                ? { ...existing, title: s.title, updatedAt: s.updatedAt, group: s.group, turnCount: s.turnCount }
-                : { ...s, defaultPus: s.checkedPus || [], defaultMounts: s.mountedIds || [], turnCount: s.turnCount, messages: [] }
+                ? { ...existing, title: s.title, updatedAt: s.updatedAt, group: s.group, turnCount: s.turnCount, hasSynastry: Boolean(s.hasSynastry ?? existing.hasSynastry) }
+                : { ...s, defaultPus: s.checkedPus || [], defaultMounts: s.mountedIds || [], hasSynastry: Boolean(s.hasSynastry), turnCount: s.turnCount, messages: [] }
             }),
           )
         }
@@ -728,9 +762,17 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       const abortCtrl = new AbortController()
       streamAbortRef.current = abortCtrl
       try {
+        const autoToolsPayload = draft.autoTools === false
+          ? false
+          : (draft.autoToolsTouched || horosaStatus?.verdict === 'horosa-ready' ? true : undefined)
         await api.streamChat(
           sessionId,
-          { content: prompt, checkedPus: draft.checkedPus, mountedIds: draft.mountedIds },
+          {
+            content: prompt,
+            checkedPus: draft.checkedPus,
+            mountedIds: draft.mountedIds,
+            ...(autoToolsPayload !== undefined ? { autoTools: autoToolsPayload } : {}),
+          },
           {
             onContext: (snap) => {
               setSessions((prev) =>
@@ -740,6 +782,28 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
                     : {
                         ...s,
                         messages: s.messages.map((m) => (m.id === tempAsstId ? { ...m, contextSnapshot: snap } : m)),
+                      },
+                ),
+              )
+            },
+            onTool: (evt) => {
+              const card = evt?.card
+              if (!card?.id) return
+              setSessions((prev) =>
+                prev.map((s) =>
+                  s.id !== sessionId
+                    ? s
+                    : {
+                        ...s,
+                        messages: s.messages.map((m) => {
+                          if (m.id !== tempAsstId) return m
+                          const existing = m.toolCalls || []
+                          const idx = existing.findIndex((item) => item.id === card.id)
+                          const nextCalls = idx >= 0
+                            ? existing.map((item, i) => (i === idx ? card : item))
+                            : [...existing, card]
+                          return { ...m, toolCalls: nextCalls }
+                        }),
                       },
                 ),
               )
@@ -822,13 +886,13 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
           (listRes.sessions || []).map((s: any) => {
             const existing = prev.find((p) => p.id === s.id)
             return existing
-              ? { ...existing, title: s.title, updatedAt: s.updatedAt, group: s.group, turnCount: s.turnCount }
-              : { ...s, defaultPus: s.checkedPus || [], defaultMounts: s.mountedIds || [], turnCount: s.turnCount, messages: [] }
+              ? { ...existing, title: s.title, updatedAt: s.updatedAt, group: s.group, turnCount: s.turnCount, hasSynastry: Boolean(s.hasSynastry ?? existing.hasSynastry) }
+              : { ...s, defaultPus: s.checkedPus || [], defaultMounts: s.mountedIds || [], hasSynastry: Boolean(s.hasSynastry), turnCount: s.turnCount, messages: [] }
           }),
         )
       }
     },
-    [loadSessionDetail],
+    [loadSessionDetail, horosaStatus?.verdict],
   )
 
   const createSessionFromPrompt = useCallback(
@@ -868,6 +932,54 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       await runChatForSession(targetId, clean, draft)
     },
     [activeSessionId, createEmptySession, drafts, pus, runChatForSession, updateDraft],
+  )
+
+  const runHecanForSession = useCallback(
+    async (payload: { query: string; tools?: string[]; maxTools?: number; profileId?: string }): Promise<HecanRunResponse> => {
+      const clean = payload.query.trim()
+      if (!clean) throw new Error('请输入合参问题内容')
+      let targetId = activeSessionId
+      let draft: SessionDraftState
+      if (!targetId) {
+        const defaultPus = pus.filter((p) => p.level === 'base').map((p) => p.slug)
+        targetId = await createEmptySession()
+        draft = { ...DEFAULT_DRAFT, checkedPus: defaultPus, mountedIds: [] }
+      } else {
+        draft = drafts[targetId] ?? DEFAULT_DRAFT
+      }
+      const abortCtrl = new AbortController()
+      streamAbortRef.current = abortCtrl
+      setStreaming(true)
+      try {
+        const res = await api.runHecan(
+          targetId,
+          {
+            query: clean,
+            tools: payload.tools,
+            maxTools: payload.maxTools,
+            profileId: payload.profileId,
+            checkedPus: draft.checkedPus,
+            mountedIds: draft.mountedIds,
+          },
+          abortCtrl.signal,
+        )
+        return res
+      } finally {
+        if (streamAbortRef.current === abortCtrl) streamAbortRef.current = null
+        setStreaming(false)
+        await loadSessionDetail(targetId)
+        const listRes = await api.listSessions()
+        setSessions((prev) =>
+          (listRes.sessions || []).map((s: any) => {
+            const existing = prev.find((p) => p.id === s.id)
+            return existing
+              ? { ...existing, title: s.title, updatedAt: s.updatedAt, group: s.group, turnCount: s.turnCount, hasSynastry: Boolean(s.hasSynastry ?? existing.hasSynastry) }
+              : { ...s, defaultPus: s.checkedPus || [], defaultMounts: s.mountedIds || [], hasSynastry: Boolean(s.hasSynastry), turnCount: s.turnCount, messages: [] }
+          }),
+        )
+      }
+    },
+    [activeSessionId, createEmptySession, drafts, loadSessionDetail, pus],
   )
 
   const deleteSession = useCallback(
@@ -1031,7 +1143,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     setExcludeRules(res.rules)
   }, [])
 
-  const value = useMemo<PrototypeContextValue>(
+  const value = useMemo<AppStoreContextValue>(
     () => ({
       mode,
       setMode,
@@ -1075,8 +1187,10 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       setActiveSessionId,
       createSessionFromPrompt,
       createEmptySession,
+      registerCreatedSession,
       deleteSession,
       sendMessageInActive,
+      runHecanForSession,
       stopStreaming,
       streaming,
       resolveApproval,
@@ -1155,8 +1269,10 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
       setActiveSessionId,
       createSessionFromPrompt,
       createEmptySession,
+      registerCreatedSession,
       deleteSession,
       sendMessageInActive,
+      runHecanForSession,
       stopStreaming,
       streaming,
       resolveApproval,
@@ -1190,11 +1306,11 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     ],
   )
 
-  return <PrototypeContext.Provider value={value}>{children}</PrototypeContext.Provider>
+  return <AppStoreContext.Provider value={value}>{children}</AppStoreContext.Provider>
 }
 
-export function usePrototype() {
-  const ctx = useContext(PrototypeContext)
-  if (!ctx) throw new Error('usePrototype 必须在 PrototypeProvider 内使用')
+export function useAppStore() {
+  const ctx = useContext(AppStoreContext)
+  if (!ctx) throw new Error('useAppStore 必须在 AppStoreProvider 内使用')
   return ctx
 }

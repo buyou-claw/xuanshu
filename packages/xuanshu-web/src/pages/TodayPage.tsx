@@ -8,7 +8,7 @@ import {
   SunMedium,
 } from 'lucide-react'
 import { api } from '../lib/api'
-import { usePrototype } from '../store/prototype-store'
+import { useAppStore } from '../store/app-store'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
 import { BaziProfileBar, MingpanBoard } from '../components/MingpanBoard'
@@ -35,7 +35,7 @@ export function TodayPage() {
     createSessionFromPrompt,
     setOverlays,
     refreshAll,
-  } = usePrototype()
+  } = useAppStore()
   const { navigate } = useRouter()
   const { pushToast } = useToast()
 
@@ -96,7 +96,7 @@ export function TodayPage() {
               </Button>
             }
           >
-            本地数据目录暂时无法访问（原型错误态演示）。请确认服务已启动后再试。
+            本地数据目录暂时无法访问。请确认本地服务已启动后再试。
           </Banner>
         )}
 
@@ -404,7 +404,7 @@ export function TodayPage() {
                       role="button"
                       tabIndex={0}
                       className={cn(
-                        'p-5 transition-all hover:border-[var(--xs-border-strong)] hover:shadow-[var(--xs-shadow-sm)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--xs-brand-border)]',
+                        'p-5 transition-all hover:border-[var(--xs-border-strong)] hover:shadow-[var(--xs-shadow-sm)] cursor-pointer',
                         entry.unread && 'border-l-[3px] border-l-[var(--xs-brand)]',
                       )}
                       onClick={() => {

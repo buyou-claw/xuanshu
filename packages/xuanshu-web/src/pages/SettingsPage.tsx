@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Bell,
   Check,
@@ -14,12 +14,13 @@ import {
   Trash2,
 } from 'lucide-react'
 import { api } from '../lib/api'
+import { getDesktopBridge, type XuanshuDesktopAutoStart } from '../desktop-bridge'
 import { formatLocalTime } from '../lib/format'
-import { usePrototype } from '../store/prototype-store'
+import { useAppStore } from '../store/app-store'
 import { useRouter } from '../router'
 import { useTheme, type ThemePreference } from '../theme'
 import { useToast } from '../components/ui/ToastProvider'
-import type { ModelProvider, SettingsTab } from '../types/prototype'
+import type { HorosaToolsInfo, ModelProvider, SettingsTab } from '../types/domain'
 import {
   Badge,
   Banner,
@@ -55,6 +56,213 @@ const PROTOCOL_DEFAULTS: Record<ModelProvider['protocol'], { baseUrl: string; mo
   'OpenAI 兼容': { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1' },
   'Anthropic 原生': { baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-4-20250514' },
   '本地服务': { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:14b' },
+}
+
+function DesktopAutoStartCard() {
+  const { pushToast } = useToast()
+  const bridge = getDesktopBridge()
+  const [autoStart, setAutoStart] = useState<XuanshuDesktopAutoStart | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!bridge) return
+    let active = true
+    const refresh = () => {
+      bridge
+        .getAutoStart()
+        .then((res) => {
+          if (active) setAutoStart(res)
+        })
+        .catch((err) => {
+          if (!active) return
+          setAutoStart({
+            supported: false,
+            enabled: false,
+            reason: err instanceof Error ? err.message : String(err),
+          })
+        })
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => {
+      active = false
+      window.removeEventListener('focus', refresh)
+    }
+  }, [bridge])
+
+  if (!bridge) {
+    return (
+      <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="text-[14px] font-semibold">开机自启动</span>
+            <Badge tone="neutral">桌面壳专用</Badge>
+          </div>
+          <p className="mt-1 text-[12.5px] text-[var(--xs-text-secondary)]">
+            桌面壳安装后可启用（当前为普通浏览器模式）。
+          </p>
+        </div>
+        <span className="text-[12px] text-[var(--xs-text-tertiary)]">不可用</span>
+      </Card>
+    )
+  }
+
+  const supported = autoStart?.supported ?? false
+  const checked = autoStart?.enabled ?? false
+
+  return (
+    <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <div className="flex items-center gap-2">
+          <span className="text-[14px] font-semibold">开机自启动</span>
+          {autoStart?.outOfSync && <Badge tone="warning">状态已变更</Badge>}
+        </div>
+        <p className="mt-1 text-[12.5px] text-[var(--xs-text-secondary)]">
+          {autoStart === null
+            ? '正在读取系统登录项状态…'
+            : supported
+              ? '登录系统后自动在后台启动玄枢并驻留系统托盘。'
+              : (autoStart.reason || '当前桌面环境不支持开机自启动。')}
+        </p>
+      </div>
+      <label className={cn('inline-flex items-center gap-2 text-[12.5px]', supported && !saving ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed')}>
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={!supported || saving}
+          onChange={(e) => {
+            const next = e.target.checked
+            setSaving(true)
+            bridge
+              .setAutoStart(next)
+              .then((res) => {
+                setAutoStart(res)
+                if (res.error) {
+                  pushToast({ tone: 'danger', title: '更新开机自启动失败', description: res.error })
+                } else {
+                  pushToast({ tone: 'success', title: res.enabled ? '已开启开机自启动' : '已关闭开机自启动' })
+                }
+              })
+              .catch((err) => {
+                pushToast({ tone: 'danger', title: '更新开机自启动失败', description: err instanceof Error ? err.message : String(err) })
+              })
+              .finally(() => setSaving(false))
+          }}
+          className="accent-[var(--xs-brand)]"
+        />
+        {checked ? '已启用' : '未启用'}
+      </label>
+    </Card>
+  )
+}
+
+function HorosaToolsSummaryCard({
+  verdict,
+  refreshToken,
+}: {
+  verdict?: string
+  refreshToken: string
+}) {
+  const [info, setInfo] = useState<HorosaToolsInfo | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const load = async () => {
+    setLoading(true)
+    setErr(null)
+    try {
+      const res = await api.getHorosaTools()
+      setInfo(res)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    load()
+  }, [verdict, refreshToken])
+
+  return (
+    <Card className="p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[15px] font-semibold">可用技法动态发现</span>
+            {info?.connected ? (
+              <Badge tone="success">
+                已发现 {info.totalCount} 项 · 只读放行 {info.readOnlyCount} 项
+              </Badge>
+            ) : (
+              <Badge tone="warning">{loading ? '正在拉取…' : '底座未连接'}</Badge>
+            )}
+            {info?.version && <Badge tone="baseplate">v{info.version.replace(/^v/i, '')}</Badge>}
+            {info && info.blockedCount > 0 && (
+              <Badge tone="neutral">已拦截 {info.blockedCount} 项写/管理类</Badge>
+            )}
+          </div>
+          <p className="text-[12.5px] text-[var(--xs-text-secondary)]">
+            实时通过本地 MCP <code className="font-mono text-[11.5px]">tools/list</code> 发现，不写死技法总数。
+            采用「<strong>少数常驻 + 全量按需调用</strong>」：默认仅挂载最多 {info?.pinnedMax ?? 4} 项常驻只读技法与目录检索工具，其余技法在问事时按问题与检索结果动态加载（单轮上限 {info?.maxCallsPerTurn ?? 4} 次，单次超时 {Math.round((info?.timeoutMs ?? 20_000) / 1000)}s）。
+          </p>
+        </div>
+        <Button variant="outline" size="sm" disabled={loading} onClick={load}>
+          <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
+          刷新技法清单
+        </Button>
+      </div>
+
+      {err && (
+        <Banner tone="danger" title="拉取技法清单失败">
+          {err}
+        </Banner>
+      )}
+
+      {!err && info && !info.connected && (
+        <Banner tone="warning" title="底座尚未启动，已安全降级">
+          {info.detail} 启动底座后点击「刷新技法清单」即可查看实时技法分类摘要；未启动时问事与界面均不受影响，也不会编造排盘结果。
+        </Banner>
+      )}
+
+      {info && info.connected && info.categories.length > 0 && (
+        <div className="space-y-3 pt-2 border-t border-[var(--xs-border)]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {info.categories.map((cat) => (
+              <div key={cat.key} className="rounded-[10px] border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] p-3 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-medium text-[var(--xs-text-primary)] truncate">{cat.label}</span>
+                  <span className="tabular-nums text-[12px] text-[var(--xs-text-secondary)] shrink-0">{cat.count} 项</span>
+                </div>
+                <div className="text-[11.5px] text-[var(--xs-text-tertiary)]">
+                  只读放行 {cat.readOnlyCount} 项{cat.blockedCount > 0 ? ` · 拦截 ${cat.blockedCount} 项` : ''}
+                </div>
+                {cat.sampleNames.length > 0 && (
+                  <div className="font-mono text-[10.5px] text-[var(--xs-text-muted)] truncate">
+                    {cat.sampleNames.join(', ')}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {info.pinnedNames.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--xs-text-secondary)]">
+              <span className="text-[var(--xs-text-tertiary)]">常驻只读技法：</span>
+              {info.pinnedNames.map((name) => (
+                <Badge key={name} tone="brand">
+                  <span className="font-mono text-[11px]">{name}</span>
+                </Badge>
+              ))}
+              <Badge tone="neutral">
+                <span className="font-mono text-[11px]">{info.searchToolName}</span>
+              </Badge>
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  )
 }
 
 function ProviderCard({
@@ -122,10 +330,10 @@ function ProviderCard({
 
   return (
     <Card className="p-4 space-y-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1 min-w-0">
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-4">
+        <div className="space-y-1 min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-[15px] font-semibold">{prov.name}</span>
+            <span className="text-[15px] font-semibold break-words">{prov.name}</span>
             {prov.isDefault && ready && <Badge tone="brand">默认模型</Badge>}
             {prov.builtin ? (
               <Badge tone="neutral">内置模板</Badge>
@@ -143,11 +351,11 @@ function ProviderCard({
           {prov.description && (
             <div className="text-[12.5px] text-[var(--xs-text-secondary)]">{prov.description}</div>
           )}
-          <div className="font-mono text-[12px] text-[var(--xs-text-tertiary)] truncate">
+          <div className="font-mono text-[12px] text-[var(--xs-text-tertiary)] truncate" title={prov.baseUrl}>
             {prov.baseUrl}
           </div>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 shrink-0">
           <label className="mr-1 inline-flex items-center gap-1.5 text-[12px] text-[var(--xs-text-secondary)] cursor-pointer select-none">
             <input
               type="checkbox"
@@ -237,7 +445,7 @@ function ProviderCard({
 
       {/* 模型选择与密钥直填区 */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-2.5 border-t border-[var(--xs-border)]">
-        <div className="flex items-center gap-2 min-w-0 sm:w-[240px] shrink-0">
+        <div className="flex items-center gap-2 min-w-0 sm:w-[196px] lg:w-[216px] shrink-0">
           <span className="text-[12px] text-[var(--xs-text-tertiary)] shrink-0">模型</span>
           {presets.length > 0 && !customModelMode ? (
             <select
@@ -253,7 +461,7 @@ function ProviderCard({
                 setModelDraft(val)
                 handleModelChange(val)
               }}
-              className="h-8 flex-1 min-w-0 rounded-[9px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-2.5 font-mono text-[12px] text-[var(--xs-text-primary)] outline-none focus:border-[var(--xs-brand)]"
+              className="h-8 flex-1 min-w-0 rounded-[9px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-2.5 font-mono text-[12px] text-[var(--xs-text-primary)] focus:border-[var(--xs-brand)]"
             >
               {presets.map((m) => (
                 <option key={m} value={m}>{m}</option>
@@ -381,7 +589,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
     excludeRules,
     setExcludeRules,
     saveExcludeRules,
-  } = usePrototype()
+  } = useAppStore()
 
   const activeTab = tabFromPath(pathname)
 
@@ -403,11 +611,11 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
   return (
     <div className="flex h-full min-h-0 overflow-hidden">
       {/* 左侧子导航 */}
-      <aside className="flex w-[190px] lg:w-[216px] shrink-0 flex-col border-r border-[var(--xs-border)] bg-[var(--xs-bg-sidebar)]/55 p-3">
+      <aside className="flex w-[164px] xl:w-[208px] shrink-0 flex-col border-r border-[var(--xs-border)] bg-[var(--xs-bg-sidebar)]/55 p-2.5 xl:p-3">
         <div className="px-2.5 pt-2 pb-3 text-[15px] font-semibold text-[var(--xs-text-primary)]">
           设置
         </div>
-        <nav className="space-y-1">
+        <nav aria-label="设置导航" className="space-y-1">
           {SETTINGS_NAV.map((item) => {
             const Icon = item.icon
             const active = item.id === activeTab
@@ -415,6 +623,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => navigate(`/settings/${item.id}`)}
                 className={cn(
                   'flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-[13.5px] transition-all cursor-pointer',
@@ -437,14 +646,14 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
           {/* ─── 1. AI 模型 ─── */}
           {activeTab === 'models' && (
             <>
-              <header className="flex flex-wrap items-end justify-between gap-3">
-                <div>
+              <header className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-4">
+                <div className="min-w-0 flex-1">
                   <h1 className="font-serif-xs text-[24px] font-semibold">AI 模型</h1>
                   <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
                     已内置 DeepSeek、OpenAI 与 OpenCode Go 三个常用模板，填入密钥即可直接开聊；密钥保存在独立凭据区，永不回显明文、不进备份。
                   </p>
                 </div>
-                <Button variant="outline" size="sm" onClick={() => setAddModelOpen(true)}>
+                <Button variant="outline" size="sm" className="shrink-0" onClick={() => setAddModelOpen(true)}>
                   <Plus className="h-4 w-4" />
                   添加自定义
                 </Button>
@@ -468,8 +677,8 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
           {/* ─── 2. 定时与通知 ─── */}
           {activeTab === 'schedules' && (
             <>
-              <header className="flex flex-wrap items-start justify-between gap-3">
-                <div>
+              <header className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-4">
+                <div className="min-w-0 flex-1">
                   <h1 className="font-serif-xs text-[24px] font-semibold">定时与通知</h1>
                   <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
                     错过计划时刻后，下次启动会自动补发并显式标注「补」。当前通知通道：
@@ -505,6 +714,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                 </Button>
               </header>
               <div className="space-y-3.5">
+                <DesktopAutoStartCard />
                 {schedules.map((sch) => (
                   <Card key={sch.id} className="p-4 space-y-3">
                     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -695,14 +905,18 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                   排盘与交互口径对齐星阙最新桌面规范（v3.17.0），玄枢独立实现，不依赖其他桌面工具。
                 </Banner>
               </Card>
+              <HorosaToolsSummaryCard
+                verdict={horosaStatus?.verdict}
+                refreshToken={`${horosaStatus?.verdict ?? ''}:${horosaStatus?.detail ?? ''}:${horosaStatus?.installed?.version ?? ''}`}
+              />
             </>
           )}
 
           {/* ─── 4. 扫描目录 ─── */}
           {activeTab === 'scan' && (
             <>
-              <header className="flex flex-wrap items-end justify-between gap-3">
-                <div>
+              <header className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-4">
+                <div className="min-w-0 flex-1">
                   <h1 className="font-serif-xs text-[24px] font-semibold">扫描目录</h1>
                   <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
                     登记外部工作区目录后，自动提炼项目概要进「事记」与「底稿」，不读代码正文。
@@ -711,6 +925,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                 <Button
                   variant="primary"
                   size="sm"
+                  className="shrink-0"
                   disabled={scanning}
                   onClick={async () => {
                     setScanning(true)
@@ -827,14 +1042,14 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
           {/* ─── 5. 数据与备份 ─── */}
           {activeTab === 'data' && (
             <>
-              <header className="flex flex-wrap items-end justify-between gap-3">
-                <div>
+              <header className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-4">
+                <div className="min-w-0 flex-1">
                   <h1 className="font-serif-xs text-[24px] font-semibold">数据与备份</h1>
                   <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
                     一切数据都在你本机，随时可整体备份带走。
                   </p>
                 </div>
-                <Button variant="primary" size="sm" onClick={() => setBackupModalOpen(true)}>
+                <Button variant="primary" size="sm" className="shrink-0" onClick={() => setBackupModalOpen(true)}>
                   <HardDrive className="h-4 w-4" />
                   一键备份
                 </Button>
@@ -959,7 +1174,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                 setNewProvUrl(PROTOCOL_DEFAULTS[next].baseUrl)
                 setNewProvModel(PROTOCOL_DEFAULTS[next].model)
               }}
-              className="h-9 w-full rounded-[10px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-3 text-[13px] text-[var(--xs-text-primary)] outline-none focus:border-[var(--xs-brand)]"
+              className="h-9 w-full rounded-[10px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-3 text-[13px] text-[var(--xs-text-primary)] focus:border-[var(--xs-brand)]"
             >
               <option value="OpenAI 兼容">OpenAI 兼容</option>
               <option value="Anthropic 原生">Anthropic 原生</option>

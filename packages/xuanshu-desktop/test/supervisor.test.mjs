@@ -116,7 +116,7 @@ describe('xuanshu-desktop supervisor state machine', () => {
     expect(timers.pending()).toHaveLength(0)
   })
 
-  it('stop() 先发 SIGTERM 不触发重拉，超时才升级 SIGKILL', async () => {
+  it('stop() 先发 SIGTERM 不触发重拉，超时才升级 SIGKILL（非 win32）', async () => {
     const child = makeFakeChild(3001)
     const timers = makeFakeTimers()
     const sup = createDesktopSupervisor({
@@ -124,6 +124,7 @@ describe('xuanshu-desktop supervisor state machine', () => {
       serverEntry: 'packages/xuanshu-server/src/cli.mjs',
       home: 'E:\\qa-home',
       timers,
+      platform: 'linux',
       stopTimeoutMs: 250,
     })
 
@@ -155,6 +156,95 @@ describe('xuanshu-desktop supervisor state machine', () => {
     child.emit('error', new Error('mock spawn failure'))
     expect(await stopping).toEqual({ stopped: true, forced: false })
     expect(sup.getState().phase).toBe('stopped')
+  })
+
+  it('非 win32 下 stop() 超时强杀时先调用 killTree 清理整棵进程树，已退出子进程不再误杀 PID', async () => {
+    const child = makeFakeChild(3003)
+    const timers = makeFakeTimers()
+    const killedPids = []
+    const sup = createDesktopSupervisor({
+      spawn: () => child,
+      serverEntry: 'packages/xuanshu-server/src/cli.mjs',
+      home: 'E:\\qa-home',
+      timers,
+      platform: 'linux',
+      stopTimeoutMs: 200,
+      killTree: (pid) => killedPids.push(pid),
+    })
+    sup.start()
+    const stopping = sup.stop()
+    expect(killedPids).toEqual([])
+    timers.runNext()
+    expect(killedPids).toEqual([3003])
+    expect(child.kills).toEqual(['SIGTERM', 'SIGKILL'])
+    child.emit('exit', null, 'SIGKILL')
+    expect(await stopping).toEqual({ stopped: true, forced: true })
+
+    // 已经具备 numeric exitCode 的子进程不应再执行 killTree
+    const exitedChild = makeFakeChild(3004)
+    exitedChild.exitCode = 0
+    const timers2 = makeFakeTimers()
+    const killedPids2 = []
+    const sup2 = createDesktopSupervisor({
+      spawn: () => exitedChild,
+      serverEntry: 'packages/xuanshu-server/src/cli.mjs',
+      home: 'E:\\qa-home',
+      timers: timers2,
+      platform: 'linux',
+      stopTimeoutMs: 200,
+      killTree: (pid) => killedPids2.push(pid),
+    })
+    sup2.start()
+    const stopping2 = sup2.stop()
+    timers2.runNext()
+    expect(killedPids2).toEqual([])
+    exitedChild.emit('exit', 0, null)
+    await stopping2
+  })
+
+  it('win32 下 stop() 即使子进程立刻退出，也必须已先触发 killTree(child.pid) 整树回收', async () => {
+    const child = makeFakeChild(3005)
+    child.kill = (sig) => {
+      child.kills.push(sig)
+      child.exitCode = 0
+      child.emit('exit', 0, null)
+      return true
+    }
+    const timers = makeFakeTimers()
+    const killedPids = []
+    const sup = createDesktopSupervisor({
+      spawn: () => child,
+      serverEntry: 'packages/xuanshu-server/src/cli.mjs',
+      home: 'E:\\qa-home',
+      timers,
+      platform: 'win32',
+      stopTimeoutMs: 200,
+      killTree: (pid) => killedPids.push(pid),
+    })
+    sup.start()
+    const outcome = await sup.stop()
+    expect(killedPids).toEqual([3005])
+    expect(outcome).toEqual({ stopped: true, forced: false })
+    expect(sup.getState().phase).toBe('stopped')
+    expect(timers.pending()).toHaveLength(0)
+
+    const exitedChild = makeFakeChild(3006)
+    exitedChild.exitCode = 0
+    const killedPids2 = []
+    const sup2 = createDesktopSupervisor({
+      spawn: () => exitedChild,
+      serverEntry: 'packages/xuanshu-server/src/cli.mjs',
+      home: 'E:\\qa-home',
+      timers: makeFakeTimers(),
+      platform: 'win32',
+      stopTimeoutMs: 200,
+      killTree: (pid) => killedPids2.push(pid),
+    })
+    sup2.start()
+    const stopping2 = sup2.stop()
+    expect(killedPids2).toEqual([])
+    exitedChild.emit('exit', 0, null)
+    await stopping2
   })
 })
 

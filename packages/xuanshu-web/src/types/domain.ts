@@ -1,4 +1,4 @@
-export type PrototypeMode =
+export type AppMode =
   | 'normal'
   | 'coldStart'
   | 'noModel'
@@ -214,14 +214,111 @@ export interface MountItem {
   summary: string
 }
 
+export interface HorosaToolCategory {
+  key: string
+  label: string
+  count: number
+  readOnlyCount: number
+  blockedCount: number
+  sampleNames: string[]
+}
+
+export interface HorosaToolsInfo {
+  connected: boolean
+  url: string
+  version: string | null
+  targetVersion: string
+  reason?: string | null
+  detail: string
+  totalCount: number
+  readOnlyCount: number
+  blockedCount: number
+  categories: HorosaToolCategory[]
+  pinnedNames: string[]
+  pinnedMax: number
+  maxCallsPerTurn: number
+  timeoutMs: number
+  searchToolName: string
+  strategy: string
+}
+
 export interface ToolCallItem {
   id: string
+  name?: string
   title: string
   source: string
-  status: 'done' | 'running' | 'rejected'
+  version?: string
+  status: 'done' | 'running' | 'rejected' | 'error' | 'gate'
   durationMs: number
   paramsSummary: string
   resultSummary: string
+  errorCode?: string
+  recoveryHint?: string
+  keyPoints?: string[]
+  createdAt?: string
+}
+
+export type HecanLaneStatus = 'done' | 'timeout' | 'error' | 'gate' | 'blocked'
+
+export interface HecanLane {
+  tool: string
+  label: string
+  status: HecanLaneStatus
+  durationMs: number
+  errorCode?: string
+  errorMessage?: string
+  recoveryHint?: string
+  summary?: string
+  evidenceCard: ToolCallItem
+}
+
+export interface HecanBirthBasis {
+  used: boolean
+  profileId?: string
+  label?: string
+  date?: string
+  time?: string
+  place?: string
+  note?: string
+}
+
+export interface HecanResult {
+  id: string
+  layer: 'evidence'
+  layerLabel: string
+  mode: 'horosa_hecan' | 'concurrent_fallback' | 'offline'
+  status: 'done' | 'partial' | 'degraded' | 'offline'
+  query: string
+  convergenceState: 'converged' | 'divergent' | 'partial' | 'degraded' | 'offline'
+  convergenceLabel: string
+  requestedTools: string[]
+  maxTools: number
+  birthBasis?: HecanBirthBasis
+  totalCount: number
+  succeededCount: number
+  absentCount: number
+  lanes: HecanLane[]
+  convergenceSummary: string
+  agreements: string[]
+  divergences: string[]
+  caliberConflicts: string[]
+  synthesisMode: 'ai' | 'deterministic' | 'none'
+  synthesisNote?: string
+  fallbackReason?: string
+  errorCode?: string
+  errorMessage?: string
+  recoveryHint?: string
+  version?: string | null
+  createdAt: string
+}
+
+export interface HecanRunResponse {
+  ok: boolean
+  status: 'done' | 'partial' | 'degraded' | 'offline'
+  errorCode?: string
+  error?: string
+  message?: any
+  hecan: HecanResult
 }
 
 export interface ApprovalCard {
@@ -254,12 +351,118 @@ export interface BestOfRound {
   rejected?: boolean
 }
 
+export interface SynastryMissingProfile {
+  id: string
+  label: string
+  relation: string
+  reason: string
+}
+
+export interface SynastryBasisDifference {
+  kind: string
+  severity: 'warning' | 'info'
+  message: string
+}
+
+export interface SynastryParticipant {
+  id: string
+  label: string
+  relation: string
+  gender: '男' | '女'
+  birth: {
+    date: string
+    time: string
+    place: string
+    longitude: number
+    latitude: number
+    zone: string
+    utcOffset: string
+    dstActive: boolean
+    dstNote: string
+    timeAlg: number
+    timeAlgLabel: string
+    calendar: string
+    lunar: string | null
+    trueSolar: string | null
+  }
+  pillars: { year: string; month: string; day: string; hour: string }
+  pillarMeta?: {
+    year: { tenGod: string; nayin: string }
+    month: { tenGod: string; nayin: string }
+    day: { tenGod: string; nayin: string }
+    hour: { tenGod: string; nayin: string }
+  } | null
+  dayMaster: { stem: string; element: string; polarity: string; desc: string }
+  pattern: string
+  elements: {
+    source: 'detail' | 'pillars-count'
+    items: Array<{ element: string; pct: number; label: string }>
+    strongest: string
+    weakest: string
+  }
+  dayun: {
+    currentStep: { order: string; gz: string; startYear: number; endYear: number; startAge: number } | null
+    currentYear: { year: number; age: number; gz: string; xiaoyun: string } | null
+  }
+  horosaVersion: string | null
+}
+
+export interface SynastryDayMasterRelation {
+  fromId: string
+  toId: string
+  fromLabel: string
+  toLabel: string
+  fromDayMaster: string
+  toDayMaster: string
+  relation: string
+  summary: string
+}
+
+export interface SynastryBranchInteraction {
+  pairLabel: string
+  fromLabel: string
+  toLabel: string
+  dayBranches: string
+  note: string
+}
+
+export interface SynastrySnapshot {
+  schema: 'xuanshu/synastry@1'
+  id: string
+  generatedAt: string
+  nowYear: number
+  basis: 'horosa-relative' | 'snapshot-deterministic'
+  basisLabel: string
+  fallbackReason: string | null
+  engine: {
+    tool: string | null
+    version: string | null
+    sourceLabel: string
+  }
+  horosaRelative: {
+    tool: string
+    version: string | null
+    summary: string
+    excerpt: string
+  } | null
+  participants: SynastryParticipant[]
+  basisDifferences: SynastryBasisDifference[]
+  dayMasterRelations: SynastryDayMasterRelation[]
+  branchInteractions: SynastryBranchInteraction[]
+  summaryLines: string[]
+}
+
+export type SynastryCompareResult =
+  | { ok: true; synastry: SynastrySnapshot }
+  | { ok: false; error: string; missing?: SynastryMissingProfile[]; message: string }
+
 export interface ContextSnapshot {
   baseplateIncluded: boolean
   digaoIncluded: boolean
   puTitles: string[]
   mounts: Array<{ name: string; kind: '工作区' | '配方'; keptChars: number; originalChars: number }>
   budgetChars: number
+  synastry?: SynastrySnapshot | null
 }
 
 export interface ChatMessage {
@@ -269,6 +472,7 @@ export interface ChatMessage {
   createdAt: string
   status?: 'done' | 'error'
   toolCalls?: ToolCallItem[]
+  hecan?: HecanResult
   approval?: ApprovalCard
   bestOf?: BestOfRound
   contextSnapshot?: ContextSnapshot
@@ -284,6 +488,8 @@ export interface ConsultSession {
   unread: boolean
   defaultPus: string[]
   defaultMounts: string[]
+  hasSynastry?: boolean
+  synastry?: SynastrySnapshot | null
   turnCount?: number
   messages: ChatMessage[]
 }
@@ -294,6 +500,8 @@ export interface SessionDraftState {
   mountedIds: string[]
   bestOfEnabled: boolean
   bestOfLanes: number
+  autoTools: boolean
+  autoToolsTouched?: boolean
   scrollTop: number
 }
 

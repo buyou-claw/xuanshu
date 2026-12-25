@@ -10,6 +10,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createDesktopNotifyServer } from '../../../../packages/xuanshu-desktop/src/notify-server.mjs'
 import { createXuanshuServer } from '../../../../packages/xuanshu-server/src/server.mjs'
+import { startMockHorosaMcp } from './lib/mock-mcp.mjs'
+import { resolveRealLlmConfig, runRealLlmSmoke } from './lib/real-llm-smoke.mjs'
+import { assertNoSecrets, readHorosaMcpToken, redactText, redactValue } from './lib/redact.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '..', '..', '..', '..')
@@ -26,8 +29,17 @@ if (args.includes('--help') || args.includes('-h')) {
     '  --playwright-dir <dir>   Path to playwright package directory',
     '  --channel <name>         Browser channel override (default: msedge when installed)',
     '  --headed                 Launch browser with visible window',
-    '  --with-real-horosa       Start real local horosa-skill v0.57.0 MCP and verify bazi + huangli',
+    '  --with-real-horosa       Start real local horosa-skill v0.57.0 MCP instead of loopback mock MCP',
+    '  --with-real-llm          Run minimal real-LLM smoke closed loop (fails loudly if config missing/invalid)',
+    '  --llm-config <path>      Path to isolated JSON config for --with-real-llm (never ~/.dsh)',
     '  --help                   Show this help',
+    '',
+    'Real-LLM env vars (alternative to --llm-config):',
+    '  XUANSHU_REAL_LLM_CONFIG    Path to isolated JSON config file',
+    '  XUANSHU_REAL_LLM_BASE_URL  HTTP(S) endpoint base URL',
+    '  XUANSHU_REAL_LLM_MODEL     Model identifier',
+    '  XUANSHU_REAL_LLM_API_KEY   API key (optional only for protocol "本地服务")',
+    '  XUANSHU_REAL_LLM_PROTOCOL  "OpenAI 兼容" (default) | "Anthropic 原生" | "本地服务"',
   ].join('\n'))
   process.exit(0)
 }
@@ -47,7 +59,7 @@ async function loadPlaywright() {
       const entry = join(dir, 'index.mjs')
       if (existsSync(entry)) return await import(pathToFileURL(entry).href)
       const cjsEntry = join(dir, 'index.js')
-      if (existsSync(cjsEntry)) {
+      if (cjsEntry && existsSync(cjsEntry)) {
         const mod = await import(pathToFileURL(cjsEntry).href)
         return mod.default ?? mod
       }
@@ -95,6 +107,94 @@ function checkPortFree(port, host = '127.0.0.1') {
   })
 }
 
+function rectsOverlap(a, b) {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+}
+
+async function assertToastsDoNotOcclude(page, buttonLocator, label) {
+  const toasts = page.locator('[data-toast-item="true"]')
+  const toastCount = await toasts.count()
+  const btnCount = await buttonLocator.count()
+  let checkedPairs = 0
+  for (let i = 0; i < toastCount; i += 1) {
+    const tEl = toasts.nth(i)
+    if (!(await tEl.isVisible().catch(() => false))) continue
+    const tBox = await tEl.boundingBox()
+    if (!tBox) continue
+    for (let j = 0; j < btnCount; j += 1) {
+      const bEl = buttonLocator.nth(j)
+      if (!(await bEl.isVisible().catch(() => false))) continue
+      const bBox = await bEl.boundingBox()
+      if (!bBox) continue
+      checkedPairs += 1
+      assert.equal(
+        rectsOverlap(tBox, bBox),
+        false,
+        `toast #${i + 1} overlaps primary button "${label}" (#${j + 1}): toast=${JSON.stringify(tBox)} btn=${JSON.stringify(bBox)}`,
+      )
+    }
+  }
+  return { toastCount, checkedPairs }
+}
+
+async function ensureTheme(page, targetTheme) {
+  const current = await page.evaluate(() => document.documentElement.getAttribute('data-theme'))
+  if (current === targetTheme) return
+  const toggleName = targetTheme === 'dark' ? '切换为深色模式' : '切换为浅色模式'
+  await page.getByRole('button', { name: toggleName }).click()
+  await page.waitForTimeout(200)
+  const after = await page.evaluate(() => document.documentElement.getAttribute('data-theme'))
+  assert.equal(after, targetTheme, `data-theme switched to ${targetTheme} (got ${after})`)
+}
+
+async function checkViewportLayout(page, label) {
+  const metrics = await page.evaluate(() => {
+    const vw = document.documentElement.clientWidth
+    const docScrollWidth = document.documentElement.scrollWidth
+    const overflowContainers = []
+    const scrollables = [...document.querySelectorAll('main > div, main section, header, nav')]
+    for (const el of scrollables) {
+      const style = window.getComputedStyle(el)
+      if (style.overflowX === 'auto' || style.overflowX === 'scroll') continue
+      if (el.scrollWidth > el.clientWidth + 2) {
+        overflowContainers.push({
+          tag: el.tagName.toLowerCase(),
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        })
+      }
+    }
+
+    const clipped = []
+    const targets = [...document.querySelectorAll('header button, nav button, main h1, main h2')]
+    for (const el of targets) {
+      const rect = el.getBoundingClientRect()
+      if (rect.width === 0 || rect.height === 0) continue
+      const style = window.getComputedStyle(el)
+      if (style.visibility === 'hidden' || style.opacity === '0') continue
+      const text = (el.textContent || '').trim().slice(0, 28)
+      if (rect.right > vw + 2 || rect.left < -2) {
+        clipped.push({ reason: 'viewport-x', text, left: Math.round(rect.left), right: Math.round(rect.right), vw })
+      }
+      if (el.tagName === 'BUTTON' && el.scrollHeight > el.clientHeight + 6) {
+        clipped.push({ reason: 'button-y', text, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight })
+      }
+    }
+    return { vw, docScrollWidth, overflowContainers, clipped }
+  })
+
+  assert.ok(
+    metrics.docScrollWidth <= metrics.vw + 1,
+    `[${label}] horizontal overflow detected: scrollWidth=${metrics.docScrollWidth} > clientWidth=${metrics.vw}`,
+  )
+  assert.equal(
+    metrics.clipped.length,
+    0,
+    `[${label}] clipped/truncated header/nav/heading elements: ${JSON.stringify(metrics.clipped)}`,
+  )
+  return metrics
+}
+
 async function startMockReasoningLlm() {
   const capturedRequests = []
   let bestOfLaneSeen = 0
@@ -108,12 +208,17 @@ async function startMockReasoningLlm() {
     } catch {
       parsed = {}
     }
-    const sys = String(parsed.messages?.[0]?.content || '')
-    const lastUser = [...(parsed.messages || [])].reverse().find((m) => m.role === 'user')?.content || ''
+    const messages = Array.isArray(parsed.messages) ? parsed.messages : []
+    const sys = String(messages[0]?.content || '')
+    const lastUser = [...messages].reverse().find((m) => m.role === 'user')?.content || ''
+    const toolResults = messages.filter((m) => m.role === 'tool')
     capturedRequests.push({
       url: req.url,
       stream: Boolean(parsed.stream),
       maxTokens: parsed.max_tokens,
+      toolsCount: Array.isArray(parsed.tools) ? parsed.tools.length : 0,
+      toolResultsCount: toolResults.length,
+      hasSynastrySystem: sys.includes('本次合盘对照依据'),
       sysHead: sys.slice(0, 60),
       lastUser: String(lastUser).slice(0, 120),
     })
@@ -173,6 +278,52 @@ async function startMockReasoningLlm() {
       connection: 'keep-alive',
     })
     const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`)
+
+    if (lastUser.includes('[HOROSA-TOOL]')) {
+      if (toolResults.length === 0) {
+        send({
+          choices: [{
+            delta: {
+              tool_calls: [{
+                index: 0,
+                id: 'tc-search-1',
+                type: 'function',
+                function: { name: 'xuanshu_search_horosa_tools', arguments: JSON.stringify({ query: '黄历' }) },
+              }],
+            },
+            finish_reason: 'tool_calls',
+          }],
+        })
+        res.write('data: [DONE]\n\n')
+        res.end()
+        return
+      }
+      if (toolResults.length === 1) {
+        send({
+          choices: [{
+            delta: {
+              tool_calls: [{
+                index: 0,
+                id: 'tc-huangli-1',
+                type: 'function',
+                function: { name: 'horosa_cn_huangli', arguments: JSON.stringify({ date: '2026-12-25' }) },
+              }],
+            },
+            finish_reason: 'tool_calls',
+          }],
+        })
+        res.write('data: [DONE]\n\n')
+        res.end()
+        return
+      }
+      send({ choices: [{ delta: { role: 'assistant', reasoning_content: '已读取黄历技法依据，整理可执行结论。' } }] })
+      await sleep(150)
+      send({ choices: [{ delta: { content: '已依据底座技法实查结果整理：今日宜梳理旧案、书面沟通，重要约定尽量落书面。' } }] })
+      send({ choices: [{ delta: {}, finish_reason: 'stop' }] })
+      res.write('data: [DONE]\n\n')
+      res.end()
+      return
+    }
 
     if (lastUser.includes('[EXHAUST]')) {
       send({ choices: [{ delta: { role: 'assistant', reasoning_content: '正在展开超长推理链条…' } }] })
@@ -260,6 +411,30 @@ function findDirContaining(rootDir, fileName) {
 }
 
 async function main() {
+  const withRealHorosa = args.includes('--with-real-horosa')
+  const withRealLlm = args.includes('--with-real-llm')
+  const secretRegistry = []
+  const registerSecret = (val) => {
+    if (typeof val === 'string' && val.trim().length >= 4 && !secretRegistry.includes(val.trim())) {
+      secretRegistry.push(val.trim())
+    }
+  }
+  const safeLog = (msg) => console.log(redactText(msg, secretRegistry))
+  const safeError = (msg) => console.error(redactText(msg, secretRegistry))
+
+  // 若启用 --with-real-llm，先于任何临时目录/端口创建完成严格校验（缺凭据/非法配置大声报错，绝不回退 mock）
+  let realLlmConfig = null
+  if (withRealLlm) {
+    try {
+      realLlmConfig = resolveRealLlmConfig({ args, env: process.env })
+      if (realLlmConfig.apiKey) registerSecret(realLlmConfig.apiKey)
+    } catch (err) {
+      safeError(`[FAIL] real-llm-config — ${err instanceof Error ? err.message : String(err)}`)
+      process.exitCode = 1
+      return
+    }
+  }
+
   if (!existsSync(join(DEFAULT_DIST, 'index.html'))) {
     throw new Error('packages/xuanshu-web/dist/index.html missing. Run `pnpm build:v2` first.')
   }
@@ -287,18 +462,26 @@ async function main() {
   writeFileSync(join(workspaceDir, 'proj-beta', 'README.md'), '# proj-beta\nBeta project metadata\n', 'utf8')
   writeFileSync(join(workspaceDir, 'node_modules', 'ignored', 'README.md'), '# ignored\nShould be excluded\n', 'utf8')
 
-  const withRealHorosa = args.includes('--with-real-horosa')
   const syntheticApiKey = `sk-verify-${createHash('sha256').update(stamp).digest('hex').slice(0, 16)}`
   const notifyToken = `nt-verify-${createHash('sha256').update(`${stamp}-n`).digest('hex').slice(0, 16)}`
+  registerSecret(syntheticApiKey)
+  registerSecret(notifyToken)
+
   const receivedNotifications = []
+  const modeLabel = withRealLlm
+    ? `${withRealHorosa ? 'real-horosa-v0.57.0' : 'mock-horosa-mcp'}+real-llm-smoke`
+    : `${withRealHorosa ? 'real-horosa-v0.57.0' : 'mock-horosa-mcp'}+mock-llm`
+
   const report = {
     startedAt: new Date().toISOString(),
     outDir,
-    mode: withRealHorosa ? 'real-horosa-v0.57.0+mock-llm' : 'isolated-mock-reasoning-llm',
+    mode: modeLabel,
     browser: null,
     doctor: {},
     steps: [],
     knownBugsObserved: {},
+    uiChecks: {},
+    realLlm: null,
     consoleErrors: [],
     expectedConsoleErrors: [],
     pageErrors: [],
@@ -308,26 +491,33 @@ async function main() {
   }
 
   const record = (name, ok, detail = '') => {
-    report.steps.push({ name, ok, detail })
-    console.log(`[${ok ? 'PASS' : 'FAIL'}] ${name}${detail ? ` — ${detail}` : ''}`)
+    const cleanDetail = redactText(detail, secretRegistry)
+    report.steps.push({ name, ok, detail: cleanDetail })
+    safeLog(`[${ok ? 'PASS' : 'FAIL'}] ${name}${cleanDetail ? ` — ${cleanDetail}` : ''}`)
   }
 
   const capture = async (page, label) => {
     await page.screenshot({ path: join(screensDir, `${label}.png`) })
-    const aria = await page.locator('body').ariaSnapshot()
+    const rawAria = await page.locator('body').ariaSnapshot()
+    const aria = redactText(rawAria, secretRegistry)
+    assertNoSecrets(aria, secretRegistry, `screens/${label}.aria.txt`)
     writeFileSync(join(screensDir, `${label}.aria.txt`), aria, 'utf8')
   }
 
   let mockLlm = null
+  let mockMcp = null
   let notifySrv = null
   let notifyUrl = null
   let srv = null
   let browser = null
   let chosenPort = null
+  let dataDir = null
   let horosaPort = 8765
 
   try {
-    mockLlm = await startMockReasoningLlm()
+    if (!withRealLlm) {
+      mockLlm = await startMockReasoningLlm()
+    }
     notifySrv = createDesktopNotifyServer({
       token: notifyToken,
       showNotification: (payload) => {
@@ -337,9 +527,14 @@ async function main() {
     })
     const notifyListening = await notifySrv.listen()
     notifyUrl = notifyListening.url
+
     if (withRealHorosa) {
       horosaPort = await getFreePort()
+    } else {
+      mockMcp = await startMockHorosaMcp()
+      horosaPort = mockMcp.port
     }
+
     srv = await createXuanshuServer({
       home: tempHome,
       port: 0,
@@ -351,10 +546,16 @@ async function main() {
       notifyToken,
     })
     chosenPort = srv.port
-    const dataDir = srv.dataDir
+    dataDir = srv.dataDir
+    registerSecret(readHorosaMcpToken(dataDir))
+
     report.doctor.initial = await doctorCheck(srv.url, tempHome)
     assert.equal(report.doctor.initial.notifyChannel, 'desktop-loopback', 'notifyChannel reports desktop-loopback')
-    record('doctor-initial', true, `url=${srv.url} schema=v${report.doctor.initial.schemaVersion} notify=desktop-loopback${withRealHorosa ? ` horosaPort=${horosaPort}` : ''}`)
+    record(
+      'doctor-initial',
+      true,
+      `url=${srv.url} schema=v${report.doctor.initial.schemaVersion} notify=desktop-loopback horosa=${withRealHorosa ? `real:${horosaPort}` : `mock:${horosaPort}`}`,
+    )
 
     const pw = await loadPlaywright()
     const edgeExe = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
@@ -365,14 +566,40 @@ async function main() {
     })
     report.browser = channel || 'playwright-chromium'
 
+    // ─── 分支 A：显式 --with-real-llm 最小真实闭环冒烟 ───
+    if (withRealLlm) {
+      const realCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+      const realPage = await realCtx.newPage()
+      realPage.on('console', (m) => { if (m.type() === 'error') report.consoleErrors.push(redactText(m.text(), secretRegistry)) })
+      realPage.on('pageerror', (e) => report.pageErrors.push(redactText(e.message, secretRegistry)))
+
+      report.realLlm = await runRealLlmSmoke({
+        page: realPage,
+        srvUrl: srv.url,
+        llmConfig: realLlmConfig,
+        capture,
+        record,
+        secrets: secretRegistry,
+      })
+      assert.equal(report.consoleErrors.length, 0, `unexpected console errors: ${report.consoleErrors.join('; ')}`)
+      assert.equal(report.pageErrors.length, 0, `page errors: ${report.pageErrors.join('; ')}`)
+      record('zero-unexpected-browser-errors', true, '0 unexpected console errors, 0 page errors')
+      await realPage.close()
+      await realCtx.close()
+      report.ok = true
+      return
+    }
+
+    // ─── 分支 B：默认离线全旅程（保留全部既有 10 条老旅程 + 新增 5 条 v2.1 旅程） ───
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
     const page = await context.newPage()
-    page.on('console', (m) => { if (m.type() === 'error') report.consoleErrors.push(m.text()) })
-    page.on('pageerror', (e) => report.pageErrors.push(e.message))
+    page.on('console', (m) => { if (m.type() === 'error') report.consoleErrors.push(redactText(m.text(), secretRegistry)) })
+    page.on('pageerror', (e) => report.pageErrors.push(redactText(e.message, secretRegistry)))
 
     const now = new Date()
     const todayDatePrefix = `${now.getFullYear()} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日`
 
+    // 1. coldstart-bazi-and-edit
     await page.goto(srv.url, { waitUntil: 'networkidle' })
     await page.waitForTimeout(400)
     const coldBody = (await page.textContent('body')) || ''
@@ -414,7 +641,7 @@ async function main() {
       assert.equal(baziReady, true, 'real horosa-skill v0.57.0 returned 4 pillars')
       await page.waitForTimeout(600)
     } else {
-      await page.waitForTimeout(550)
+      await page.waitForTimeout(600)
     }
     const afterCast = (await page.textContent('body')) || ''
     assert.ok(afterCast.includes('1998-11-23') && afterCast.includes('14:25') && afterCast.includes('湖北 · 武汉'), 'non-default birth info renders on Today')
@@ -469,8 +696,8 @@ async function main() {
     report.knownBugsObserved.archiveDuplicateEditButtons = await page.getByRole('button', { name: '修改出生信息' }).count()
     assert.equal(report.knownBugsObserved.archiveDuplicateEditButtons, 1, '/archive/mingpan shows exactly one 修改出生信息 button')
 
-    // Multi-person bazi profile add -> switch -> verify
-    await page.getByRole('button', { name: '新增命盘' }).click()
+    // Multi-person bazi profile add -> switch -> verify (note: SynastryPanel also shows 新增命盘 when profiles.length < 2)
+    await page.getByRole('button', { name: '新增命盘' }).first().click()
     const addProfDlg = page.getByRole('dialog').last()
     await addProfDlg.getByPlaceholder(/伴侣、母亲/).fill('伴侣')
     await addProfDlg.locator('select').first().selectOption('伴侣')
@@ -490,12 +717,12 @@ async function main() {
       }
     }
     assert.equal(addedProfVisible, true, 'secondary profile added and activated')
-    // Switch back to 本人
-    await page.getByRole('button', { name: /^本人/ }).click()
+    await page.getByRole('button', { name: /^本人/ }).first().click()
     await page.waitForTimeout(450)
     assert.ok(((await page.textContent('body')) || '').includes('1998-11-23'), 'switching back to 本人 restores 1998-11-23 chart')
     record('coldstart-bazi-and-edit', true, 'prefill+customCoords+multiProfile verified, no MOCK_BAZI leak, single archive edit button')
 
+    // 2. model-config-key-isolation (+ dynamic horosa discovery check)
     await page.getByRole('button', { name: '设置', exact: true }).click()
     await page.getByRole('button', { name: '添加自定义' }).click()
     const provModal = page.getByRole('dialog').last()
@@ -511,17 +738,22 @@ async function main() {
     const provApiRes = await fetch(`${srv.url}/api/providers`)
     assert.equal(provApiRes.ok, true, '/api/providers returns 200')
     const provApiText = await provApiRes.text()
-    assert.ok(!provApiText.includes(syntheticApiKey), 'plaintext API key never returned by API')
+    assertNoSecrets(provApiText, secretRegistry, '/api/providers')
     await capture(page, '03-settings-model')
-    if (withRealHorosa) {
-      await page.getByRole('button', { name: '玄学底座' }).click()
-      await page.waitForTimeout(400)
-      const hBody = (await page.textContent('body')) || ''
-      assert.ok(hBody.includes('回环就绪') && hBody.includes('0.57.0'), 'settings horosa page reports 回环就绪 v0.57.0')
-      await capture(page, '03b-settings-horosa-ready')
-    }
-    record('model-config-key-isolation', true, 'secret absent in UI and API')
 
+    await page.getByRole('button', { name: '玄学底座' }).click()
+    await page.waitForTimeout(450)
+    const hBody = (await page.textContent('body')) || ''
+    assert.ok(hBody.includes('回环就绪') && hBody.includes('可用技法动态发现'), 'settings horosa page reports 回环就绪 + dynamic discovery')
+    if (withRealHorosa) {
+      assert.ok(hBody.includes('0.57.0'), 'settings horosa page reports v0.57.0')
+    } else {
+      assert.ok(hBody.includes(`已发现 ${mockMcp.tools.length} 项`), `settings horosa reports exact dynamic count ${mockMcp.tools.length}`)
+    }
+    await capture(page, '03b-settings-horosa-ready')
+    record('model-config-key-isolation', true, `secret absent in UI/API + horosa=${withRealHorosa ? 'real' : `mock(${mockMcp.tools.length})`}`)
+
+    // 3. pu-create-edit-unsaved-delete
     const pusDir = join(dataDir, 'pus')
     await page.getByRole('button', { name: '档案', exact: true }).click()
     await page.getByRole('tab', { name: '谱' }).click()
@@ -594,6 +826,7 @@ async function main() {
     await capture(page, '04-archive-pu-created')
     record('pu-create-edit-unsaved-delete', true, '_base guard + preview gate + unsaved guard + delete verified')
 
+    // 4. cang-isolation-and-edge
     await page.getByRole('button', { name: /藏库/ }).click()
     await page.getByRole('button', { name: '登记指针' }).first().click()
     const cangDlg = page.getByRole('dialog').last()
@@ -645,6 +878,7 @@ async function main() {
     await capture(page, '05-cang-registered')
     record('cang-isolation-and-edge', true, 'validation + tag dedupe + invalid tab + safe remove verified')
 
+    // 5. scan-shiji-digao-tombstone
     await page.getByRole('button', { name: '设置', exact: true }).click()
     await page.getByRole('button', { name: '扫描目录' }).click()
     await page.getByPlaceholder(/粘贴本地工作区目录路径/).fill(workspaceDir)
@@ -687,6 +921,7 @@ async function main() {
     await capture(page, '07b-archive-digao')
     record('scan-shiji-digao-tombstone', true, 'exclude + tombstone + restore + digao refresh verified')
 
+    // 6. consult-reasoning-stream-and-errors
     await page.getByRole('button', { name: /^今日/ }).click()
     await page.waitForTimeout(250)
     await page.locator('#quick-ask').fill('结合当前节奏给我一份可执行的周度建议')
@@ -732,10 +967,127 @@ async function main() {
     assert.ok(searchSidebar.includes('结合当前节奏'), 'FTS5 search matches original session body')
     await page.getByPlaceholder('搜索标题或正文…').fill('')
     await page.waitForTimeout(450)
-    await page.getByText('结合当前节奏').first().click()
-    await page.waitForTimeout(350)
     record('consult-reasoning-stream-and-errors', true, `maxTokens=${streamReq.maxTokens}, FTS5 + exhaust + trunc verified`)
 
+    // 7. NEW v2.1 · horosa-tools-evidence-card
+    const toolsJson = await (await fetch(`${srv.url}/api/horosa/tools`)).json()
+    assert.equal(toolsJson.ok, true, '/api/horosa/tools returns ok')
+    assert.equal(toolsJson.connected, true, 'horosa tools connected')
+    if (withRealHorosa) {
+      assert.ok(toolsJson.totalCount >= 1, `real horosa discovered ${toolsJson.totalCount} tools`)
+    } else {
+      assert.equal(toolsJson.totalCount, mockMcp.tools.length, 'mock MCP dynamic totalCount matches tool list')
+      assert.equal(toolsJson.blockedCount, 2, 'mock MCP write/admin tools blocked by policy')
+    }
+
+    await page.getByRole('button', { name: '新问事', exact: true }).click()
+    await page.waitForTimeout(250)
+    const autoToolBtn = page.getByRole('button', { name: /^底座技法/ })
+    assert.equal(await autoToolBtn.getAttribute('aria-pressed'), 'true', '底座技法 toggle defaults to enabled when horosa ready')
+    const horosaChatPromise = page.waitForResponse(
+      (r) => r.url().includes('/api/consult/sessions/') && r.url().endsWith('/chat') && r.request().method() === 'POST',
+    )
+    await page.getByPlaceholder(/继续追问/).fill('请查一下今天黄历宜忌与节奏 [HOROSA-TOOL]')
+    await page.getByRole('button', { name: '发送' }).click()
+    const horosaChatRes = await horosaChatPromise
+    const horosaSessionMatch = /\/api\/consult\/sessions\/([^/]+)\/chat/.exec(horosaChatRes.url())
+    const horosaToolSessionId = horosaSessionMatch ? decodeURIComponent(horosaSessionMatch[1]) : ''
+    assert.ok(horosaToolSessionId, 'captured horosa tool session id')
+
+    let toolReplyReady = false
+    for (let i = 0; i < 60; i++) {
+      await page.waitForTimeout(200)
+      if (((await page.textContent('body')) || '').includes('已依据底座技法实查结果整理')) {
+        toolReplyReady = true
+        break
+      }
+    }
+    assert.equal(toolReplyReady, true, 'assistant replied after tool_calls roundtrip')
+
+    const huangliStripBtn = page.locator('button[aria-expanded]').filter({ hasText: 'horosa_cn_huangli' }).first()
+    assert.ok(await huangliStripBtn.isVisible(), 'ToolCallStrip for horosa_cn_huangli visible')
+    await huangliStripBtn.click()
+    await page.waitForTimeout(250)
+    assert.equal(await huangliStripBtn.getAttribute('aria-expanded'), 'true', 'ToolCallStrip expanded')
+    const toolBodyText = (await page.textContent('body')) || ''
+    assert.ok(toolBodyText.includes('来源工具：') && toolBodyText.includes('口径参数：') && toolBodyText.includes('关键结果：'), 'expanded evidence card shows source, params, and summary')
+    assert.ok(toolBodyText.includes('依据已取'), 'evidence card shows 依据已取 badge')
+    await capture(page, '07c-horosa-tool-evidence')
+    record(
+      'horosa-tools-evidence-card',
+      true,
+      `total=${toolsJson.totalCount}, blocked=${toolsJson.blockedCount}, ToolCallStrip expanded & verified`,
+    )
+
+    // 8. NEW v2.1 · synastry-compare-consult-and-delete-restart (delete+restart readback verified in step 14)
+    await page.getByRole('button', { name: '档案', exact: true }).click()
+    await page.getByRole('tab', { name: '命盘' }).click()
+    await page.waitForTimeout(300)
+    assert.ok(((await page.textContent('body')) || '').includes('多人命盘合盘对照'), 'SynastryPanel visible on /archive/mingpan')
+    await page.getByRole('button', { name: '生成合盘对照' }).click()
+    let synRendered = false
+    for (let i = 0; i < 60; i++) {
+      await page.waitForTimeout(250)
+      const txt = (await page.textContent('body')) || ''
+      if (txt.includes('基于此合盘开问') && txt.includes('四柱原局')) {
+        synRendered = true
+        break
+      }
+    }
+    assert.equal(synRendered, true, 'synastry comparison table rendered')
+    const synBody = (await page.textContent('body')) || ''
+    assert.ok(synBody.includes('出生口径') && synBody.includes('日主与格局') && synBody.includes('五行分布') && synBody.includes('当前岁运'), 'synastry shows full comparison dimensions')
+    assert.ok(synBody.includes('依据：'), 'synastry discloses engine basis')
+    assert.ok(synBody.includes('出生口径差异提醒') && synBody.includes('钟表时') && synBody.includes('真太阳时'), 'synastry flags timeAlg difference between 本人 and 伴侣')
+    await capture(page, '04b-synastry-compare')
+
+    const consultCreatePromise = page.waitForResponse(
+      (r) => r.url().includes('/api/bazi/compare/consult') && r.request().method() === 'POST',
+    )
+    await page.getByRole('button', { name: '基于此合盘开问' }).click()
+    const consultCreateRes = await consultCreatePromise
+    const consultCreateJson = await consultCreateRes.json()
+    assert.equal(consultCreateJson.ok, true, '/api/bazi/compare/consult returned ok')
+    const synastrySessionId = consultCreateJson.session.id
+    assert.equal(consultCreateJson.session.messages.length, 0, 'no fake user message created on synastry consult start')
+
+    await page.waitForTimeout(450)
+    const synConsultBody = (await page.textContent('body')) || ''
+    assert.ok(synConsultBody.includes('已带入合盘对照依据，直接提问即可'), 'empty synastry consult state visible (no fake user message)')
+    const capsuleBtn = page.getByRole('button', { name: /本次依据/ }).first()
+    assert.ok(((await capsuleBtn.textContent()) || '').includes('合盘对照 2 人'), 'ContextCapsule pill summarizes synastry snapshot')
+    await capsuleBtn.click()
+    await page.waitForTimeout(250)
+    const expandedCapsuleText = (await page.textContent('body')) || ''
+    assert.ok(
+      expandedCapsuleText.includes('本人') &&
+      expandedCapsuleText.includes('伴侣') &&
+      expandedCapsuleText.includes('此合盘对照快照已独立随会话持久化保存'),
+      'expanded ContextCapsule renders full synastry participants and persistence notice',
+    )
+    await capture(page, '04c-synastry-consult')
+
+    const synFollowupPromise = page.waitForResponse(
+      (r) => r.url().includes(`/api/consult/sessions/${synastrySessionId}/chat`) && r.request().method() === 'POST',
+    )
+    await page.getByPlaceholder(/继续追问/).fill('我们在重大决定上如何协调节奏？')
+    await page.getByRole('button', { name: '发送' }).click()
+    await synFollowupPromise
+    for (let i = 0; i < 60; i++) {
+      await page.waitForTimeout(200)
+      if (((await page.textContent('body')) || '').includes('每周留半天做无干扰复盘')) break
+    }
+    const synLlmReq = [...mockLlm.capturedRequests].reverse().find((r) => r.lastUser.includes('我们在重大决定上如何协调节奏'))
+    assert.ok(synLlmReq && synLlmReq.hasSynastrySystem, 'synastry follow-up LLM request carried 本次合盘对照依据 in system prompt')
+    record(
+      'synastry-compare-consult-and-delete-restart',
+      true,
+      `basis=${consultCreateJson.synastry?.basis}, noFakeUserMsg=true, session=${synastrySessionId} (post-delete restart verified at end)`,
+    )
+
+    // 9. cang-mount-exclusion-and-sediment
+    await page.getByText('结合当前节奏').first().click()
+    await page.waitForTimeout(350)
     await page.getByRole('button', { name: '临时挂载' }).click()
     await page.waitForTimeout(300)
     const mountDlg1 = page.getByRole('dialog').last()
@@ -761,15 +1113,16 @@ async function main() {
     assert.ok(sedSavedText.includes('问事沉淀') && sedSavedText.includes('遇到高消耗周期优先保证睡眠与书面确认') && !sedSavedText.includes('{"addition"'), 'confirmed sediment written as clean Markdown')
     record('cang-mount-exclusion-and-sediment', true, 'mount isolation + cancel hash + clean Markdown commit verified')
 
+    // 10. bestof-concurrent-fallback
     await page.getByRole('button', { name: '新问事', exact: true }).click()
     await page.waitForTimeout(250)
-    await page.getByRole('button', { name: '合参模式' }).click()
+    await page.getByRole('button', { name: '多 AI 合参（输出层）' }).click()
     await page.getByRole('button', { name: '2路' }).click()
     await page.getByPlaceholder(/输入问题，将同时交由/).fill('帮我评估下季度节奏 [BESTOF-FAIL]')
-    await page.getByRole('button', { name: '发起 2 路合参' }).click()
+    await page.getByRole('button', { name: '发起 2 路多 AI 合参' }).click()
     await page.waitForTimeout(250)
     assert.ok(((await page.textContent('body')) || '').includes('确认发起 2 路多 AI 合参'), 'bestof confirm dialog appears')
-    await page.getByRole('button', { name: '确认发起合参' }).click()
+    await page.getByRole('button', { name: '确认发起多 AI 合参' }).click()
     await page.waitForTimeout(1000)
     const failRoundText = (await page.textContent('body')) || ''
     assert.ok(failRoundText.includes('仅 1 路成功返回'), 'single-lane failure isolated honestly')
@@ -783,8 +1136,8 @@ async function main() {
     await page.waitForTimeout(350)
 
     await page.getByPlaceholder(/输入问题，将同时交由/).fill('再比一次判官降级 [BESTOF-JUDGE]')
-    await page.getByRole('button', { name: '发起 2 路合参' }).click()
-    await page.getByRole('button', { name: '确认发起合参' }).click()
+    await page.getByRole('button', { name: '发起 2 路多 AI 合参' }).click()
+    await page.getByRole('button', { name: '确认发起多 AI 合参' }).click()
     await page.waitForTimeout(1200)
     const judgeFallbackText = (await page.textContent('body')) || ''
     assert.ok(judgeFallbackText.includes('结构化判定不可用'), 'invalid judge JSON triggers fallback when >=2 lanes succeed')
@@ -793,6 +1146,7 @@ async function main() {
     await capture(page, '09-bestof-round')
     record('bestof-concurrent-fallback', true, `lane2OutageIsolated + invalidJudgeFallback + adopted, failedAdoptBtnBug=${report.knownBugsObserved.bestOfFailedCandidateAdoptEnabled}`)
 
+    // 11. recipe-draft-export-mount
     await page.getByRole('button', { name: '配方', exact: true }).click()
     await page.waitForTimeout(250)
     await page.getByRole('button', { name: '新建', exact: true }).click()
@@ -822,6 +1176,227 @@ async function main() {
     await mountDlg3.getByRole('button', { name: '关闭抽屉' }).click()
     record('recipe-draft-export-mount', true, 'draft hidden -> exported visible inside mount dialog')
 
+    // 12. NEW v2.1 · toast-stack-occlusion-and-route-cleanup
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    await page.getByRole('button', { name: 'AI 模型' }).click()
+    await page.waitForTimeout(300)
+    const saveKeyBtns = page.getByRole('button', { name: '保存密钥' })
+    assert.ok((await saveKeyBtns.count()) >= 1, 'at least one 保存密钥 button visible on /settings/models')
+    const enableCheckboxes = page.locator('label').filter({ hasText: '启用' }).locator('input[type="checkbox"]')
+    assert.ok((await enableCheckboxes.count()) >= 3, 'three built-in provider checkboxes visible')
+    for (let i = 0; i < 3; i += 1) {
+      await enableCheckboxes.nth(i).click()
+    }
+    await page.waitForTimeout(180)
+    const maxStackCheck = await assertToastsDoNotOcclude(page, saveKeyBtns, '保存密钥')
+    assert.equal(maxStackCheck.toastCount, 2, `toast stack capped at 2 after 3 rapid actions (got ${maxStackCheck.toastCount})`)
+    await page.getByRole('button', { name: /藏库/ }).click()
+    await page.waitForTimeout(200)
+    const afterRouteSwitchSettings = await page.locator('[data-toast-item="true"]').count()
+    assert.equal(afterRouteSwitchSettings, 0, 'switching top-level route clears settings toasts immediately')
+
+    // 恢复 3 个内置提供商为启用态
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    await page.getByRole('button', { name: 'AI 模型' }).click()
+    await page.waitForTimeout(250)
+    for (let i = 0; i < 3; i += 1) {
+      await enableCheckboxes.nth(i).click()
+    }
+    await page.waitForTimeout(150)
+    assert.ok((await page.locator('[data-toast-item="true"]').count()) <= 2, 'toast stack remains <= 2 on restore')
+
+    await page.getByRole('button', { name: '问事', exact: true }).click()
+    await page.waitForTimeout(250)
+    assert.equal(await page.locator('[data-toast-item="true"]').count(), 0, 'switching from settings to consult clears toasts')
+    await page.getByText('结合当前节奏').first().click()
+    await page.waitForTimeout(300)
+    await page.getByRole('button', { name: '复制' }).first().click()
+    await page.waitForTimeout(120)
+    const sendBtnCheck = await assertToastsDoNotOcclude(page, page.getByRole('button', { name: '发送' }), '发送')
+    assert.ok(sendBtnCheck.toastCount >= 1 && sendBtnCheck.toastCount <= 2, 'copy toast visible and <= 2')
+
+    await page.locator('header').getByRole('button', { name: '沉淀到谱' }).click()
+    await page.getByRole('button', { name: '生成变更预览' }).click()
+    await page.waitForTimeout(450)
+    const commitBtnCheck = await assertToastsDoNotOcclude(page, page.getByRole('button', { name: '确认写入目标谱' }), '确认写入目标谱')
+    await page.getByRole('button', { name: '取消，不写入' }).click()
+    await page.waitForTimeout(150)
+    await page.getByRole('button', { name: '档案', exact: true }).click()
+    await page.waitForTimeout(200)
+    const afterRouteSwitchConsult = await page.locator('[data-toast-item="true"]').count()
+    assert.equal(afterRouteSwitchConsult, 0, 'switching from consult to archive clears toasts')
+    report.uiChecks.toast = {
+      maxObservedStack: maxStackCheck.toastCount,
+      saveKeyCheckedPairs: maxStackCheck.checkedPairs,
+      sendCheckedPairs: sendBtnCheck.checkedPairs,
+      commitCheckedPairs: commitBtnCheck.checkedPairs,
+      commitToastStillLive: commitBtnCheck.toastCount > 0,
+      clearedOnRouteSwitch: afterRouteSwitchSettings === 0 && afterRouteSwitchConsult === 0,
+    }
+    record(
+      'toast-stack-occlusion-and-route-cleanup',
+      true,
+      `stack=${maxStackCheck.toastCount}<=2, overlaps=0 (saveKey=${maxStackCheck.checkedPairs}, send=${sendBtnCheck.checkedPairs}, commit=${commitBtnCheck.checkedPairs}), routeCleared=true`,
+    )
+
+    // 13. NEW v2.1 · responsive-theme-overflow-and-aria
+    const matrixCombos = [
+      { key: '1280x900-light', width: 1280, height: 900, theme: 'light' },
+      { key: '1280x900-dark', width: 1280, height: 900, theme: 'dark' },
+      { key: '1024x768-light', width: 1024, height: 768, theme: 'light' },
+    ]
+    const matrixViews = [
+      {
+        key: 'today',
+        nav: async () => { await page.getByRole('button', { name: /^今日/ }).click() },
+      },
+      {
+        key: 'consult',
+        nav: async () => { await page.getByRole('button', { name: '问事', exact: true }).click() },
+      },
+      {
+        key: 'archive-mingpan',
+        nav: async () => {
+          await page.getByRole('button', { name: '档案', exact: true }).click()
+          await page.getByRole('tab', { name: '命盘' }).click()
+        },
+      },
+      {
+        key: 'settings-models',
+        nav: async () => {
+          await page.getByRole('button', { name: '设置', exact: true }).click()
+          await page.getByRole('button', { name: 'AI 模型' }).click()
+        },
+      },
+    ]
+    const matrixResults = []
+    for (const combo of matrixCombos) {
+      await page.setViewportSize({ width: combo.width, height: combo.height })
+      await ensureTheme(page, combo.theme)
+      for (const view of matrixViews) {
+        await view.nav()
+        await page.waitForTimeout(250)
+        const label = `matrix-${combo.key}-${view.key}`
+        const m = await checkViewportLayout(page, label)
+        await capture(page, label)
+        const ariaSize = readFileSync(join(screensDir, `${label}.aria.txt`), 'utf8').trim().length
+        assert.ok(ariaSize > 40, `ARIA snapshot non-empty for ${label}`)
+        matrixResults.push({ label, vw: m.vw, docScrollWidth: m.docScrollWidth, ariaChars: ariaSize })
+      }
+    }
+    await ensureTheme(page, 'light')
+    await page.setViewportSize({ width: 1280, height: 900 })
+    report.uiChecks.responsiveMatrix = matrixResults
+    record('responsive-theme-overflow-and-aria', true, `${matrixResults.length} screenshots+ARIA (3 viewport/theme combos × 4 views), 0 overflow/clipping`)
+
+    // 14. NEW v2.1 · lazy-chunks-routes-and-overlays
+    const distAssetsDir = join(DEFAULT_DIST, 'assets')
+    const distJsFiles = existsSync(distAssetsDir) ? readdirSync(distAssetsDir).filter((f) => f.endsWith('.js')) : []
+    assert.ok(distJsFiles.length >= 6, `expected >= 6 emitted JS chunks in dist/assets (got ${distJsFiles.length})`)
+
+    const lazyCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+    const lazyPage = await lazyCtx.newPage()
+    const lazyConsoleErrors = []
+    const lazyPageErrors = []
+    const assetErrors = []
+    const loadedJsChunks = new Set()
+    const loadedCssChunks = new Set()
+    lazyPage.on('console', (m) => { if (m.type() === 'error') lazyConsoleErrors.push(redactText(m.text(), secretRegistry)) })
+    lazyPage.on('pageerror', (e) => lazyPageErrors.push(redactText(e.message, secretRegistry)))
+    lazyPage.on('response', (res) => {
+      const urlPath = new URL(res.url()).pathname
+      if (!urlPath.startsWith('/assets/')) return
+      if (res.status() >= 400) assetErrors.push(`${res.status()} ${urlPath}`)
+      if (urlPath.endsWith('.js')) loadedJsChunks.add(urlPath)
+      if (urlPath.endsWith('.css')) loadedCssChunks.add(urlPath)
+    })
+
+    const openedOverlays = []
+    await lazyPage.goto(srv.url, { waitUntil: 'networkidle' })
+    await lazyPage.waitForTimeout(300)
+    // Overlay 1: BaziWizardModal
+    await lazyPage.getByRole('button', { name: '修改出生信息' }).first().click()
+    await lazyPage.waitForTimeout(250)
+    assert.ok(await lazyPage.getByRole('dialog').last().isVisible(), 'BaziWizardModal lazy loaded')
+    await lazyPage.getByRole('dialog').last().getByRole('button', { name: '取消', exact: true }).click()
+    openedOverlays.push('BaziWizardModal')
+
+    // Route 2: 问事 + Overlays 2 & 3: MountDrawer, SedimentModal
+    await lazyPage.getByRole('button', { name: '问事', exact: true }).click()
+    await lazyPage.waitForTimeout(300)
+    await lazyPage.getByText('结合当前节奏').first().click()
+    await lazyPage.waitForTimeout(250)
+    await lazyPage.getByRole('button', { name: '临时挂载' }).click()
+    await lazyPage.waitForTimeout(250)
+    assert.ok(await lazyPage.getByRole('dialog').last().isVisible(), 'MountDrawer lazy loaded')
+    await lazyPage.getByRole('dialog').last().getByRole('button', { name: '关闭抽屉' }).click()
+    openedOverlays.push('MountDrawer')
+    await lazyPage.locator('header').getByRole('button', { name: '沉淀到谱' }).click()
+    await lazyPage.waitForTimeout(250)
+    assert.ok(await lazyPage.getByRole('dialog').last().isVisible(), 'SedimentModal lazy loaded')
+    await lazyPage.getByRole('dialog').last().getByRole('button', { name: '取消，不写入' }).click()
+    openedOverlays.push('SedimentModal')
+
+    // Route 3: 档案 (all 4 tabs) + Overlays 4 & 5: PuCreateWizardModal, PuEditDrawer
+    await lazyPage.getByRole('button', { name: '档案', exact: true }).click()
+    for (const tabName of ['底稿', '谱', '事记', '命盘']) {
+      await lazyPage.getByRole('tab', { name: tabName }).click()
+      await lazyPage.waitForTimeout(180)
+    }
+    await lazyPage.getByRole('tab', { name: '谱' }).click()
+    await lazyPage.waitForTimeout(180)
+    await lazyPage.getByRole('button', { name: '创建新谱' }).first().click()
+    await lazyPage.waitForTimeout(250)
+    assert.ok(await lazyPage.getByRole('dialog').last().isVisible(), 'PuCreateWizardModal lazy loaded')
+    await lazyPage.getByRole('dialog').last().getByRole('button', { name: '关闭弹窗' }).click()
+    openedOverlays.push('PuCreateWizardModal')
+    await lazyPage.getByText('验证原则谱').first().click()
+    await lazyPage.waitForTimeout(250)
+    assert.ok(await lazyPage.getByRole('dialog').last().isVisible(), 'PuEditDrawer lazy loaded')
+    await lazyPage.getByRole('dialog').last().getByRole('button', { name: '关闭', exact: true }).click()
+    openedOverlays.push('PuEditDrawer')
+
+    // Route 4: 藏库 + Overlay 6: CangRegisterDrawer
+    await lazyPage.getByRole('button', { name: /藏库/ }).click()
+    await lazyPage.waitForTimeout(250)
+    await lazyPage.getByRole('button', { name: '登记指针' }).first().click()
+    await lazyPage.waitForTimeout(250)
+    assert.ok(await lazyPage.getByRole('dialog').last().isVisible(), 'CangRegisterDrawer lazy loaded')
+    await lazyPage.getByRole('dialog').last().getByRole('button', { name: '关闭抽屉' }).click()
+    openedOverlays.push('CangRegisterDrawer')
+
+    // Route 5: 工坊 · 配方
+    await lazyPage.getByRole('button', { name: '配方', exact: true }).click()
+    await lazyPage.waitForTimeout(250)
+
+    // Route 6: 设置 (all 6 sub-tabs)
+    await lazyPage.getByRole('button', { name: '设置', exact: true }).click()
+    for (const subLabel of ['AI 模型', '定时与通知', '玄学底座', '扫描目录', '数据与备份', '外观']) {
+      await lazyPage.getByRole('button', { name: subLabel }).click()
+      await lazyPage.waitForTimeout(160)
+    }
+
+    await lazyPage.close()
+    await lazyCtx.close()
+    assert.equal(assetErrors.length, 0, `asset chunk 4xx/5xx errors: ${assetErrors.join(', ')}`)
+    assert.equal(lazyConsoleErrors.length, 0, `lazy-route console errors: ${lazyConsoleErrors.join('; ')}`)
+    assert.equal(lazyPageErrors.length, 0, `lazy-route page errors: ${lazyPageErrors.join('; ')}`)
+    assert.ok(loadedJsChunks.size >= 6, `expected >= 6 lazy JS chunks fetched at runtime (got ${loadedJsChunks.size})`)
+    report.uiChecks.lazyChunks = {
+      distJsChunksCount: distJsFiles.length,
+      loadedJsChunksCount: loadedJsChunks.size,
+      loadedCssChunksCount: loadedCssChunks.size,
+      assetErrors,
+      openedOverlays,
+      note: 'TouchDetailDrawer verified in touch-catchup-backup-restart; MingpanDrawer is reachable only when pillarsReady===false',
+    }
+    record(
+      'lazy-chunks-routes-and-overlays',
+      true,
+      `6 routes + ${openedOverlays.length} overlays, loadedJs=${loadedJsChunks.size}/${distJsFiles.length}, 0 chunk/console/page errors`,
+    )
+
+    // 15. touch-catchup-backup-restart (+ post-restart readback for tool evidence & synastry after profile deletion)
     await page.getByRole('button', { name: '设置', exact: true }).click()
     await page.getByRole('button', { name: '扫描目录' }).click()
     const scanDelBtn = page.getByRole('button', { name: /移除扫描目录/ }).first()
@@ -896,8 +1471,8 @@ async function main() {
 
     const context2 = await browser.newContext({ viewport: { width: 1280, height: 900 } })
     const page2 = await context2.newPage()
-    page2.on('console', (m) => { if (m.type() === 'error') report.consoleErrors.push(m.text()) })
-    page2.on('pageerror', (e) => report.pageErrors.push(e.message))
+    page2.on('console', (m) => { if (m.type() === 'error') report.consoleErrors.push(redactText(m.text(), secretRegistry)) })
+    page2.on('pageerror', (e) => report.pageErrors.push(redactText(e.message, secretRegistry)))
 
     await page2.goto(srv.url, { waitUntil: 'networkidle' })
     await page2.waitForTimeout(450)
@@ -908,6 +1483,9 @@ async function main() {
     await page2.waitForTimeout(350)
     assert.ok(await page2.getByRole('dialog').last().isVisible(), 'TouchDetailDrawer opens')
     await page2.getByRole('dialog').last().getByRole('button', { name: '关闭抽屉' }).click()
+    if (report.uiChecks.lazyChunks?.openedOverlays) {
+      report.uiChecks.lazyChunks.openedOverlays.push('TouchDetailDrawer')
+    }
 
     await page2.getByRole('button', { name: '设置', exact: true }).click()
     await page2.getByRole('button', { name: '数据与备份' }).click()
@@ -945,9 +1523,12 @@ async function main() {
       assert.ok(m, `valid SHA256SUMS line: ${line}`)
       const targetFile = join(latestBackup, m[2])
       assert.equal(sha256File(targetFile), m[1].toLowerCase(), `SHA-256 matches for ${m[2]}`)
-      if (readFileSync(targetFile).includes(Buffer.from(syntheticApiKey))) secretLeaked = true
+      const buf = readFileSync(targetFile)
+      for (const sec of secretRegistry) {
+        if (buf.includes(Buffer.from(sec))) secretLeaked = true
+      }
     }
-    assert.equal(secretLeaked, false, 'synthetic API key never appears inside any backup file')
+    assert.equal(secretLeaked, false, 'no known secret ever appears inside any backup file')
     report.persistence.backupFilesCount = backedUpFiles.length
     report.persistence.verifiedHashes = sumsLines.length
     await capture(page2, '12-settings-backup')
@@ -968,10 +1549,12 @@ async function main() {
       notifyToken,
     })
     report.doctor.finalRestart = await doctorCheck(srv.url, tempHome)
+    registerSecret(readHorosaMcpToken(dataDir))
+
     const context3 = await browser.newContext({ viewport: { width: 1280, height: 900 } })
     const page3 = await context3.newPage()
-    page3.on('console', (m) => { if (m.type() === 'error') report.consoleErrors.push(m.text()) })
-    page3.on('pageerror', (e) => report.pageErrors.push(e.message))
+    page3.on('console', (m) => { if (m.type() === 'error') report.consoleErrors.push(redactText(m.text(), secretRegistry)) })
+    page3.on('pageerror', (e) => report.pageErrors.push(redactText(e.message, secretRegistry)))
 
     await page3.goto(srv.url, { waitUntil: 'networkidle' })
     await page3.waitForTimeout(400)
@@ -981,9 +1564,36 @@ async function main() {
     await page3.getByRole('button', { name: '确认删除' }).click()
     await page3.waitForTimeout(400)
     assert.equal(await page3.getByRole('button', { name: /^伴侣/ }).count(), 0, 'secondary bazi profile deleted cleanly')
+
     await page3.getByRole('button', { name: '问事', exact: true }).click()
     await page3.waitForTimeout(350)
     assert.ok(((await page3.textContent('body')) || '').includes('结合当前节奏'), 'consult sessions survived final restart')
+
+    // 验证技法依据卡跨重启回读
+    await page3.goto(`${srv.url}/consult/${encodeURIComponent(horosaToolSessionId)}`, { waitUntil: 'networkidle' })
+    await page3.waitForTimeout(400)
+    const restartedToolStrip = page3.locator('button[aria-expanded]').filter({ hasText: 'horosa_cn_huangli' }).first()
+    assert.ok(await restartedToolStrip.isVisible(), 'ToolCallStrip survived server restart')
+    await restartedToolStrip.click()
+    await page3.waitForTimeout(200)
+    assert.ok(((await page3.textContent('body')) || '').includes('来源工具：') && ((await page3.textContent('body')) || '').includes('依据已取'), 'expanded ToolCallStrip readable after restart')
+
+    // 验证删除第二份档案并重启服务后，合盘历史会话与依据胶囊仍完整可读
+    await page3.goto(`${srv.url}/consult/${encodeURIComponent(synastrySessionId)}`, { waitUntil: 'networkidle' })
+    await page3.waitForTimeout(400)
+    const restartedCapsule = page3.getByRole('button', { name: /本次依据/ }).first()
+    assert.ok(((await restartedCapsule.textContent()) || '').includes('合盘对照 2 人'), 'synastry ContextCapsule pill survived partner deletion + restart')
+    await restartedCapsule.click()
+    await page3.waitForTimeout(250)
+    const restartedSynText = (await page3.textContent('body')) || ''
+    assert.ok(
+      restartedSynText.includes('本人') &&
+      restartedSynText.includes('伴侣') &&
+      restartedSynText.includes('1995-03-09') &&
+      restartedSynText.includes('此合盘对照快照已独立随会话持久化保存'),
+      'full synastry snapshot remains readable after deleting secondary profile and restarting server',
+    )
+
     await page3.getByRole('button', { name: '档案', exact: true }).click()
     await page3.getByRole('tab', { name: '谱' }).click()
     await page3.waitForTimeout(250)
@@ -997,14 +1607,18 @@ async function main() {
     const sessionsCount = roDb.prepare('SELECT COUNT(*) AS c FROM sessions').get().c
     const messagesCount = roDb.prepare('SELECT COUNT(*) AS c FROM messages').get().c
     const errorMsgCount = roDb.prepare("SELECT COUNT(*) AS c FROM messages WHERE status = 'error'").get().c
+    const toolCallMsgCount = roDb.prepare("SELECT COUNT(*) AS c FROM messages WHERE tool_calls_json LIKE '%horosa_cn_huangli%'").get().c
+    const synastrySessRow = roDb.prepare('SELECT synastry_json FROM sessions WHERE id = ?').get(synastrySessionId)
     const shijiCount = roDb.prepare('SELECT COUNT(*) AS c FROM shiji_entries').get().c
     const frozenShijiCount = roDb.prepare('SELECT COUNT(*) AS c FROM shiji_entries WHERE frozen_at IS NOT NULL').get().c
     const bestOfAdoptedCount = roDb.prepare('SELECT COUNT(*) AS c FROM bestof_runs WHERE adopted_candidate_id IS NOT NULL').get().c
     const providersCount = roDb.prepare("SELECT COUNT(*) AS c FROM providers WHERE name = '离线验证模型'").get().c
     const rikkeRow = roDb.prepare("SELECT is_catchup, unread FROM touch_ledger WHERE kind = 'rikke' LIMIT 1").get()
     roDb.close()
-    assert.ok(sessionsCount >= 2 && messagesCount >= 8, `SQLite sessions=${sessionsCount}, messages=${messagesCount}`)
+    assert.ok(sessionsCount >= 4 && messagesCount >= 10, `SQLite sessions=${sessionsCount}, messages=${messagesCount}`)
     assert.ok(errorMsgCount >= 1, 'reasoning-exhausted turn stored with status=error')
+    assert.ok(toolCallMsgCount >= 1, 'horosa tool call evidence persisted in messages.tool_calls_json')
+    assert.ok(synastrySessRow?.synastry_json && synastrySessRow.synastry_json.includes('伴侣'), 'synastry snapshot persisted in sessions.synastry_json')
     assert.ok(shijiCount >= 2 && frozenShijiCount >= 2, `SQLite shiji=${shijiCount}, frozen=${frozenShijiCount}`)
     assert.ok(bestOfAdoptedCount >= 2, `bestof adopted runs persisted (got ${bestOfAdoptedCount})`)
     assert.equal(providersCount, 1, 'custom provider persisted across restart')
@@ -1013,15 +1627,31 @@ async function main() {
     assert.ok(readFileSync(puContentFile, 'utf8').includes('遇到高消耗周期优先保证睡眠与书面确认'), 'sediment persisted on disk')
     assert.ok(readFileSync(join(dataDir, 'digao', 'digao.md'), 'utf8').includes('proj-alpha'), 'digao.md persisted on disk')
     assert.ok(existsSync(join(dataDir, 'skills', '验证配方', 'SKILL.md')) || readdirSync(join(dataDir, 'skills')).some((n) => !n.startsWith('_') && existsSync(join(dataDir, 'skills', n, 'SKILL.md'))), 'exported recipe SKILL.md persisted on disk')
-    report.persistence.sqlite = { sessionsCount, messagesCount, errorMsgCount, shijiCount, frozenShijiCount, bestOfAdoptedCount, providersCount, rikkeRow, notificationsDelivered: receivedNotifications.length }
-    record('touch-catchup-backup-restart', true, `hashes=${sumsLines.length}, sessions=${sessionsCount}, messages=${messagesCount}, frozen=${frozenShijiCount}, bestof=${bestOfAdoptedCount}, rikkeRead=${rikkeRow.unread === 0}, notify=${receivedNotifications.length}`)
+    report.persistence.sqlite = {
+      sessionsCount,
+      messagesCount,
+      errorMsgCount,
+      toolCallMsgCount,
+      synastryPersisted: true,
+      shijiCount,
+      frozenShijiCount,
+      bestOfAdoptedCount,
+      providersCount,
+      rikkeRow,
+      notificationsDelivered: receivedNotifications.length,
+    }
+    record(
+      'touch-catchup-backup-restart',
+      true,
+      `hashes=${sumsLines.length}, sessions=${sessionsCount}, messages=${messagesCount}, toolCards=${toolCallMsgCount}, synastryPostDelete=ok, frozen=${frozenShijiCount}, bestof=${bestOfAdoptedCount}, rikkeRead=${rikkeRow.unread === 0}, notify=${receivedNotifications.length}`,
+    )
 
     assert.equal(report.consoleErrors.length, 0, `unexpected console errors: ${report.consoleErrors.join('; ')}`)
     assert.equal(report.pageErrors.length, 0, `page errors: ${report.pageErrors.join('; ')}`)
     record('zero-unexpected-browser-errors', true, `0 unexpected console errors (${report.expectedConsoleErrors.length} expected 400: _base guard + rejected nested backup), 0 page errors`)
     report.ok = true
   } catch (err) {
-    report.error = err instanceof Error ? err.message : String(err)
+    report.error = redactText(err instanceof Error ? err.message : String(err), secretRegistry)
     record('journey-aborted', false, report.error)
     process.exitCode = 1
   } finally {
@@ -1029,7 +1659,14 @@ async function main() {
     if (srv) await srv.close().catch(() => {})
     if (notifySrv) await notifySrv.close().catch(() => {})
     if (mockLlm) await mockLlm.close().catch(() => {})
+    if (mockMcp) await mockMcp.close().catch(() => {})
+    // 清理临时 home 前抓取可能生成的 horosa-mcp.token，确保报告与日志零泄露
+    if (dataDir) registerSecret(readHorosaMcpToken(dataDir))
+
     report.cleanup.portReleased = chosenPort ? await checkPortFree(chosenPort) : true
+    if (mockMcp) {
+      report.cleanup.mockMcpPortReleased = await checkPortFree(mockMcp.port)
+    }
     if (withRealHorosa) {
       await sleep(500)
       report.cleanup.horosaPortReleased = await checkPortFree(horosaPort)
@@ -1037,11 +1674,16 @@ async function main() {
     rmSync(scratchRoot, { recursive: true, force: true })
     report.cleanup.tempHomeRemoved = !existsSync(scratchRoot)
     report.finishedAt = new Date().toISOString()
-    writeFileSync(join(outDir, 'report.json'), JSON.stringify(report, null, 2), 'utf8')
-    console.log(`\nReport saved: ${join(outDir, 'report.json')}`)
-    console.log(`Cleanup: portReleased=${report.cleanup.portReleased}, tempHomeRemoved=${report.cleanup.tempHomeRemoved}`)
-    console.log(`Known bugs observed: ${JSON.stringify(report.knownBugsObserved)}`)
-    if (!report.ok || !report.cleanup.portReleased) process.exitCode = 1
+
+    const safeReport = redactValue(report, secretRegistry)
+    const reportJson = JSON.stringify(safeReport, null, 2)
+    assertNoSecrets(reportJson, secretRegistry, 'report.json')
+    writeFileSync(join(outDir, 'report.json'), reportJson, 'utf8')
+    safeLog(`\nReport saved: ${join(outDir, 'report.json')}`)
+    safeLog(`Cleanup: portReleased=${report.cleanup.portReleased}${mockMcp ? `, mockMcpPortReleased=${report.cleanup.mockMcpPortReleased}` : ''}, tempHomeRemoved=${report.cleanup.tempHomeRemoved}`)
+    safeLog(`Known bugs observed: ${JSON.stringify(safeReport.knownBugsObserved)}`)
+    const allPortsReleased = report.cleanup.portReleased && (report.cleanup.mockMcpPortReleased !== false)
+    if (!report.ok || !allPortsReleased) process.exitCode = 1
   }
 }
 
