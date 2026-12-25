@@ -325,10 +325,10 @@ function ProviderCard({
 
   return (
     <Card className="p-4 space-y-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1 min-w-0">
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-4">
+        <div className="space-y-1 min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-[15px] font-semibold">{prov.name}</span>
+            <span className="text-[15px] font-semibold break-words">{prov.name}</span>
             {prov.isDefault && ready && <Badge tone="brand">默认模型</Badge>}
             {prov.builtin ? (
               <Badge tone="neutral">内置模板</Badge>
@@ -346,11 +346,11 @@ function ProviderCard({
           {prov.description && (
             <div className="text-[12.5px] text-[var(--xs-text-secondary)]">{prov.description}</div>
           )}
-          <div className="font-mono text-[12px] text-[var(--xs-text-tertiary)] truncate">
+          <div className="font-mono text-[12px] text-[var(--xs-text-tertiary)] truncate" title={prov.baseUrl}>
             {prov.baseUrl}
           </div>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 shrink-0">
           <label className="mr-1 inline-flex items-center gap-1.5 text-[12px] text-[var(--xs-text-secondary)] cursor-pointer select-none">
             <input
               type="checkbox"
@@ -440,7 +440,7 @@ function ProviderCard({
 
       {/* 模型选择与密钥直填区 */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-2.5 border-t border-[var(--xs-border)]">
-        <div className="flex items-center gap-2 min-w-0 sm:w-[240px] shrink-0">
+        <div className="flex items-center gap-2 min-w-0 sm:w-[196px] lg:w-[216px] shrink-0">
           <span className="text-[12px] text-[var(--xs-text-tertiary)] shrink-0">模型</span>
           {presets.length > 0 && !customModelMode ? (
             <select
@@ -456,7 +456,7 @@ function ProviderCard({
                 setModelDraft(val)
                 handleModelChange(val)
               }}
-              className="h-8 flex-1 min-w-0 rounded-[9px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-2.5 font-mono text-[12px] text-[var(--xs-text-primary)] outline-none focus:border-[var(--xs-brand)]"
+              className="h-8 flex-1 min-w-0 rounded-[9px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-2.5 font-mono text-[12px] text-[var(--xs-text-primary)] focus:border-[var(--xs-brand)]"
             >
               {presets.map((m) => (
                 <option key={m} value={m}>{m}</option>
@@ -606,11 +606,11 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
   return (
     <div className="flex h-full min-h-0 overflow-hidden">
       {/* 左侧子导航 */}
-      <aside className="flex w-[190px] lg:w-[216px] shrink-0 flex-col border-r border-[var(--xs-border)] bg-[var(--xs-bg-sidebar)]/55 p-3">
+      <aside className="flex w-[164px] xl:w-[208px] shrink-0 flex-col border-r border-[var(--xs-border)] bg-[var(--xs-bg-sidebar)]/55 p-2.5 xl:p-3">
         <div className="px-2.5 pt-2 pb-3 text-[15px] font-semibold text-[var(--xs-text-primary)]">
           设置
         </div>
-        <nav className="space-y-1">
+        <nav aria-label="设置导航" className="space-y-1">
           {SETTINGS_NAV.map((item) => {
             const Icon = item.icon
             const active = item.id === activeTab
@@ -618,6 +618,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => navigate(`/settings/${item.id}`)}
                 className={cn(
                   'flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-[13.5px] transition-all cursor-pointer',
@@ -640,14 +641,14 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
           {/* ─── 1. AI 模型 ─── */}
           {activeTab === 'models' && (
             <>
-              <header className="flex flex-wrap items-end justify-between gap-3">
-                <div>
+              <header className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-4">
+                <div className="min-w-0 flex-1">
                   <h1 className="font-serif-xs text-[24px] font-semibold">AI 模型</h1>
                   <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
                     已内置 DeepSeek、OpenAI 与 OpenCode Go 三个常用模板，填入密钥即可直接开聊；密钥保存在独立凭据区，永不回显明文、不进备份。
                   </p>
                 </div>
-                <Button variant="outline" size="sm" onClick={() => setAddModelOpen(true)}>
+                <Button variant="outline" size="sm" className="shrink-0" onClick={() => setAddModelOpen(true)}>
                   <Plus className="h-4 w-4" />
                   添加自定义
                 </Button>
@@ -671,8 +672,8 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
           {/* ─── 2. 定时与通知 ─── */}
           {activeTab === 'schedules' && (
             <>
-              <header className="flex flex-wrap items-start justify-between gap-3">
-                <div>
+              <header className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-4">
+                <div className="min-w-0 flex-1">
                   <h1 className="font-serif-xs text-[24px] font-semibold">定时与通知</h1>
                   <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
                     错过计划时刻后，下次启动会自动补发并显式标注「补」。当前通知通道：
@@ -909,8 +910,8 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
           {/* ─── 4. 扫描目录 ─── */}
           {activeTab === 'scan' && (
             <>
-              <header className="flex flex-wrap items-end justify-between gap-3">
-                <div>
+              <header className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-4">
+                <div className="min-w-0 flex-1">
                   <h1 className="font-serif-xs text-[24px] font-semibold">扫描目录</h1>
                   <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
                     登记外部工作区目录后，自动提炼项目概要进「事记」与「底稿」，不读代码正文。
@@ -919,6 +920,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                 <Button
                   variant="primary"
                   size="sm"
+                  className="shrink-0"
                   disabled={scanning}
                   onClick={async () => {
                     setScanning(true)
@@ -1035,14 +1037,14 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
           {/* ─── 5. 数据与备份 ─── */}
           {activeTab === 'data' && (
             <>
-              <header className="flex flex-wrap items-end justify-between gap-3">
-                <div>
+              <header className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-4">
+                <div className="min-w-0 flex-1">
                   <h1 className="font-serif-xs text-[24px] font-semibold">数据与备份</h1>
                   <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
                     一切数据都在你本机，随时可整体备份带走。
                   </p>
                 </div>
-                <Button variant="primary" size="sm" onClick={() => setBackupModalOpen(true)}>
+                <Button variant="primary" size="sm" className="shrink-0" onClick={() => setBackupModalOpen(true)}>
                   <HardDrive className="h-4 w-4" />
                   一键备份
                 </Button>
@@ -1167,7 +1169,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                 setNewProvUrl(PROTOCOL_DEFAULTS[next].baseUrl)
                 setNewProvModel(PROTOCOL_DEFAULTS[next].model)
               }}
-              className="h-9 w-full rounded-[10px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-3 text-[13px] text-[var(--xs-text-primary)] outline-none focus:border-[var(--xs-brand)]"
+              className="h-9 w-full rounded-[10px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] px-3 text-[13px] text-[var(--xs-text-primary)] focus:border-[var(--xs-brand)]"
             >
               <option value="OpenAI 兼容">OpenAI 兼容</option>
               <option value="Anthropic 原生">Anthropic 原生</option>

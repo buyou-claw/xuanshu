@@ -24,12 +24,20 @@ export function CommandPalette({
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const activeOptionRef = useRef<HTMLButtonElement | null>(null)
+  const returnFocusRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
     if (open) {
+      returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       setQuery('')
       setActiveIndex(0)
-      window.setTimeout(() => inputRef.current?.focus(), 0)
+      const t = window.setTimeout(() => inputRef.current?.focus(), 0)
+      return () => window.clearTimeout(t)
+    } else if (returnFocusRef.current) {
+      returnFocusRef.current.focus()
+      returnFocusRef.current = null
     }
   }, [open])
 
@@ -48,10 +56,30 @@ export function CommandPalette({
 
   useEffect(() => {
     if (!open) return
+    activeOptionRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [open, activeIndex, filtered.length])
+
+  useEffect(() => {
+    if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
         onClose()
+        return
+      }
+      if (event.key === 'Tab') {
+        const container = dialogRef.current
+        if (!container) return
+        const focusable = Array.from(
+          container.querySelectorAll<HTMLElement>('input, button:not([disabled])'),
+        )
+        if (focusable.length === 0) return
+        const idx = focusable.indexOf(document.activeElement as HTMLElement)
+        event.preventDefault()
+        const nextIdx = event.shiftKey
+          ? (idx <= 0 ? focusable.length - 1 : idx - 1)
+          : (idx + 1) % focusable.length
+        focusable[nextIdx]?.focus()
         return
       }
       if (event.key === 'ArrowDown') {
@@ -62,7 +90,14 @@ export function CommandPalette({
         setActiveIndex((prev) =>
           filtered.length === 0 ? 0 : (prev - 1 + filtered.length) % filtered.length,
         )
+      } else if (event.key === 'Home' && filtered.length > 0) {
+        event.preventDefault()
+        setActiveIndex(0)
+      } else if (event.key === 'End' && filtered.length > 0) {
+        event.preventDefault()
+        setActiveIndex(filtered.length - 1)
       } else if (event.key === 'Enter') {
+        if (document.activeElement && document.activeElement !== inputRef.current) return
         const picked = filtered[activeIndex]
         if (picked) {
           event.preventDefault()
@@ -84,6 +119,8 @@ export function CommandPalette({
     grouped.set(item.group, list)
   })
 
+  const activeItemId = filtered[activeIndex] ? `cmd-opt-${filtered[activeIndex].id}` : undefined
+
   return (
     <div
       className="fixed inset-0 z-[60] flex items-start justify-center pt-[12vh] px-4 bg-[var(--xs-bg-mask)] backdrop-blur-[2px]"
@@ -94,22 +131,30 @@ export function CommandPalette({
       aria-modal="true"
       aria-label="命令面板"
     >
-      <div className="w-full max-w-[560px] overflow-hidden rounded-[16px] border border-[var(--xs-border-strong)] bg-[var(--xs-bg-overlay)] shadow-[var(--xs-shadow-lg)]">
-        <div className="flex items-center gap-2.5 border-b border-[var(--xs-border)] px-4 py-3">
+      <div
+        ref={dialogRef}
+        className="w-full max-w-[560px] overflow-hidden rounded-[16px] border border-[var(--xs-border-strong)] bg-[var(--xs-bg-overlay)] shadow-[var(--xs-shadow-lg)]"
+      >
+        <div className="flex items-center gap-2.5 border-b border-[var(--xs-border)] px-4 py-3 focus-within:ring-2 focus-within:ring-[var(--xs-focus-ring)] focus-within:ring-inset">
           <Search className="h-4 w-4 text-[var(--xs-text-tertiary)] shrink-0" />
           <input
             ref={inputRef}
+            data-xs-no-outline="true"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="xs-command-listbox"
+            aria-activedescendant={activeItemId}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索页面、档案、藏库条目或动作…"
             className="w-full bg-transparent text-[14.5px] text-[var(--xs-text-primary)] placeholder:text-[var(--xs-text-muted)] focus:outline-none"
           />
-          <kbd className="rounded-md border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--xs-text-tertiary)]">
+          <kbd className="shrink-0 rounded-md border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--xs-text-tertiary)]">
             Esc
           </kbd>
         </div>
 
-        <div className="max-h-[58vh] overflow-y-auto p-2">
+        <div id="xs-command-listbox" role="listbox" className="max-h-[58vh] overflow-y-auto p-2">
           {filtered.length === 0 ? (
             <div className="px-4 py-10 text-center text-[13px] text-[var(--xs-text-tertiary)]">
               没有匹配「{query}」的入口或条目。
@@ -125,17 +170,23 @@ export function CommandPalette({
                   return (
                     <button
                       key={item.id}
+                      id={`cmd-opt-${item.id}`}
+                      ref={selected ? activeOptionRef : null}
+                      role="option"
+                      aria-selected={selected}
                       type="button"
-                      onMouseEnter={() => setActiveIndex(index)}
+                      onMouseMove={() => {
+                        if (activeIndex !== index) setActiveIndex(index)
+                      }}
                       onClick={() => {
                         item.onSelect()
                         onClose()
                       }}
                       className={cn(
-                        'w-full flex items-center justify-between gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors cursor-pointer',
+                        'w-full flex items-center justify-between gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors cursor-pointer border',
                         selected
-                          ? 'bg-[var(--xs-bg-active)] text-[var(--xs-text-primary)]'
-                          : 'text-[var(--xs-text-secondary)] hover:bg-[var(--xs-bg-hover)]',
+                          ? 'bg-[var(--xs-bg-active)] border-[var(--xs-brand-border)] text-[var(--xs-text-primary)]'
+                          : 'border-transparent text-[var(--xs-text-secondary)]',
                       )}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">

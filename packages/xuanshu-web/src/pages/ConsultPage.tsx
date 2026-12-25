@@ -175,6 +175,12 @@ function ContextCapsule({ snapshot }: { snapshot?: ContextSnapshot }) {
   )
 }
 
+export function isRedundantBestOfIntro(content: string): boolean {
+  const plain = (content || '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim()
+  if (!plain) return false
+  return /^已发起\s*多\s*AI\s*合参/.test(plain)
+}
+
 function BestOfBlock({
   round,
   onAdopt,
@@ -191,58 +197,96 @@ function BestOfBlock({
   const decided = Boolean(round.adoptedId || round.mergedContent || round.rejected)
   const adopted = round.candidates.find((c) => c.id === round.adoptedId)
   const validCandidates = round.candidates.filter((c) => c.status === 'done' && c.content.trim().length > 0)
+  const judgeModeLabel = round.judgeMode
 
   return (
-    <div className="mt-3 space-y-3">
-      {/* 判官说明栏 */}
-      <div className="rounded-[12px] border border-[var(--xs-brand-border)] bg-[var(--xs-brand-soft)]/55 px-3.5 py-2.5 text-[12.5px] flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 font-medium text-[var(--xs-brand)]">
-            <Scale className="h-3.5 w-3.5" />
-            <span>{cancelled ? '合参已取消' : `判官说明 · ${round.judgeMode}`}</span>
-          </div>
-          <div className="mt-0.5 text-[var(--xs-text-secondary)]">{round.judgeSummary}</div>
-        </div>
-        {!decided && !cancelled && (
-          <div className="flex items-center gap-1.5 shrink-0">
-            <Button variant="outline" size="xs" disabled={validCandidates.length === 0} onClick={onMerge}>合并各路要点</Button>
-            <Button variant="ghost" size="xs" onClick={onReject}>否决本轮</Button>
-          </div>
-        )}
-      </div>
-
-      {/* 已拍板态 */}
-      {decided && !showAll ? (
-        <div className="rounded-[12px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] p-4 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              {round.rejected ? (
-                <Badge tone="neutral">已否决本轮 · 历史不携带候选正文</Badge>
-              ) : round.mergedContent ? (
-                <Badge tone="success"><Check className="h-3 w-3" />已采用合并稿</Badge>
-              ) : (
-                <Badge tone="success"><Check className="h-3 w-3" />已采用：{adopted?.laneLabel}</Badge>
+    <div className="space-y-3">
+      {/* 合参头与判官建议（未拍板或展开回看时突出显示；已采用折叠态作为克制副栏呈现） */}
+      {!decided || showAll ? (
+        <div className="rounded-[12px] border border-[var(--xs-brand-border)] bg-[var(--xs-brand-soft)]/55 px-3.5 py-2.5 text-[12.5px] flex flex-wrap items-start justify-between gap-2.5">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--xs-brand)]">
+                <Scale className="h-3.5 w-3.5 shrink-0" />
+                {cancelled ? '合参已取消' : '判官建议'}
+              </span>
+              {!cancelled && judgeModeLabel && (
+                <Badge tone={judgeModeLabel === '降级回落' ? 'warning' : 'brand'}>{judgeModeLabel}</Badge>
               )}
+              <span className="text-[11.5px] text-[var(--xs-text-tertiary)] tabular-nums">
+                {round.candidates.length} 路并列
+              </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowAll(true)}
-              className="text-[12px] text-[var(--xs-brand)] hover:underline cursor-pointer whitespace-nowrap shrink-0"
-            >
-              展开全部候选回看
-            </button>
+            <div className="text-[var(--xs-text-secondary)] leading-relaxed break-words">{round.judgeSummary}</div>
           </div>
-          {adopted && <MarkdownView content={adopted.content} />}
-          {round.mergedContent && <p className="text-[14px] leading-relaxed">{round.mergedContent}</p>}
+          {!decided && !cancelled && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button variant="outline" size="xs" disabled={validCandidates.length === 0} onClick={onMerge}>合并各路要点</Button>
+              <Button variant="ghost" size="xs" onClick={onReject}>否决本轮</Button>
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {/* 已拍板折叠态：采用稿为主体，判官建议为次要一行说明，展开候选独立右置 */}
+      {decided && !showAll ? (
+        <div className="space-y-2.5">
+          <div
+            className={cn(
+              'rounded-[12px] border p-4 space-y-2.5 bg-[var(--xs-bg-surface)]',
+              round.rejected ? 'border-[var(--xs-border)]' : 'border-[var(--xs-success-border)]',
+            )}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--xs-border-subtle)]">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                {round.rejected ? (
+                  <Badge tone="neutral">已否决本轮</Badge>
+                ) : round.mergedContent ? (
+                  <Badge tone="success"><Check className="h-3 w-3" />采用合并稿</Badge>
+                ) : (
+                  <Badge tone="success"><Check className="h-3 w-3" />已采用稿</Badge>
+                )}
+                {!round.rejected && !round.mergedContent && adopted?.laneLabel && (
+                  <span className="text-[12.5px] font-medium text-[var(--xs-text-primary)] truncate">
+                    {adopted.laneLabel}
+                  </span>
+                )}
+                {round.rejected && (
+                  <span className="text-[12px] text-[var(--xs-text-tertiary)]">
+                    后续对话不携带本轮候选正文
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAll(true)}
+                className="rounded text-[12px] font-medium text-[var(--xs-brand)] hover:underline cursor-pointer whitespace-nowrap shrink-0"
+              >
+                展开全部候选（{round.candidates.length} 路）
+              </button>
+            </div>
+            {adopted && <MarkdownView content={adopted.content} />}
+            {round.mergedContent && <p className="text-[14px] leading-relaxed">{round.mergedContent}</p>}
+          </div>
+
+          <div className="flex items-start gap-2 rounded-[10px] border border-[var(--xs-border-subtle)] bg-[var(--xs-bg-subtle)]/75 px-3 py-2 text-[12px] text-[var(--xs-text-secondary)]">
+            <Scale className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--xs-brand)]" />
+            <div className="min-w-0 flex-1 leading-relaxed break-words">
+              <span className="font-medium text-[var(--xs-text-primary)] mr-1.5">
+                判官建议{judgeModeLabel ? `（${judgeModeLabel}）` : ''}：
+              </span>
+              {round.judgeSummary}
+            </div>
+          </div>
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           {decided && (
             <div className="flex justify-end">
               <button
                 type="button"
                 onClick={() => setShowAll(false)}
-                className="text-[12px] text-[var(--xs-brand)] hover:underline cursor-pointer"
+                className="rounded text-[12px] font-medium text-[var(--xs-brand)] hover:underline cursor-pointer"
               >
                 收起未采用候选
               </button>
@@ -264,7 +308,7 @@ function BestOfBlock({
                 <div
                   key={cand.id}
                   className={cn(
-                    'flex flex-col rounded-[12px] border p-3.5 bg-[var(--xs-bg-surface)] transition-all',
+                    'flex flex-col min-w-0 rounded-[12px] border p-3.5 bg-[var(--xs-bg-surface)] transition-all',
                     isAdopted
                       ? 'border-[var(--xs-success-border)] ring-1 ring-[var(--xs-success-border)]'
                       : isFailed
@@ -274,24 +318,29 @@ function BestOfBlock({
                           : 'border-[var(--xs-border)]',
                   )}
                 >
-                  <div className="flex flex-col gap-1.5 pb-2.5 border-b border-[var(--xs-border)]">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-[var(--xs-text-tertiary)] tabular-nums truncate">
-                        {cand.modelName}{cand.durationSec ? ` · ${cand.durationSec}s` : ''}
-                      </span>
-                      {isAdopted ? (
-                        <Badge tone="success">已采用</Badge>
-                      ) : isFailed ? (
-                        <Badge tone="danger">未返回</Badge>
-                      ) : isRec ? (
-                        <Badge tone="brand">判官优先</Badge>
-                      ) : null}
+                  <div className="space-y-1 pb-2.5 border-b border-[var(--xs-border)]">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 text-[13.5px] font-semibold text-[var(--xs-text-primary)] leading-snug break-words">
+                        {cand.laneLabel}
+                      </div>
+                      <div className="shrink-0">
+                        {isAdopted ? (
+                          <Badge tone="success">已采用</Badge>
+                        ) : isFailed ? (
+                          <Badge tone="danger">未返回</Badge>
+                        ) : isRec ? (
+                          <Badge tone="brand">判官优先</Badge>
+                        ) : null}
+                      </div>
                     </div>
-                    <div className="text-[13.5px] font-semibold text-[var(--xs-text-primary)] leading-snug">
-                      {cand.laneLabel}
+                    <div
+                      className="text-[11.5px] text-[var(--xs-text-tertiary)] tabular-nums truncate"
+                      title={`${cand.modelName}${cand.durationSec ? ` · ${cand.durationSec}s` : ''}`}
+                    >
+                      {cand.modelName}{cand.durationSec ? ` · ${cand.durationSec}s` : ''}
                     </div>
                   </div>
-                  <div className="flex-1 py-3 text-[13.5px]">
+                  <div className="flex-1 py-3 text-[13.5px] break-words">
                     {isFailed ? (
                       <div className="text-[13px] text-[var(--xs-danger-fg)] leading-relaxed">
                         {cand.error ? `本路调用失败：${cand.error}` : '本路未返回有效正文。'}
@@ -484,7 +533,7 @@ export function ConsultPage() {
   return (
     <div className="flex h-full min-h-0 overflow-hidden">
       {/* 左栏：历史列表 */}
-      <aside className="flex w-[232px] lg:w-[264px] shrink-0 flex-col border-r border-[var(--xs-border)] bg-[var(--xs-bg-sidebar)]/55">
+      <aside className="flex w-[216px] xl:w-[256px] shrink-0 flex-col border-r border-[var(--xs-border)] bg-[var(--xs-bg-sidebar)]/55">
         <div className="p-3 space-y-2.5 border-b border-[var(--xs-border)]">
           <div className="flex items-center justify-between gap-2">
             <h1 className="text-[15px] font-semibold text-[var(--xs-text-primary)]">问事记录</h1>
@@ -537,32 +586,38 @@ export function ConsultPage() {
                       <div
                         key={sess.id}
                         className={cn(
-                          'group relative rounded-[10px] border px-2.5 py-2 transition-all cursor-pointer',
+                          'group relative rounded-[10px] border transition-all',
                           active
                             ? 'bg-[var(--xs-bg-surface)] border-[var(--xs-border-strong)] shadow-[var(--xs-shadow-xs)]'
                             : 'bg-transparent border-transparent hover:bg-[var(--xs-bg-hover)]',
                         )}
-                        onClick={() => setActiveSessionId(sess.id)}
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="text-[13px] font-medium leading-snug text-[var(--xs-text-primary)] line-clamp-2">
-                            {sess.title}
-                          </div>
+                        <div className="flex items-start gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setActiveSessionId(sess.id)}
+                            aria-current={active ? 'true' : undefined}
+                            className="min-w-0 flex-1 rounded-[10px] px-2.5 py-2 text-left cursor-pointer"
+                          >
+                            <div className="text-[13px] font-medium leading-snug text-[var(--xs-text-primary)] line-clamp-2 break-words">
+                              {sess.title}
+                            </div>
+                            <div className="mt-1 flex items-center justify-between text-[11px] text-[var(--xs-text-tertiary)]">
+                              <span>{sess.updatedAt}</span>
+                              <span className="tabular-nums">{turnCount} 轮</span>
+                            </div>
+                          </button>
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation()
                               setDeleteTargetId(sess.id)
                             }}
-                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 rounded p-0.5 text-[var(--xs-text-muted)] hover:text-[var(--xs-danger-fg)] cursor-pointer transition-opacity shrink-0"
+                            className="mt-1.5 mr-1.5 opacity-0 group-hover:opacity-100 focus:opacity-100 rounded p-1 text-[var(--xs-text-muted)] hover:text-[var(--xs-danger-fg)] cursor-pointer transition-opacity shrink-0"
                             aria-label={`删除 ${sess.title}`}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
-                        </div>
-                        <div className="mt-1 flex items-center justify-between text-[11px] text-[var(--xs-text-tertiary)]">
-                          <span>{sess.updatedAt}</span>
-                          <span className="tabular-nums">{turnCount} 轮</span>
                         </div>
                       </div>
                     )
@@ -577,9 +632,12 @@ export function ConsultPage() {
       {/* 主栏：聊问合一对话工作台 */}
       <section className="flex-1 min-w-0 flex flex-col bg-[var(--xs-bg-app)]">
         {/* 顶栏 */}
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--xs-border)] bg-[var(--xs-bg-surface)]/80 backdrop-blur-sm px-5 py-3 shrink-0">
-          <div className="min-w-0">
-            <h2 className="truncate text-[15.5px] font-semibold text-[var(--xs-text-primary)]">
+        <header className="flex flex-nowrap items-center justify-between gap-3 border-b border-[var(--xs-border)] bg-[var(--xs-bg-surface)]/80 backdrop-blur-sm px-5 py-3 shrink-0">
+          <div className="min-w-0 flex-1">
+            <h2
+              className="truncate text-[15.5px] font-semibold text-[var(--xs-text-primary)]"
+              title={mode === 'empty' || !activeSession ? '新建问事' : activeSession.title}
+            >
               {mode === 'empty' || !activeSession ? '新建问事' : activeSession.title}
             </h2>
           </div>
@@ -707,7 +765,7 @@ export function ConsultPage() {
                                 : '正在思考并组织回答…'}
                             </span>
                           </div>
-                        ) : (
+                        ) : msg.bestOf && isRedundantBestOfIntro(msg.content) ? null : (
                           <MarkdownView content={msg.content} />
                         )}
 
