@@ -15,6 +15,7 @@ import { CommandPalette, type CommandItem } from './components/shell/CommandPale
 import { ToastProvider } from './components/ui/ToastProvider'
 import { Skeleton } from './components/ui/primitives'
 import { AppStoreProvider, useAppStore } from './store/app-store'
+import { useDesktopNavigate } from './desktop-bridge'
 import { RouterProvider, useRouter } from './router'
 import { ThemeProvider, useTheme } from './theme'
 
@@ -58,6 +59,7 @@ function PageFallback() {
 
 function ShellContainer() {
   const { pathname, navigate } = useRouter()
+  useDesktopNavigate(navigate)
   const { resolved, toggleTheme } = useTheme()
   const { touchEntries, pus, shiji, recipes, sessions, setActiveSessionId, setActiveRecipeId, cang, overlays, setOverlays } = useAppStore()
   const [commandOpen, setCommandOpen] = useState(false)
