@@ -21,7 +21,7 @@
 ## Proof and skip reporting
 
 - 每步关键操作同时保存截图（`screens/*.png`）与可访问性树（`screens/*.aria.txt`）。
-- `report.json` 记录 Doctor 结果、12 项检查 PASS/FAIL、回归探针（`knownBugsObserved`）、控制台/页面错误、SQLite 与备份 SHA256 校验、通知投递计数及端口释放状态。
+- `report.json` 记录 Doctor 结果、15 条旅程 / 17 项检查 PASS/FAIL、回归探针（`knownBugsObserved`）、控制台/页面错误、SQLite 与备份 SHA256 校验、通知投递计数及端口释放状态。
 
 ## Features
 
