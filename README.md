@@ -22,6 +22,8 @@ packages/
 scripts/
   dev-v2.mjs           启动隔离开发实例（默认 .xuanshu-dev，硬拒 ~/.dsh）
   setup-v2.mjs         校验 horosa-skill v0.57.0 制品 SHA256、本地运行时与回环端口
+  package-win.mjs      零联网打包 Windows 产物（Electron 38 缓存 + 随包 Node 24 + 安全扫描）
+  verify-package-win.mjs  干净隔离环境安装/启动/无底座降级/退出/卸载自检
   worktree-create.mjs  安全创建 worktree（依赖链接）
   cleanup-worktrees.mjs  安全摘除 junction 后清理 worktree
   setup/horosa-v2-pin.json  唯一版本与 SHA256 钉版清单
@@ -41,8 +43,13 @@ pnpm verify:all                             # 执行 typecheck:v2 && test:v2 && 
 pnpm test:v2                                # 运行全部 v2 单测与端到端集成测试
 pnpm verify:journeys                        # 隔离 Edge 全旅程验证（离线 mock 推理 LLM）
 pnpm verify:journeys -- --with-real-horosa  # 同上，并拉起本机 horosa-skill v0.57.0 MCP 实测八字与黄历
+pnpm package:win                            # 打包 Windows 未签名产物至 release/（含安装/卸载脚本与 SHA256SUMS.txt）
+pnpm verify:package:win                     # 在全新临时目录与空底座环境下自检打包产物
 node scripts/setup-v2.mjs --verify-only --home .xuanshu-dev
 ```
+
+> [!WARNING]
+> **Windows 未签名提示**：`pnpm package:win` 生成的 `release/XuanShu-v2.1.0-win32-x64.zip` 与 `release/win-unpacked/XuanShu.exe` **未做 Windows 代码签名**，首次运行可能触发 SmartScreen「未知发布者」或杀软误报。产物随包附带 `Node v24.19.0`（`resources/runtime/node/node.exe`）并使用干净的 `resources/app/` 结构（`asar: false`，便于随包 `node.exe` 启动服务）；`release/` 已加入 `.gitignore`，不入库。
 
 ## 核心能力
 
@@ -65,15 +72,21 @@ node scripts/setup-v2.mjs --verify-only --home .xuanshu-dev
 
 > 文档边界（ADR-0016）：**代码与测试是唯一事实真源**。旧 v1 / DSH 架构代码、被取代的 ADR（`0001`、`0002`、`0009`–`0012`、`0015`）、旧 `.codex` 验证技能与过程性文档已全部清理（历史记录见 git 历史）。
 
-## 当前验证状态（2026-12-24）
+## 当前验证状态（2026-12-25）
 
-- **`pnpm install --frozen-lockfile`**：`Already up to date`（5 个工作区项目，1.8s）
 - **`pnpm verify:all`（真实工具输出）**：
   - `typecheck:v2`：`tsc --noEmit -p tsconfig.json` 通过（0 错）
-  - `test:v2`：**Test Files 12 passed (12) · Tests 47 passed (47)**（15.12s）
-  - `build:v2`：`dist/assets/index-B2XZecWs.js 553.42 kB │ gzip: 163.48 kB`，`dist/assets/index-woxq-Jtx.css 50.77 kB │ gzip: 9.59 kB`（21.72s）
-- **`node scripts/setup-v2.mjs --verify-only --home .xuanshu-dev`**：4/4 项 `ok: true`（`horosa-skill v0.57.0` wheel 与 runtime SHA256 校验通过）
-- **真实系统 Edge 全旅程验证（`--with-real-horosa`）**：**12/12 PASS**（真实 `horosa-skill v0.57.0` MCP 出盘与黄历、多人命盘切换、桌面回环通知 `notify=3`、16 项备份 SHA256 校验、零未预期报错、全部端口与临时目录释放）—— 报告：`ux-reports/verify-xuanshu-v2-2026-12-24T13-12-33-554Z/report.json`
+  - `test:v2`：**Test Files 26 passed (26) · Tests 120 passed (120)**（30.85s）
+  - `build:v2`：`22` 个 JS 分片 + `1` 个 CSS（`dist/assets/index-qyNiFlgq.js 66.59 kB │ gzip: 19.87 kB`、`dist/assets/index-DJb8vs_9.css 54.61 kB │ gzip: 10.27 kB`、`dist/assets/react-vendor-WWpmTZo5.js 142.92 kB │ gzip: 45.78 kB`、`dist/assets/markdown-vendor-CVu9NXAS.js 167.96 kB │ gzip: 50.98 kB`，16.44s）
+- **`pnpm package:win --skip-web-build`（真实工具输出）**：
+  - 产物：`release/XuanShu-v2.1.0-win32-x64.zip`（`160785015` B，SHA256 `3da16f16c0673578b3b97d750f7c70cf37ed152f429b2466e3a3abcfba184148`），Electron `38.2.2`（自动跳过 1 个损坏缓存条目），随包 Node `v24.19.0`，扫描 `164` 文件 / `92` 文本文件 / `reparsePoints: 0`，`unsigned: true`
+  - 注：分发包版本号为 `2.1.0`，工作区与服务端运行期 `APP_VERSION` 仍为 `2.0.0-alpha.1`（见 `PACKAGE-MANIFEST.json`）
+- **`pnpm verify:package:win`（真实工具输出）**：
+  - `checksumsVerified: 4`，解压复扫 `165` 文件 / `93` 文本文件 / `reparsePoints: 0` / `findings: []`
+  - 干净隔离启动（空 `HOROSA_RUNTIME_ROOT`）：`/api/health`（`schemaVersion: 3`、`ftsEnabled: true`、`isolatedFromDsh: true`、`version: "2.0.0-alpha.1"`）、`staticAssetsVerified: 23`（`jsChunkCount: 22`）、`/api/horosa/status`（`statusVerdict: "free"`, `installedReady: false`）、`/api/horosa/tools`（`connected: false`, `toolsCount: 0`）、退出后主 PID `37580` 无残留且 `remainingChildren: []`、`uninstall.ps1` 硬拒 `~/.dsh` / 默认保留数据 / `-RemoveData` 清理全部通过
+- **真实系统 Edge 全旅程验证（2026-12-25，mock MCP + 离线 LLM）**：**17/17 PASS**（含 `horosa-tools-evidence-card`、`synastry-compare-consult-and-delete-restart`、`toast-stack-occlusion-and-route-cleanup`、`lazy-chunks-routes-and-overlays` `loadedJs=20/22`、`zero-unexpected-browser-errors`）—— 报告：`ux-reports/verify-xuanshu-v2-2026-12-25T15-30-17-399Z/report.json`
+- **历史真底座基线（2026-12-24，`--with-real-horosa`）**：12/12 PASS —— `ux-reports/verify-xuanshu-v2-2026-12-24T13-12-33-554Z/report.json`（本次未重跑 `--with-real-horosa`）
+- **待人工 Windows 真机桌面目检**：单实例唤起、关窗退托盘首次气泡、托盘菜单点击、原生 Toast 点击直达「今日」、开机自启重启实测、SmartScreen 未签名提示详见 [desktop-v2-checklist.md](docs/runbook/desktop-v2-checklist.md) B 节。
 
 ## 许可
 
