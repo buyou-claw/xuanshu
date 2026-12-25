@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { api } from '../lib/api'
 import { formatLocalTime } from '../lib/format'
-import { usePrototype } from '../store/prototype-store'
+import { useAppStore } from '../store/app-store'
 import { useToast } from '../components/ui/ToastProvider'
 import {
   Badge,
@@ -31,7 +31,7 @@ import {
  * 按条去重（多签不重复出卡）；严禁出现任何 AI 动作按钮。
  */
 export function CangPage() {
-  const { mode, cang, removeCang, setOverlays } = usePrototype()
+  const { mode, cang, removeCang, setOverlays } = useAppStore()
   const { pushToast } = useToast()
 
   const ALL_TAG_KEY = '__xs_all_tags__'

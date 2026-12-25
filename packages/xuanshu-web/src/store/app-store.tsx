@@ -9,7 +9,7 @@ import type {
   DigaoSegment,
   ModelProvider,
   MountItem,
-  PrototypeMode,
+  AppMode,
   PuItem,
   RecipeItem,
   ScanDirectory,
@@ -17,7 +17,7 @@ import type {
   SessionDraftState,
   ShijiEntry,
   TouchEntry,
-} from '../types/prototype'
+} from '../types/domain'
 
 function hasReadyProvider(list: ModelProvider[]) {
   return list.some((p) => p.enabled && (p.keyConfigured || p.protocol === '本地服务'))
@@ -172,9 +172,9 @@ function mapBaziFromApi(res: any): BaziSnapshot {
   }
 }
 
-export interface PrototypeContextValue {
-  mode: PrototypeMode
-  setMode: (mode: PrototypeMode) => void
+export interface AppStoreContextValue {
+  mode: AppMode
+  setMode: (mode: AppMode) => void
   liveConnected: boolean
   notifyChannel: 'desktop-loopback' | 'os-native' | 'off'
   refreshAll: () => Promise<void>
@@ -271,10 +271,10 @@ export interface PrototypeContextValue {
   setTodayDraft: (value: string) => void
 }
 
-const PrototypeContext = createContext<PrototypeContextValue | null>(null)
+const AppStoreContext = createContext<AppStoreContextValue | null>(null)
 
-export function PrototypeProvider({ children }: { children: React.ReactNode }) {
-  const [mode, setModeState] = useState<PrototypeMode>('normal')
+export function AppStoreProvider({ children }: { children: React.ReactNode }) {
+  const [mode, setModeState] = useState<AppMode>('normal')
   const [liveConnected, setLiveConnected] = useState(false)
   const [notifyChannel, setNotifyChannel] = useState<'desktop-loopback' | 'os-native' | 'off'>('off')
   const [streaming, setStreaming] = useState(false)
@@ -488,7 +488,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     refreshAll()
   }, [])
 
-  const setMode = useCallback((next: PrototypeMode) => {
+  const setMode = useCallback((next: AppMode) => {
     setModeState(next)
     if (next === 'coldStart') setColdStartSkipped(false)
   }, [])
@@ -1031,7 +1031,7 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     setExcludeRules(res.rules)
   }, [])
 
-  const value = useMemo<PrototypeContextValue>(
+  const value = useMemo<AppStoreContextValue>(
     () => ({
       mode,
       setMode,
@@ -1190,11 +1190,11 @@ export function PrototypeProvider({ children }: { children: React.ReactNode }) {
     ],
   )
 
-  return <PrototypeContext.Provider value={value}>{children}</PrototypeContext.Provider>
+  return <AppStoreContext.Provider value={value}>{children}</AppStoreContext.Provider>
 }
 
-export function usePrototype() {
-  const ctx = useContext(PrototypeContext)
-  if (!ctx) throw new Error('usePrototype 必须在 PrototypeProvider 内使用')
+export function useAppStore() {
+  const ctx = useContext(AppStoreContext)
+  if (!ctx) throw new Error('useAppStore 必须在 AppStoreProvider 内使用')
   return ctx
 }

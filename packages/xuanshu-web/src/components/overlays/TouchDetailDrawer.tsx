@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { MessageSquareText, RefreshCw } from 'lucide-react'
-import { usePrototype } from '../../store/prototype-store'
+import { useAppStore } from '../../store/app-store'
 import { useRouter } from '../../router'
 import { useToast } from '../ui/ToastProvider'
 import { Badge, Banner, Button, ConfirmDialog, Drawer } from '../ui/primitives'
@@ -9,7 +9,7 @@ import { Badge, Banner, Button, ConfirmDialog, Drawer } from '../ui/primitives'
  * SLOT(T11): 日课 / 晚省时间轴详情抽屉（含「补」徽章、投递记录与重新生成确认弹窗）。
  */
 export function TouchDetailDrawer() {
-  const { touchEntries, overlays, setOverlays, regenerateTouch, createSessionFromPrompt } = usePrototype()
+  const { touchEntries, overlays, setOverlays, regenerateTouch, createSessionFromPrompt } = useAppStore()
   const { navigate } = useRouter()
   const { pushToast } = useToast()
   const [confirmRegen, setConfirmRegen] = useState(false)

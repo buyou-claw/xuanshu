@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { ChevronRight, Compass, Pencil, Plus, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
-import type { BaziDayunStep, BaziDayunYear, BaziPillar, BaziProfileSummary, BaziSnapshot } from '../types/prototype'
+import type { BaziDayunStep, BaziDayunYear, BaziPillar, BaziProfileSummary, BaziSnapshot } from '../types/domain'
 import { Badge, Button, Card, ConfirmDialog, cn } from './ui/primitives'
 
 const STEM_ELEMENT: Record<string, string> = {
