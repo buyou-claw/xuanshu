@@ -17,6 +17,7 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { writeFileAtomic } from './atomic.mjs'
 import { HOROSA_PORT } from './constants.mjs'
+import { summarizeHorosaTools } from './horosa-tools.mjs'
 
 export const HOROSA_TARGET_VERSION = 'v0.57.0'
 export const HOROSA_REFERENCE_SPEC = 'Horosa-Windows v3.17.0'
@@ -485,46 +486,193 @@ function parseSseOrJson(text) {
   try { return JSON.parse(text) } catch { return null }
 }
 
+async function openMcpSession({ url, token, signal }) {
+  const initRes = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      ...authHeader(token),
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'xuanshu-v2', version: '2.0.0' } },
+    }),
+    signal,
+  })
+  if (!initRes.ok) return { ok: false, error: `HTTP_${initRes.status}`, detail: '底座握手失败。' }
+  const sessionId = initRes.headers.get('mcp-session-id')
+  const initRaw = await initRes.text().catch(() => '')
+  if (!sessionId) return { ok: false, error: 'NO_SESSION_ID', detail: '底座未返回会话标识。' }
+  const initRpc = parseSseOrJson(initRaw)
+  const serverVersion = initRpc?.result?.serverInfo?.version
+    ? String(initRpc.result.serverInfo.version).trim()
+    : null
+
+  await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'mcp-session-id': sessionId, ...authHeader(token) },
+    body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }),
+    signal,
+  }).catch(() => {})
+
+  return { ok: true, sessionId, serverVersion }
+}
+
+/**
+ * 动态通过标准 MCP `tools/list` 发现底座当前可用技法清单与分类摘要（零硬编码总数）。
+ */
+export async function listHorosaTools({
+  host = '127.0.0.1',
+  port = HOROSA_PORT,
+  path = HOROSA_MCP_PATH,
+  timeoutMs = 8_000,
+  dataDir,
+} = {}) {
+  const url = `http://${host}:${port}${path}`
+  const local = discoverLocalHorosaInstall()
+  const emptySummary = summarizeHorosaTools([])
+
+  if (!isLoopbackHost(host)) {
+    return {
+      ok: false,
+      connected: false,
+      url,
+      version: local.version,
+      targetVersion: HOROSA_TARGET_VERSION,
+      reason: 'NON_LOOPBACK_FORBIDDEN',
+      detail: '仅允许本机回环调用。',
+      tools: [],
+      ...emptySummary,
+    }
+  }
+
+  const token = readLoopbackToken({ dataDir, port })
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(new Error(`tools/list 超时（${timeoutMs}ms）`)), timeoutMs)
+  try {
+    const sess = await openMcpSession({ url, token, signal: ctrl.signal })
+    if (!sess.ok) {
+      return {
+        ok: false,
+        connected: false,
+        url,
+        version: local.version,
+        targetVersion: HOROSA_TARGET_VERSION,
+        reason: sess.error,
+        detail: sess.detail,
+        tools: [],
+        ...emptySummary,
+      }
+    }
+
+    const tools = []
+    let cursor = undefined
+    let reqId = 2
+    for (let page = 0; page < 20; page += 1) {
+      const listRes = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-session-id': sess.sessionId,
+          ...authHeader(token),
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: reqId++,
+          method: 'tools/list',
+          params: cursor ? { cursor } : {},
+        }),
+        signal: ctrl.signal,
+      })
+      if (!listRes.ok) {
+        return {
+          ok: false,
+          connected: false,
+          url,
+          version: sess.serverVersion || local.version,
+          targetVersion: HOROSA_TARGET_VERSION,
+          reason: `HTTP_${listRes.status}`,
+          detail: `读取技法清单失败（HTTP ${listRes.status}）。`,
+          tools: [],
+          ...emptySummary,
+        }
+      }
+      const rpc = parseSseOrJson(await listRes.text())
+      if (!rpc || rpc.error || !Array.isArray(rpc?.result?.tools)) {
+        return {
+          ok: false,
+          connected: false,
+          url,
+          version: sess.serverVersion || local.version,
+          targetVersion: HOROSA_TARGET_VERSION,
+          reason: rpc?.error ? 'MCP_ERROR' : 'INVALID_TOOLS_LIST',
+          detail: rpc?.error?.message || '底座未返回有效的技法清单。',
+          tools: [],
+          ...emptySummary,
+        }
+      }
+      for (const item of rpc.result.tools) {
+        if (item && typeof item.name === 'string' && item.name.trim()) {
+          tools.push(item)
+        }
+      }
+      cursor = rpc.result.nextCursor || undefined
+      if (!cursor) break
+    }
+
+    const summary = summarizeHorosaTools(tools)
+    const version = sess.serverVersion || local.version
+    return {
+      ok: true,
+      connected: true,
+      url,
+      version,
+      targetVersion: HOROSA_TARGET_VERSION,
+      reason: null,
+      detail: `已从底座动态发现 ${summary.totalCount} 项技法（只读白名单放行 ${summary.readOnlyCount} 项）。`,
+      tools,
+      ...summary,
+    }
+  } catch (error) {
+    const timedOut = ctrl.signal.aborted
+    return {
+      ok: false,
+      connected: false,
+      url,
+      version: local.version,
+      targetVersion: HOROSA_TARGET_VERSION,
+      reason: timedOut ? 'TIMEOUT' : 'UNAVAILABLE',
+      detail: timedOut
+        ? `读取底座技法清单超时（${timeoutMs}ms）。`
+        : '玄学底座尚未启动或回环端口不可达。',
+      tools: [],
+      ...emptySummary,
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export async function callHorosaMcpTool({ name, args = {}, host = '127.0.0.1', port = HOROSA_PORT, path = HOROSA_MCP_PATH, timeoutMs = 45_000, dataDir }) {
   if (!isLoopbackHost(host)) return { ok: false, error: 'NON_LOOPBACK_FORBIDDEN', detail: '仅允许本机回环调用。' }
   const url = `http://${host}:${port}${path}`
   const token = readLoopbackToken({ dataDir, port })
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  const timer = setTimeout(() => ctrl.abort(new Error(`调用超时（${timeoutMs}ms）`)), timeoutMs)
   try {
-    const initRes = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        ...authHeader(token),
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'initialize',
-        params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'xuanshu-v2', version: '2.0.0' } },
-      }),
-      signal: ctrl.signal,
-    })
-    if (!initRes.ok) return { ok: false, error: `HTTP_${initRes.status}`, detail: '底座握手失败。' }
-    const sessionId = initRes.headers.get('mcp-session-id')
-    if (!sessionId) return { ok: false, error: 'NO_SESSION_ID', detail: '底座未返回会话标识。' }
-    await initRes.text().catch(() => {})
-
-    await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'mcp-session-id': sessionId, ...authHeader(token) },
-      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }),
-      signal: ctrl.signal,
-    }).catch(() => {})
+    const sess = await openMcpSession({ url, token, signal: ctrl.signal })
+    if (!sess.ok) return { ok: false, error: sess.error, detail: sess.detail }
 
     const callRes = await fetch(url, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         accept: 'application/json, text/event-stream',
-        'mcp-session-id': sessionId,
+        'mcp-session-id': sess.sessionId,
         ...authHeader(token),
       },
       body: JSON.stringify({
@@ -535,13 +683,34 @@ export async function callHorosaMcpTool({ name, args = {}, host = '127.0.0.1', p
       }),
       signal: ctrl.signal,
     })
+    if (!callRes.ok) {
+      return { ok: false, error: `HTTP_${callRes.status}`, detail: `底座调用返回异常状态（HTTP ${callRes.status}）。` }
+    }
     const rawText = await callRes.text()
     const rpc = parseSseOrJson(rawText)
+    if (!rpc) return { ok: false, error: 'INVALID_ENVELOPE', detail: '底座未返回可解析的 JSON/SSE 响应。' }
+    if (rpc.error) {
+      return { ok: false, error: 'MCP_ERROR', detail: rpc.error.message || JSON.stringify(rpc.error) }
+    }
     const contentText = rpc?.result?.content?.find((c) => c.type === 'text')?.text
-    const envelope = contentText ? JSON.parse(contentText) : (rpc?.result?.structuredContent ?? rpc?.result ?? null)
-    if (!envelope) return { ok: false, error: 'INVALID_ENVELOPE', detail: '底座未返回有效结果信封。' }
-    return { ok: true, envelope }
+    let envelope = null
+    if (typeof contentText === 'string' && contentText.trim()) {
+      try {
+        envelope = JSON.parse(contentText)
+      } catch {
+        return { ok: false, error: 'INVALID_ENVELOPE', detail: '底座返回的文本内容不是有效 JSON 信封。' }
+      }
+    } else {
+      envelope = rpc?.result?.structuredContent ?? rpc?.result ?? null
+    }
+    if (!envelope || typeof envelope !== 'object') {
+      return { ok: false, error: 'INVALID_ENVELOPE', detail: '底座未返回有效结果信封。' }
+    }
+    return { ok: true, envelope, serverVersion: sess.serverVersion }
   } catch (error) {
+    if (ctrl.signal.aborted) {
+      return { ok: false, error: 'TIMEOUT', detail: `调用超时（${timeoutMs}ms）。` }
+    }
     return { ok: false, error: 'UNAVAILABLE', detail: error instanceof Error ? error.message : String(error) }
   } finally {
     clearTimeout(timer)

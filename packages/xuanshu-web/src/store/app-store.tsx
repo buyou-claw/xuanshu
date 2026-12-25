@@ -65,6 +65,8 @@ const DEFAULT_DRAFT: SessionDraftState = {
   mountedIds: [],
   bestOfEnabled: false,
   bestOfLanes: 2,
+  autoTools: true,
+  autoToolsTouched: false,
   scrollTop: 0,
 }
 
@@ -753,9 +755,17 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       const abortCtrl = new AbortController()
       streamAbortRef.current = abortCtrl
       try {
+        const autoToolsPayload = draft.autoTools === false
+          ? false
+          : (draft.autoToolsTouched || horosaStatus?.verdict === 'horosa-ready' ? true : undefined)
         await api.streamChat(
           sessionId,
-          { content: prompt, checkedPus: draft.checkedPus, mountedIds: draft.mountedIds },
+          {
+            content: prompt,
+            checkedPus: draft.checkedPus,
+            mountedIds: draft.mountedIds,
+            ...(autoToolsPayload !== undefined ? { autoTools: autoToolsPayload } : {}),
+          },
           {
             onContext: (snap) => {
               setSessions((prev) =>
@@ -765,6 +775,28 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
                     : {
                         ...s,
                         messages: s.messages.map((m) => (m.id === tempAsstId ? { ...m, contextSnapshot: snap } : m)),
+                      },
+                ),
+              )
+            },
+            onTool: (evt) => {
+              const card = evt?.card
+              if (!card?.id) return
+              setSessions((prev) =>
+                prev.map((s) =>
+                  s.id !== sessionId
+                    ? s
+                    : {
+                        ...s,
+                        messages: s.messages.map((m) => {
+                          if (m.id !== tempAsstId) return m
+                          const existing = m.toolCalls || []
+                          const idx = existing.findIndex((item) => item.id === card.id)
+                          const nextCalls = idx >= 0
+                            ? existing.map((item, i) => (i === idx ? card : item))
+                            : [...existing, card]
+                          return { ...m, toolCalls: nextCalls }
+                        }),
                       },
                 ),
               )
@@ -853,7 +885,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         )
       }
     },
-    [loadSessionDetail],
+    [loadSessionDetail, horosaStatus?.verdict],
   )
 
   const createSessionFromPrompt = useCallback(

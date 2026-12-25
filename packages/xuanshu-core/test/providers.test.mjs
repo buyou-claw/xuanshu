@@ -266,4 +266,143 @@ describe('内置 AI 模型模板（DeepSeek / OpenAI / OpenCode Go）', () => {
       globalThis.fetch = origFetch
     }
   })
+
+  it('不传 tools 时保持请求体完全向后兼容，传入 tools 时支持 OpenAI 流式/非流式 tool_calls 聚合', async () => {
+    const bodies = []
+    const origFetch = globalThis.fetch
+    globalThis.fetch = async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body || '{}')))
+      if (bodies.length === 1) {
+        return new Response(JSON.stringify({ choices: [{ message: { content: 'plain' }, finish_reason: 'stop' }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (bodies.length === 2) {
+        return new Response(JSON.stringify({
+          choices: [{
+            message: {
+              content: '',
+              tool_calls: [{
+                id: 'call_1',
+                type: 'function',
+                function: { name: 'horosa_cn_huangli', arguments: '{"date":"2026-12-25"}' },
+              }],
+            },
+            finish_reason: 'tool_calls',
+          }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      const sse = [
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_s1","type":"function","function":{"name":"horosa_cn_","arguments":"{\\"da"}}]}}]}\n\n',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"huangli","arguments":"te\\":\\"2026-12-26\\"}"}}]}}]}\n\n',
+        'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
+        'data: [DONE]\n\n',
+      ].join('')
+      return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    }
+    const provider = {
+      id: 'builtin-openai',
+      protocol: 'OpenAI 兼容',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4.1',
+      apiKey: 'sk-dummy',
+    }
+    const tools = [{ name: 'horosa_cn_huangli', description: '黄历', inputSchema: { type: 'object', properties: { date: { type: 'string' } } } }]
+    try {
+      await callProviderChat({ provider, messages: [{ role: 'user', content: 'hi' }], stream: false })
+      expect('tools' in bodies[0]).toBe(false)
+      expect('tool_choice' in bodies[0]).toBe(false)
+
+      const nonStream = await callProviderChat({
+        provider,
+        messages: [
+          { role: 'user', content: '查黄历' },
+          { role: 'assistant', content: '', toolCalls: [{ id: 'prev_1', name: 'horosa_sky_at', args: { date: '2026-12-25' } }] },
+          { role: 'tool', toolCallId: 'prev_1', name: 'horosa_sky_at', content: '{"ok":true}' },
+        ],
+        tools,
+        stream: false,
+      })
+      expect(bodies[1].tools[0].type).toBe('function')
+      expect(bodies[1].tool_choice).toBe('auto')
+      expect(bodies[1].messages[1].tool_calls[0].id).toBe('prev_1')
+      expect(bodies[1].messages[2]).toMatchObject({ role: 'tool', tool_call_id: 'prev_1' })
+      expect(nonStream.toolCalls).toEqual([
+        { id: 'call_1', name: 'horosa_cn_huangli', args: { date: '2026-12-25' }, rawArgs: '{"date":"2026-12-25"}' },
+      ])
+
+      const streamed = await callProviderChat({ provider, messages: [{ role: 'user', content: '明天黄历' }], tools, stream: true })
+      expect(streamed.finishReason).toBe('tool_calls')
+      expect(streamed.toolCalls).toEqual([
+        { id: 'call_s1', name: 'horosa_cn_huangli', args: { date: '2026-12-26' }, rawArgs: '{"date":"2026-12-26"}' },
+      ])
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
+
+  it('Anthropic 原生支持非流式与流式 tool_use 解析，并合并连续 tool_result 到单个 user 回合', async () => {
+    const bodies = []
+    const origFetch = globalThis.fetch
+    globalThis.fetch = async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body || '{}')))
+      if (bodies.length === 1) {
+        return new Response(JSON.stringify({
+          content: [
+            { type: 'text', text: '我来查询一下。' },
+            { type: 'tool_use', id: 'toolu_1', name: 'horosa_cn_huangli', input: { date: '2026-12-25' } },
+          ],
+          stop_reason: 'tool_use',
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      const sse = [
+        'data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_s2","name":"horosa_sky_at","input":{}}}\n\n',
+        'data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"date\\":\\""}}\n\n',
+        'data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"2026-12-27\\"}"}}\n\n',
+        'data: {"type":"content_block_stop","index":1}\n\n',
+        'data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}\n\n',
+      ].join('')
+      return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    }
+    const provider = {
+      id: 'custom-anthropic',
+      protocol: 'Anthropic 原生',
+      baseUrl: 'https://api.anthropic.com',
+      model: 'claude-sonnet-4',
+      apiKey: 'sk-ant-dummy',
+    }
+    const tools = [{ name: 'horosa_cn_huangli', description: '黄历', inputSchema: { type: 'object', properties: { date: { type: 'string' } } } }]
+    try {
+      const nonStream = await callProviderChat({
+        provider,
+        messages: [
+          { role: 'user', content: '查黄历和天象' },
+          { role: 'assistant', content: '查询中', toolCalls: [{ id: 't1', name: 'a', args: { x: 1 } }, { id: 't2', name: 'b', args: { y: 2 } }] },
+          { role: 'tool', toolCallId: 't1', content: '{"a":1}' },
+          { role: 'tool', toolCallId: 't2', content: '{"b":2}' },
+        ],
+        tools,
+        stream: false,
+      })
+      expect(bodies[0].tools[0].input_schema.type).toBe('object')
+      expect(bodies[0].tool_choice).toEqual({ type: 'auto' })
+      expect(bodies[0].messages).toHaveLength(3)
+      expect(bodies[0].messages[1].content.some((b) => b.type === 'tool_use' && b.id === 't1')).toBe(true)
+      expect(bodies[0].messages[2].role).toBe('user')
+      expect(bodies[0].messages[2].content).toHaveLength(2)
+      expect(bodies[0].messages[2].content[0]).toMatchObject({ type: 'tool_result', tool_use_id: 't1' })
+      expect(nonStream.toolCalls).toEqual([
+        { id: 'toolu_1', name: 'horosa_cn_huangli', args: { date: '2026-12-25' }, rawArgs: '{"date":"2026-12-25"}' },
+      ])
+
+      const streamed = await callProviderChat({ provider, messages: [{ role: 'user', content: '看天象' }], tools, stream: true })
+      expect(streamed.finishReason).toBe('tool_use')
+      expect(streamed.toolCalls).toEqual([
+        { id: 'toolu_s2', name: 'horosa_sky_at', args: { date: '2026-12-27' }, rawArgs: '{"date":"2026-12-27"}' },
+      ])
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
 })
