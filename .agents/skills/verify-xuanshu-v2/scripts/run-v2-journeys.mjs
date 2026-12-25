@@ -763,13 +763,13 @@ async function main() {
 
     await page.getByRole('button', { name: '新问事', exact: true }).click()
     await page.waitForTimeout(250)
-    await page.getByRole('button', { name: '合参模式' }).click()
+    await page.getByRole('button', { name: '多 AI 合参（输出层）' }).click()
     await page.getByRole('button', { name: '2路' }).click()
     await page.getByPlaceholder(/输入问题，将同时交由/).fill('帮我评估下季度节奏 [BESTOF-FAIL]')
-    await page.getByRole('button', { name: '发起 2 路合参' }).click()
+    await page.getByRole('button', { name: '发起 2 路多 AI 合参' }).click()
     await page.waitForTimeout(250)
     assert.ok(((await page.textContent('body')) || '').includes('确认发起 2 路多 AI 合参'), 'bestof confirm dialog appears')
-    await page.getByRole('button', { name: '确认发起合参' }).click()
+    await page.getByRole('button', { name: '确认发起多 AI 合参' }).click()
     await page.waitForTimeout(1000)
     const failRoundText = (await page.textContent('body')) || ''
     assert.ok(failRoundText.includes('仅 1 路成功返回'), 'single-lane failure isolated honestly')

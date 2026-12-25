@@ -1,4 +1,4 @@
-import type { SynastryCompareResult, SynastryMissingProfile, SynastrySnapshot } from '../types/domain'
+import type { HecanRunResponse, SynastryCompareResult, SynastryMissingProfile, SynastrySnapshot } from '../types/domain'
 
 /**
  * 玄枢 v2 前端 API 客户端（REST + SSE）。
@@ -227,6 +227,34 @@ export const api = {
     }
     buffer += decoder.decode()
     if (buffer.trim()) flushLines(buffer.split(/\r?\n/))
+  },
+  runHecan: async (
+    sessionId: string,
+    payload: {
+      query: string
+      tools?: string[]
+      maxTools?: number
+      profileId?: string
+      checkedPus?: string[]
+      mountedIds?: string[]
+    },
+    signal?: AbortSignal,
+  ): Promise<HecanRunResponse> => {
+    const res = await fetch(`/api/consult/sessions/${encodeURIComponent(sessionId)}/hecan`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    })
+    const data = await res.json().catch(() => ({}))
+    // 底座离线（503）会返回完整的诚实 hecan 卡片并已落盘，交由前端渲染而非抛错丢弃
+    if (res.status === 503 && data?.status === 'offline' && data?.hecan) {
+      return data as HecanRunResponse
+    }
+    if (!res.ok || data?.ok === false) {
+      throw new Error(data?.message || data?.error || `多技法合参失败（HTTP ${res.status}）`)
+    }
+    return data as HecanRunResponse
   },
   runBestOf: (
     sessionId: string,

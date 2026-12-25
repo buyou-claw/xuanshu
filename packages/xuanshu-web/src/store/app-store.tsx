@@ -7,6 +7,7 @@ import type {
   CangItem,
   ConsultSession,
   DigaoSegment,
+  HecanRunResponse,
   ModelProvider,
   MountItem,
   AppMode,
@@ -228,6 +229,12 @@ export interface AppStoreContextValue {
   registerCreatedSession: (session: any) => void
   deleteSession: (id: string) => Promise<void>
   sendMessageInActive: (content: string) => Promise<void>
+  runHecanForSession: (payload: {
+    query: string
+    tools?: string[]
+    maxTools?: number
+    profileId?: string
+  }) => Promise<HecanRunResponse>
   stopStreaming: () => void
   streaming: boolean
   resolveApproval: (sessionId: string, messageId: string, decision: 'allowed_once' | 'denied') => Promise<void>
@@ -927,6 +934,54 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     [activeSessionId, createEmptySession, drafts, pus, runChatForSession, updateDraft],
   )
 
+  const runHecanForSession = useCallback(
+    async (payload: { query: string; tools?: string[]; maxTools?: number; profileId?: string }): Promise<HecanRunResponse> => {
+      const clean = payload.query.trim()
+      if (!clean) throw new Error('请输入合参问题内容')
+      let targetId = activeSessionId
+      let draft: SessionDraftState
+      if (!targetId) {
+        const defaultPus = pus.filter((p) => p.level === 'base').map((p) => p.slug)
+        targetId = await createEmptySession()
+        draft = { ...DEFAULT_DRAFT, checkedPus: defaultPus, mountedIds: [] }
+      } else {
+        draft = drafts[targetId] ?? DEFAULT_DRAFT
+      }
+      const abortCtrl = new AbortController()
+      streamAbortRef.current = abortCtrl
+      setStreaming(true)
+      try {
+        const res = await api.runHecan(
+          targetId,
+          {
+            query: clean,
+            tools: payload.tools,
+            maxTools: payload.maxTools,
+            profileId: payload.profileId,
+            checkedPus: draft.checkedPus,
+            mountedIds: draft.mountedIds,
+          },
+          abortCtrl.signal,
+        )
+        return res
+      } finally {
+        if (streamAbortRef.current === abortCtrl) streamAbortRef.current = null
+        setStreaming(false)
+        await loadSessionDetail(targetId)
+        const listRes = await api.listSessions()
+        setSessions((prev) =>
+          (listRes.sessions || []).map((s: any) => {
+            const existing = prev.find((p) => p.id === s.id)
+            return existing
+              ? { ...existing, title: s.title, updatedAt: s.updatedAt, group: s.group, turnCount: s.turnCount, hasSynastry: Boolean(s.hasSynastry ?? existing.hasSynastry) }
+              : { ...s, defaultPus: s.checkedPus || [], defaultMounts: s.mountedIds || [], hasSynastry: Boolean(s.hasSynastry), turnCount: s.turnCount, messages: [] }
+          }),
+        )
+      }
+    },
+    [activeSessionId, createEmptySession, drafts, loadSessionDetail, pus],
+  )
+
   const deleteSession = useCallback(
     async (id: string) => {
       await api.deleteSession(id)
@@ -1135,6 +1190,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       registerCreatedSession,
       deleteSession,
       sendMessageInActive,
+      runHecanForSession,
       stopStreaming,
       streaming,
       resolveApproval,
@@ -1216,6 +1272,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       registerCreatedSession,
       deleteSession,
       sendMessageInActive,
+      runHecanForSession,
       stopStreaming,
       streaming,
       resolveApproval,

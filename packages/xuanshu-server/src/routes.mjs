@@ -62,6 +62,7 @@ import {
   resolveMessageApproval,
   restoreShiji,
   runBestOfRound,
+  runHorosaHecan,
   saveProvider,
   scanProjectsIntoShiji,
   searchCities,
@@ -916,6 +917,60 @@ export function createApiRouter({
         }
         if (!res.writableEnded) res.end()
         return
+      }
+      const sessHecanMatch = /^\/api\/consult\/sessions\/([^/]+)\/hecan$/.exec(pathname)
+      if (sessHecanMatch && method === 'POST') {
+        const sessionId = sessHecanMatch[1]
+        const session = getSessionDetail(db, sessionId)
+        if (!session) return sendJson(res, 404, { ok: false, error: 'NOT_FOUND', message: '会话不存在' })
+        const body = await readJsonBody(req)
+        const query = String(body?.query || '').trim()
+        if (!query) return sendJson(res, 400, { ok: false, error: 'INVALID_QUERY', message: '请输入合参问题内容' })
+        const mountedIds = Array.isArray(body?.mountedIds) ? body.mountedIds : session.mountedIds
+        const mountCheck = validateMountedIds(mountedIds)
+        if (!mountCheck.ok) {
+          return sendJson(res, 403, { ok: false, error: 'POLICY_BLOCKED', message: mountCheck.message })
+        }
+        const ctrl = new AbortController()
+        res.on('close', () => { if (!res.writableEnded) ctrl.abort() })
+        try {
+          const result = await runHorosaHecan({
+            db,
+            dataDir,
+            puStore,
+            recipeStore,
+            cangStore,
+            sessionId,
+            query,
+            tools: body?.tools,
+            maxTools: body?.maxTools,
+            profileId: body?.profileId,
+            horosaPort,
+            timeoutMs: horosaToolTimeoutMs,
+            checkedPus: Array.isArray(body?.checkedPus) ? body.checkedPus : session.checkedPus,
+            mountedIds,
+            signal: ctrl.signal,
+          })
+          if (ctrl.signal.aborted || res.writableEnded) return
+          if (result.status === 'offline') {
+            return sendJson(res, 503, {
+              ok: false,
+              status: 'offline',
+              errorCode: result.errorCode || 'HOROSA_OFFLINE',
+              message: result.message,
+              error: result.hecan?.errorMessage || '玄学底座未就绪',
+              hecan: result.hecan,
+            })
+          }
+          return sendJson(res, 200, { ok: true, status: result.status, message: result.message, hecan: result.hecan })
+        } catch (err) {
+          const statusCode = Number(err?.statusCode) || 400
+          return sendJson(res, statusCode, {
+            ok: false,
+            error: err?.code || 'BAD_REQUEST',
+            message: err instanceof Error ? err.message : String(err),
+          })
+        }
       }
       const sessBestOfMatch = /^\/api\/consult\/sessions\/([^/]+)\/bestof$/.exec(pathname)
       if (sessBestOfMatch && method === 'POST') {

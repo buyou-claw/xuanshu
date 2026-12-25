@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import { readBaziSnapshot } from './bazi.mjs'
 import { formatToolEvidenceForHistory } from './horosa-tools.mjs'
+import { formatHecanEvidenceForHistory, unwrapTurnToolsEnvelope } from './hecan.mjs'
 import { readDigao } from './shiji-digao.mjs'
 import { listAvailableMounts, DEFAULT_MOUNT_BUDGET } from './mounts.mjs'
 import { formatSynastryContextMarkdown, normalizeSynastrySnapshot } from './synastry.mjs'
@@ -184,13 +185,15 @@ export function getSessionDetail(db, sessionId) {
       }
     }
 
+    const { toolCalls, hecan } = unwrapTurnToolsEnvelope(m.tool_calls_json)
     return {
       id: m.id,
       role: m.role,
       content: m.content,
       createdAt: formatTimeLabel(m.created_at),
       status: m.status,
-      toolCalls: m.tool_calls_json ? safeJsonParse(m.tool_calls_json, undefined) : undefined,
+      toolCalls,
+      hecan,
       approval: m.approval_json ? safeJsonParse(m.approval_json, undefined) : undefined,
       bestOf,
       contextSnapshot: snap
@@ -299,7 +302,9 @@ export function buildLlmHistory(session, limit = 10) {
       continue
     }
     if (m.role === 'user' || m.role === 'assistant') {
-      const toolHint = m.role === 'assistant' ? formatToolEvidenceForHistory(m.toolCalls) : ''
+      const toolHint = m.role === 'assistant'
+        ? (m.hecan ? formatHecanEvidenceForHistory(m.hecan) : formatToolEvidenceForHistory(m.toolCalls))
+        : ''
       const content = toolHint ? `${m.content}\n\n${toolHint}` : m.content
       out.push({ role: m.role, content })
     }
