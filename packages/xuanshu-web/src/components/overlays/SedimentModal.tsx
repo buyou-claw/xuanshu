@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Sparkles } from 'lucide-react'
 import { api } from '../../lib/api'
-import { usePrototype } from '../../store/prototype-store'
+import { useAppStore } from '../../store/app-store'
 import { useRouter } from '../../router'
 import { useToast } from '../ui/ToastProvider'
 import { DiffViewer } from '../ui/DiffViewer'
-import type { DiffLine } from '../../types/prototype'
+import type { DiffLine } from '../../types/domain'
 import { Badge, Banner, Button, Modal } from '../ui/primitives'
 
 /**
  * T10: 沉淀到谱确认弹窗（真实生成草稿 + 差异预览 + 人工确认后原子落盘）。
  */
 export function SedimentModal() {
-  const { pus, sessions, overlays, setOverlays, refreshAll } = usePrototype()
+  const { pus, sessions, overlays, setOverlays, refreshAll } = useAppStore()
   const { navigate } = useRouter()
   const { pushToast } = useToast()
   const [targetSlug, setTargetSlug] = useState('')

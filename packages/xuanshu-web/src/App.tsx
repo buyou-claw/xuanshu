@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import {
   Archive,
   Bookmark,
@@ -12,29 +12,54 @@ import {
 } from 'lucide-react'
 import { AppShell, type HealthState } from './components/shell/AppShell'
 import { CommandPalette, type CommandItem } from './components/shell/CommandPalette'
-import { MingpanDrawer } from './components/overlays/MingpanDrawer'
-import { BaziWizardModal } from './components/overlays/BaziWizardModal'
-import { TouchDetailDrawer } from './components/overlays/TouchDetailDrawer'
-import { MountDrawer } from './components/overlays/MountDrawer'
-import { SedimentModal } from './components/overlays/SedimentModal'
-import { PuEditDrawer } from './components/overlays/PuEditDrawer'
-import { PuCreateWizardModal } from './components/overlays/PuCreateWizardModal'
-import { CangRegisterDrawer } from './components/overlays/CangRegisterDrawer'
 import { ToastProvider } from './components/ui/ToastProvider'
-import { TodayPage } from './pages/TodayPage'
-import { ConsultPage } from './pages/ConsultPage'
-import { ArchivePage } from './pages/ArchivePage'
-import { CangPage } from './pages/CangPage'
-import { WorkshopPage } from './pages/WorkshopPage'
-import { SettingsPage } from './pages/SettingsPage'
-import { PrototypeProvider, usePrototype } from './store/prototype-store'
+import { Skeleton } from './components/ui/primitives'
+import { AppStoreProvider, useAppStore } from './store/app-store'
 import { RouterProvider, useRouter } from './router'
 import { ThemeProvider, useTheme } from './theme'
+
+const TodayPage = lazy(() => import('./pages/TodayPage').then((m) => ({ default: m.TodayPage })))
+const ConsultPage = lazy(() => import('./pages/ConsultPage').then((m) => ({ default: m.ConsultPage })))
+const ArchivePage = lazy(() => import('./pages/ArchivePage').then((m) => ({ default: m.ArchivePage })))
+const CangPage = lazy(() => import('./pages/CangPage').then((m) => ({ default: m.CangPage })))
+const WorkshopPage = lazy(() => import('./pages/WorkshopPage').then((m) => ({ default: m.WorkshopPage })))
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })))
+
+const MingpanDrawer = lazy(() => import('./components/overlays/MingpanDrawer').then((m) => ({ default: m.MingpanDrawer })))
+const BaziWizardModal = lazy(() => import('./components/overlays/BaziWizardModal').then((m) => ({ default: m.BaziWizardModal })))
+const TouchDetailDrawer = lazy(() => import('./components/overlays/TouchDetailDrawer').then((m) => ({ default: m.TouchDetailDrawer })))
+const MountDrawer = lazy(() => import('./components/overlays/MountDrawer').then((m) => ({ default: m.MountDrawer })))
+const SedimentModal = lazy(() => import('./components/overlays/SedimentModal').then((m) => ({ default: m.SedimentModal })))
+const PuEditDrawer = lazy(() => import('./components/overlays/PuEditDrawer').then((m) => ({ default: m.PuEditDrawer })))
+const PuCreateWizardModal = lazy(() => import('./components/overlays/PuCreateWizardModal').then((m) => ({ default: m.PuCreateWizardModal })))
+const CangRegisterDrawer = lazy(() => import('./components/overlays/CangRegisterDrawer').then((m) => ({ default: m.CangRegisterDrawer })))
+
+function PageFallback() {
+  return (
+    <div className="flex-1 overflow-y-auto" aria-busy="true" aria-label="页面加载中">
+      <div className="mx-auto max-w-[920px] px-6 py-6 lg:px-10 space-y-5">
+        <div className="space-y-2.5">
+          <Skeleton className="h-4 w-32" />
+          <Skeleton className="h-8 w-24" />
+        </div>
+        <div className="rounded-[14px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] p-5 space-y-3">
+          <Skeleton className="h-5 w-44" />
+          <Skeleton className="h-4 w-full" />
+          <Skeleton className="h-4 w-3/4" />
+        </div>
+        <div className="rounded-[14px] border border-[var(--xs-border)] bg-[var(--xs-bg-surface)] p-5 space-y-3">
+          <Skeleton className="h-5 w-36" />
+          <Skeleton className="h-16 w-full" />
+        </div>
+      </div>
+    </div>
+  )
+}
 
 function ShellContainer() {
   const { pathname, navigate } = useRouter()
   const { resolved, toggleTheme } = useTheme()
-  const { touchEntries, pus, shiji, recipes, sessions, setActiveSessionId, setActiveRecipeId, cang, setOverlays } = usePrototype()
+  const { touchEntries, pus, shiji, recipes, sessions, setActiveSessionId, setActiveRecipeId, cang, overlays, setOverlays } = useAppStore()
   const [commandOpen, setCommandOpen] = useState(false)
   const [health, setHealth] = useState<HealthState>({ connected: false })
 
@@ -172,16 +197,20 @@ function ShellContainer() {
       onOpenCommand={() => setCommandOpen(true)}
       unreadTouchCount={unreadTouchCount}
     >
-      {page}
+      <Suspense fallback={<PageFallback />}>
+        {page}
+      </Suspense>
       <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} items={commandItems} />
-      <MingpanDrawer />
-      <BaziWizardModal />
-      <TouchDetailDrawer />
-      <MountDrawer />
-      <SedimentModal />
-      <PuEditDrawer />
-      <PuCreateWizardModal />
-      <CangRegisterDrawer />
+      <Suspense fallback={null}>
+        {overlays.mingpanOpen && <MingpanDrawer />}
+        {overlays.baziWizardOpen && <BaziWizardModal />}
+        {Boolean(overlays.touchDetailId) && <TouchDetailDrawer />}
+        {overlays.mountDrawerOpen && <MountDrawer />}
+        {Boolean(overlays.sedimentSessionId) && <SedimentModal />}
+        {Boolean(overlays.puEditSlug) && <PuEditDrawer />}
+        {overlays.puCreateOpen && <PuCreateWizardModal />}
+        {overlays.cangDrawerOpen && <CangRegisterDrawer />}
+      </Suspense>
     </AppShell>
   )
 }
@@ -190,11 +219,11 @@ export function App() {
   return (
     <ThemeProvider>
       <ToastProvider>
-        <PrototypeProvider>
+        <AppStoreProvider>
           <RouterProvider>
             <ShellContainer />
           </RouterProvider>
-        </PrototypeProvider>
+        </AppStoreProvider>
       </ToastProvider>
     </ThemeProvider>
   )

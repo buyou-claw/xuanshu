@@ -13,11 +13,11 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react'
-import { usePrototype } from '../store/prototype-store'
+import { useAppStore } from '../store/app-store'
 import { formatLocalTime } from '../lib/format'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
-import type { ArchiveTab } from '../types/prototype'
+import type { ArchiveTab } from '../types/domain'
 import { MingpanBoard } from '../components/MingpanBoard'
 import {
   Badge,
@@ -61,7 +61,7 @@ export function ArchivePage() {
     restoreShiji,
     setOverlays,
     createSessionFromPrompt,
-  } = usePrototype()
+  } = useAppStore()
   const { pushToast } = useToast()
 
   const activeTab = tabFromPath(pathname)

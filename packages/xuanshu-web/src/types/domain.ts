@@ -1,4 +1,4 @@
-export type PrototypeMode =
+export type AppMode =
   | 'normal'
   | 'coldStart'
   | 'noModel'

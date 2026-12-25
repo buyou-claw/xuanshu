@@ -15,11 +15,11 @@ import {
 } from 'lucide-react'
 import { api } from '../lib/api'
 import { formatLocalTime } from '../lib/format'
-import { usePrototype } from '../store/prototype-store'
+import { useAppStore } from '../store/app-store'
 import { useRouter } from '../router'
 import { useTheme, type ThemePreference } from '../theme'
 import { useToast } from '../components/ui/ToastProvider'
-import type { ModelProvider, SettingsTab } from '../types/prototype'
+import type { ModelProvider, SettingsTab } from '../types/domain'
 import {
   Badge,
   Banner,
@@ -381,7 +381,7 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
     excludeRules,
     setExcludeRules,
     saveExcludeRules,
-  } = usePrototype()
+  } = useAppStore()
 
   const activeTab = tabFromPath(pathname)
 

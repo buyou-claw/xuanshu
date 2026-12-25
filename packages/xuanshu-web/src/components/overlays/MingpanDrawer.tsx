@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Lock, RefreshCw } from 'lucide-react'
 import { Badge, Banner, Button, ConfirmDialog, Drawer } from '../ui/primitives'
-import { usePrototype } from '../../store/prototype-store'
+import { useAppStore } from '../../store/app-store'
 import { useToast } from '../ui/ToastProvider'
 
 /**
@@ -14,7 +14,7 @@ export function MingpanDrawer() {
     recastBazi,
     overlays,
     setOverlays,
-  } = usePrototype()
+  } = useAppStore()
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [recasting, setRecasting] = useState(false)
 

@@ -1,10 +1,10 @@
 import { FolderGit2, FlaskConical } from 'lucide-react'
-import { usePrototype } from '../../store/prototype-store'
+import { useAppStore } from '../../store/app-store'
 import { useToast } from '../ui/ToastProvider'
 import { Badge, Banner, Button, Drawer, cn } from '../ui/primitives'
 
 export function MountDrawer() {
-  const { mounts, mountBudget, activeSessionId, getDraft, updateDraft, overlays, setOverlays } = usePrototype()
+  const { mounts, mountBudget, activeSessionId, getDraft, updateDraft, overlays, setOverlays } = useAppStore()
   const { pushToast } = useToast()
 
   const budgetLimit = mountBudget > 0 ? mountBudget : 8000

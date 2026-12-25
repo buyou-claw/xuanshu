@@ -8,7 +8,7 @@ import {
   SunMedium,
 } from 'lucide-react'
 import { api } from '../lib/api'
-import { usePrototype } from '../store/prototype-store'
+import { useAppStore } from '../store/app-store'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
 import { BaziProfileBar, MingpanBoard } from '../components/MingpanBoard'
@@ -35,7 +35,7 @@ export function TodayPage() {
     createSessionFromPrompt,
     setOverlays,
     refreshAll,
-  } = usePrototype()
+  } = useAppStore()
   const { navigate } = useRouter()
   const { pushToast } = useToast()
 

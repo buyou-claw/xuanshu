@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Check, FlaskConical, Plus, Send } from 'lucide-react'
-import { usePrototype } from '../store/prototype-store'
+import { useAppStore } from '../store/app-store'
 import { formatLocalTime } from '../lib/format'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
@@ -13,7 +13,7 @@ import { Badge, Banner, Button, Input, Textarea, cn } from '../components/ui/pri
  */
 export function WorkshopPage() {
   const { recipes, activeRecipeId, setActiveRecipeId, exportRecipe, addRecipeMessage, createDraftRecipe } =
-    usePrototype()
+    useAppStore()
   const { navigate } = useRouter()
   const { pushToast } = useToast()
 

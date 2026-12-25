@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react'
 import { api } from '../lib/api'
-import { usePrototype } from '../store/prototype-store'
+import { useAppStore } from '../store/app-store'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
 import { MarkdownView } from '../components/ui/MarkdownView'
@@ -36,7 +36,7 @@ import {
   Textarea,
   cn,
 } from '../components/ui/primitives'
-import type { BestOfRound, ChatMessage, ContextSnapshot, ToolCallItem } from '../types/prototype'
+import type { BestOfRound, ChatMessage, ContextSnapshot, ToolCallItem } from '../types/domain'
 
 function ToolCallStrip({ item }: { item: ToolCallItem }) {
   const [open, setOpen] = useState(false)
@@ -285,7 +285,7 @@ export function ConsultPage() {
     getDraft,
     updateDraft,
     setOverlays,
-  } = usePrototype()
+  } = useAppStore()
   const { navigate } = useRouter()
   const { pushToast } = useToast()
 

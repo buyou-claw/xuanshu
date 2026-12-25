@@ -1,4 +1,4 @@
-import type { DiffLine } from '../../types/prototype'
+import type { DiffLine } from '../../types/domain'
 import { cn } from './primitives'
 
 export function DiffViewer({ lines, className }: { lines: DiffLine[]; className?: string }) {
