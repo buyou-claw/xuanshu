@@ -216,6 +216,7 @@ export function openXuanshuDb({ dbPath = ':memory:' } = {}) {
   }
 
   const db = new DatabaseSync(dbPath)
+  db.exec('PRAGMA busy_timeout = 5000;')
   db.exec('PRAGMA foreign_keys = ON;')
   db.exec('PRAGMA recursive_triggers = ON;')
   if (dbPath !== ':memory:') {
