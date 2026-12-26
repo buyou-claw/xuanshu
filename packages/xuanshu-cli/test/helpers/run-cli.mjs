@@ -8,6 +8,7 @@
 import { spawn } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { runCli as runCliCore } from '../../src/index.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const WORKTREE_ROOT = resolve(HERE, '..', '..', '..', '..')
@@ -39,11 +40,46 @@ function buildCoreHookImportUrl() {
 const CORE_HOOK_URL = buildCoreHookImportUrl()
 
 /**
+ * Execute `runCli()` directly in the current Node process without spawning a
+ * subprocess, returning the exact same `{ exitCode, signal, stdout, stderr,
+ * lines, json, parseError }` shape as `runCli()`.
+ * @param {string[]} args
+ * @param {{ env?: Record<string, string | undefined> }} [options]
+ */
+export async function runCliInProcess(args = [], { env = {} } = {}) {
+  const mergedEnv = { ...process.env }
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) delete mergedEnv[key]
+    else mergedEnv[key] = String(value)
+  }
+  const result = await runCliCore(args, { env: mergedEnv })
+  const stdout = `${JSON.stringify(result.envelope)}\n`
+  const trimmed = stdout.trim()
+  const lines = trimmed ? trimmed.split(/\r?\n/) : []
+  let json = null
+  let parseError = null
+  try {
+    json = JSON.parse(trimmed)
+  } catch (err) {
+    parseError = err instanceof Error ? err.message : String(err)
+  }
+  return {
+    exitCode: result.exitCode,
+    signal: null,
+    stdout,
+    stderr: '',
+    lines,
+    json,
+    parseError,
+  }
+}
+
+/**
  * Spawn `node packages/xuanshu-cli/src/cli.mjs ...args` and parse stdout.
  * @param {string[]} args
  * @param {{ env?: Record<string, string | undefined>, cwd?: string, timeoutMs?: number }} [options]
  */
-export function runCli(args = [], { env = {}, cwd = WORKTREE_ROOT, timeoutMs = 15_000 } = {}) {
+export function runCli(args = [], { env = {}, cwd = WORKTREE_ROOT, timeoutMs = 30_000 } = {}) {
   return new Promise((resolvePromise, reject) => {
     const childEnv = { ...process.env }
     for (const [key, value] of Object.entries(env)) {

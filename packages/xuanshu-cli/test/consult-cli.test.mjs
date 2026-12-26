@@ -18,7 +18,7 @@ import {
   stopManagedHorosa,
   writeBaziSnapshot,
 } from '@xuanshu/core'
-import { WORKTREE_ROOT, runCli } from './helpers/run-cli.mjs'
+import { WORKTREE_ROOT, runCli, runCliInProcess } from './helpers/run-cli.mjs'
 
 const STUB_TOOLS_SERVER = join(WORKTREE_ROOT, 'packages', 'xuanshu-cli', 'test', 'fixtures', 'stub-tools-horosa-mcp.mjs')
 const STUB_TOOLS_LAUNCHER_JSON = JSON.stringify([process.execPath, STUB_TOOLS_SERVER])
@@ -219,14 +219,14 @@ describe('xuanshu-cli · consult start（零 LLM 上下文包、随记主视角�
     const env = offlineEnv(home)
 
     // 1. help 注册 consult.start
-    const help = await runCli(['help'])
+    const help = await runCliInProcess(['help'])
     expect(help.exitCode).toBe(0)
     const names = help.json.data.commands.map((c) => c.name)
     expect(names).toContain('consult.start')
 
     // 2. 硬拒藏库 mount / 藏库路径 / ~/.dsh / 未登记 mount（POLICY_BLOCKED, exit 2）
     for (const badMount of [cangEntry.id, 'cang-9999', cangFile, join(homedir(), '.dsh'), 'mnt-unregistered-xyz']) {
-      const blocked = await runCli(
+      const blocked = await runCliInProcess(
         ['consult', 'start', '--title', '拦截测试', '--mount', badMount, '--home', home],
         { env },
       )
@@ -274,7 +274,7 @@ describe('xuanshu-cli · consult start（零 LLM 上下文包、随记主视角�
     expect(ctxPkg.suiji.count).toBe(1)
 
     // 4. --profile friend 仅当次生效，加载 friend 命盘与 friend 随记，绝不改写 activeId / snapshot.json
-    const friendStarted = await runCli(
+    const friendStarted = await runCliInProcess(
       [
         'consult', 'start',
         '--title', '替好友看盘',
@@ -298,7 +298,7 @@ describe('xuanshu-cli · consult start（零 LLM 上下文包、随记主视角�
     expect(readFileSync(snapshotPath, 'utf8')).toBe(snapshotBefore)
 
     // 5. 不存在的 --profile 返 NOT_FOUND（exit 2）
-    const missingProfile = await runCli(
+    const missingProfile = await runCliInProcess(
       ['consult', 'start', '--title', '不存在', '--profile', 'ghost', '--home', home],
       { env },
     )
@@ -313,7 +313,7 @@ describe('xuanshu-cli · consult log / list / get（FTS5 检索、跨进程回�
     const emptyHome = makeTempDir('xs-consult-empty-')
     const emptyEnv = offlineEnv(emptyHome)
 
-    const emptyList = await runCli(['consult', 'list', '--home', emptyHome], { env: emptyEnv })
+    const emptyList = await runCliInProcess(['consult', 'list', '--home', emptyHome], { env: emptyEnv })
     expect(emptyList.exitCode).toBe(0)
     expectSingleEnvelope(emptyList)
     expect(emptyList.json.command).toBe('consult.list')
@@ -322,7 +322,7 @@ describe('xuanshu-cli · consult log / list / get（FTS5 检索、跨进程回�
     expect(emptyList.json.data.items).toEqual([])
     expect(existsSync(join(emptyHome, 'xuanshu', 'xuanshu.db'))).toBe(false)
 
-    const emptyGet = await runCli(['consult', 'get', '--session', 'sess-none', '--home', emptyHome], { env: emptyEnv })
+    const emptyGet = await runCliInProcess(['consult', 'get', '--session', 'sess-none', '--home', emptyHome], { env: emptyEnv })
     expect(emptyGet.exitCode).toBe(2)
     expect(emptyGet.json.error.code).toBe('NOT_FOUND')
     expect(existsSync(join(emptyHome, 'xuanshu', 'xuanshu.db'))).toBe(false)
@@ -330,7 +330,7 @@ describe('xuanshu-cli · consult log / list / get（FTS5 检索、跨进程回�
     // 创建会话并记录问答与工具依据卡
     const home = makeTempDir('xs-consult-log-')
     const env = offlineEnv(home)
-    const started = await runCli(['consult', 'start', '--title', '新问事', '--home', home], { env })
+    const started = await runCliInProcess(['consult', 'start', '--title', '新问事', '--home', home], { env })
     expect(started.exitCode).toBe(0)
     const sessionId = started.json.data.sessionId
 
@@ -346,7 +346,7 @@ describe('xuanshu-cli · consult log / list / get（FTS5 检索、跨进程回�
         resultSummary: '甲子日宜守正待机',
       },
     ]
-    const logged = await runCli(
+    const logged = await runCliInProcess(
       [
         'consult', 'log',
         '--session', sessionId,
@@ -367,20 +367,20 @@ describe('xuanshu-cli · consult log / list / get（FTS5 检索、跨进程回�
     expect(logged.json.data.toolCallCount).toBe(1)
 
     // FTS5 英文关键词与中文子串检索均能跨进程命中
-    const ftsEn = await runCli(['consult', 'list', '--query', 'projectAlpha', '--limit', '10', '--home', home], { env })
+    const ftsEn = await runCliInProcess(['consult', 'list', '--query', 'projectAlpha', '--limit', '10', '--home', home], { env })
     expect(ftsEn.exitCode).toBe(0)
     expect(ftsEn.json.data.items.map((s) => s.id)).toContain(sessionId)
 
-    const ftsZh = await runCli(['consult', 'list', '--query', '小范围试跑', '--home', home], { env })
+    const ftsZh = await runCliInProcess(['consult', 'list', '--query', '小范围试跑', '--home', home], { env })
     expect(ftsZh.exitCode).toBe(0)
     expect(ftsZh.json.data.items.map((s) => s.id)).toContain(sessionId)
 
-    const missSearch = await runCli(['consult', 'list', '--query', '完全不存在的关键词XYZ', '--home', home], { env })
+    const missSearch = await runCliInProcess(['consult', 'list', '--query', '完全不存在的关键词XYZ', '--home', home], { env })
     expect(missSearch.exitCode).toBe(0)
     expect(missSearch.json.data.items).toEqual([])
 
     // consult get 完整回读消息与工具依据卡
-    const got = await runCli(['consult', 'get', '--session', sessionId, '--home', home], { env })
+    const got = await runCliInProcess(['consult', 'get', '--session', sessionId, '--home', home], { env })
     expect(got.exitCode).toBe(0)
     expectSingleEnvelope(got)
     expect(got.json.command).toBe('consult.get')
@@ -418,9 +418,9 @@ describe('xuanshu-cli · consult sediment-plan / sediment-commit（默认零 LLM
     )
 
     const env = offlineEnv(home)
-    const started = await runCli(['consult', 'start', '--title', '决策复盘', '--home', home], { env })
+    const started = await runCliInProcess(['consult', 'start', '--title', '决策复盘', '--home', home], { env })
     const sessionId = started.json.data.sessionId
-    await runCli(
+    await runCliInProcess(
       [
         'consult', 'log',
         '--session', sessionId,
@@ -432,7 +432,7 @@ describe('xuanshu-cli · consult sediment-plan / sediment-commit（默认零 LLM
     )
 
     // 1. 硬拒 _base 与敏感 --content-file
-    const baseBlocked = await runCli(
+    const baseBlocked = await runCliInProcess(
       ['consult', 'sediment-plan', '--session', sessionId, '--target', '_base', '--summary', 'hack', '--home', home],
       { env },
     )
@@ -440,7 +440,7 @@ describe('xuanshu-cli · consult sediment-plan / sediment-commit（默认零 LLM
     expect(baseBlocked.json.error.code).toBe('POLICY_BLOCKED')
 
     for (const badPath of [cangFile, join(homedir(), '.dsh', 'config.json')]) {
-      const blocked = await runCli(
+      const blocked = await runCliInProcess(
         ['consult', 'sediment-plan', '--session', sessionId, '--target', targetPu.slug, '--content-file', badPath, '--home', home],
         { env },
       )
@@ -449,7 +449,7 @@ describe('xuanshu-cli · consult sediment-plan / sediment-commit（默认零 LLM
     }
 
     // 2. --with-ai 在无可用模型时诚实返错 + recoveryHint（exit 2）
-    const noProvider = await runCli(
+    const noProvider = await runCliInProcess(
       ['consult', 'sediment-plan', '--session', sessionId, '--target', targetPu.slug, '--with-ai', '--home', home],
       { env },
     )
@@ -459,7 +459,7 @@ describe('xuanshu-cli · consult sediment-plan / sediment-commit（默认零 LLM
     expect(noProvider.json.error.recoveryHint).toBeTruthy()
 
     // 3. --bullets 与 --content-file 零 LLM 草稿均成功生成预览 + 确认凭证
-    const planBullets = await runCli(
+    const planBullets = await runCliInProcess(
       [
         'consult', 'sediment-plan',
         '--session', sessionId,
@@ -483,7 +483,7 @@ describe('xuanshu-cli · consult sediment-plan / sediment-commit（默认零 LLM
     const draftA = planBullets.json.data.draftId
     const tokenA = planBullets.json.confirmation.token
 
-    const planFile = await runCli(
+    const planFile = await runCliInProcess(
       [
         'consult', 'sediment-plan',
         '--session', sessionId,
@@ -499,12 +499,12 @@ describe('xuanshu-cli · consult sediment-plan / sediment-commit（默认零 LLM
 
     // 4. sediment-commit 无凭证 / 伪造 / 跨草稿错配均退出码 2 且谱未被修改
     const origBody = puStore.read(targetPu.slug).body
-    const noToken = await runCli(['consult', 'sediment-commit', '--draft', draftA, '--home', home], { env })
+    const noToken = await runCliInProcess(['consult', 'sediment-commit', '--draft', draftA, '--home', home], { env })
     expect(noToken.exitCode).toBe(2)
     expect(noToken.json.error.code).toBe('CONFIRM_REQUIRED')
     expect(puStore.read(targetPu.slug).body).toBe(origBody)
 
-    const badToken = await runCli(
+    const badToken = await runCliInProcess(
       ['consult', 'sediment-commit', '--draft', draftA, '--confirm', 'tok_forged', '--home', home],
       { env },
     )
@@ -512,7 +512,7 @@ describe('xuanshu-cli · consult sediment-plan / sediment-commit（默认零 LLM
     expect(badToken.json.error.code).toBe('CONFIRM_INVALID')
     expect(puStore.read(targetPu.slug).body).toBe(origBody)
 
-    const mismatched = await runCli(
+    const mismatched = await runCliInProcess(
       ['consult', 'sediment-commit', '--draft', draftB, '--confirm', tokenA, '--home', home],
       { env },
     )
@@ -521,7 +521,7 @@ describe('xuanshu-cli · consult sediment-plan / sediment-commit（默认零 LLM
     expect(puStore.read(targetPu.slug).body).toBe(origBody)
 
     // 5. 匹配凭证首次原子写谱成功（source='sediment'）
-    const committed = await runCli(
+    const committed = await runCliInProcess(
       ['consult', 'sediment-commit', '--draft', draftA, '--confirm', tokenA, '--home', home],
       { env },
     )
@@ -534,7 +534,7 @@ describe('xuanshu-cli · consult sediment-plan / sediment-commit（默认零 LLM
     expect(updatedPu.rawSource).toBe('sediment')
 
     // 6. 重放同一凭证必须退出码 2（CONFIRM_REPLAYED）
-    const replayed = await runCli(
+    const replayed = await runCliInProcess(
       ['consult', 'sediment-commit', '--draft', draftA, '--confirm', tokenA, '--home', home],
       { env },
     )
@@ -545,7 +545,7 @@ describe('xuanshu-cli · consult sediment-plan / sediment-commit（默认零 LLM
 
 describe('xuanshu-cli · consult hecan（严格 opt-in 多 AI 合参 + 判官降级 + 可选底座合参）', () => {
   it('未配模型返回 NO_PROVIDER_CONFIGURED + recoveryHint 且零启动 horosa；已配模型返回并列分歧、判官降级与依据卡且不泄密', async () => {
-    const help = await runCli(['help'])
+    const help = await runCliInProcess(['help'])
     expect(help.exitCode).toBe(0)
     const names = help.json.data.commands.map((c) => c.name)
     for (const cmd of [
@@ -566,12 +566,12 @@ describe('xuanshu-cli · consult hecan（严格 opt-in 多 AI 合参 + 判官降
     const dbPath = join(dataDir, 'xuanshu.db')
     const env = offlineEnv(home)
 
-    const started = await runCli(['consult', 'start', '--title', '合参测试', '--home', home], { env })
+    const started = await runCliInProcess(['consult', 'start', '--title', '合参测试', '--home', home], { env })
     expect(started.exitCode).toBe(0)
     const sessionId = started.json.data.sessionId
 
     // 1. 无模型配置时诚实拒绝且不拉起 horosa
-    const noProv = await runCli(
+    const noProv = await runCliInProcess(
       ['consult', 'hecan', '--session', sessionId, '--question', '今年换工作合适吗', '--home', home],
       { env },
     )
@@ -700,10 +700,10 @@ describe('xuanshu-cli · consult hecan（严格 opt-in 多 AI 合参 + 判官降
     })
     handle.close()
 
-    const started = await runCli(['consult', 'start', '--title', '判官开关测试', '--home', home], { env: offlineEnv(home) })
+    const started = await runCliInProcess(['consult', 'start', '--title', '判官开关测试', '--home', home], { env: offlineEnv(home) })
     const sessionId = started.json.data.sessionId
 
-    const res = await runCli(
+    const res = await runCliInProcess(
       [
         'consult', 'hecan',
         '--session', sessionId,

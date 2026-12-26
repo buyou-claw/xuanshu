@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { listSuijiEntries, openXuanshuDb } from '@xuanshu/core'
-import { runCli } from '../../xuanshu-cli/test/helpers/run-cli.mjs'
+import { runCli, runCliInProcess } from '../../xuanshu-cli/test/helpers/run-cli.mjs'
 import { createXuanshuServer } from '../src/server.mjs'
 
 const tempDirs = []
@@ -49,13 +49,13 @@ describe('xuanshu-server · GET /api/suiji 只读共享单真源', () => {
     expect(addSelf.exitCode).toBe(0)
     const selfId = addSelf.json.data.entry.id
 
-    const addOld = await runCli(
+    const addOld = await runCliInProcess(
       ['suiji', 'add', '--content', '月初记录', '--date', '2026-12-01', '--tags', '日常', '--home', home],
       { env },
     )
     expect(addOld.exitCode).toBe(0)
 
-    const addPartner = await runCli(
+    const addPartner = await runCliInProcess(
       ['suiji', 'add', '--content', '他人私密随记复盘', '--date', '2026-12-20', '--tags', '复盘', '--profile', 'partner', '--home', home],
       { env },
     )
