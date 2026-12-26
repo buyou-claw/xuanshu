@@ -1,26 +1,26 @@
-# 玄枢 v2.1 独立桌面壳验收清单（#98 / #109 / #110）
+# 玄枢 v1.0.0 独立桌面壳验收清单（#98 / #109 / #110）
 
 > [!WARNING]
-> **未签名提醒**：当前 Windows 安装包（`release/XuanShu-v2.1.0-win32-x64.zip`）**未做 Windows 代码签名**。首次运行 `XuanShu.exe` 或安装/卸载脚本可能触发 SmartScreen「未知发布者」提示或杀软误报，请先核对 `release/SHA256SUMS.txt` 再决定继续运行。
+> **未签名提醒**：当前 Windows 安装包（`release/XuanShu-v1.0.0-win32-x64.zip`）**未做 Windows 代码签名**。首次运行 `XuanShu.exe` 或安装/卸载脚本可能触发 SmartScreen「未知发布者」提示或杀软误报，请先核对 `release/SHA256SUMS.txt` 再决定继续运行。
 
 > [!NOTE]
 > 当前 `@xuanshu/desktop` 已交付脱离 DSH 的无头看护内核与 Electron GUI 接线入口（`electron-entry.mjs`、`desktop-main.mjs`、`preload.cjs`、`tray.mjs`、`autostart.mjs`、`status-page.mjs`），并通过 `scripts/package-win.mjs` 完成零联网打包（复用预缓存 Electron `38.2.2` + 随包 `Node v24.19.0` + 干净 `resources/app/` 结构 + 真实拷贝 `@xuanshu/core`）。以下严格区分「本机自动化已验证项」与「待人工 Windows 真机桌面目检项」；**未在真实 OS GUI 点击的条目一律保持未勾选**。
 
 ## 前置准备
 
-1. 已运行 `pnpm package:win`（或解压 `release/XuanShu-v2.1.0-win32-x64.zip`）并核对 `release/SHA256SUMS.txt`。
+1. 已运行 `pnpm package:win`（或解压 `release/XuanShu-v1.0.0-win32-x64.zip`）并核对 `release/SHA256SUMS.txt`。
 2. 如需启用玄学底座，可运行 `node scripts/setup-v2.mjs --verify-only` 确认 `horosa-skill v0.57.0` 与隔离 `~/.xuanshu` 就绪（未装底座时应用仍可干净启动并优雅降级）。
 3. 确认本机未占用目标端口（默认 `4318`），且不触碰真实 `~/.dsh`。
 4. 随包版本已内置 `resources/runtime/node/node.exe`（Node 24，`electron-entry.mjs` 优先探测随包二进制再回退 `XUANSHU_NODE_BIN` / `process.execPath`）；仅源码直跑 Electron 开发调试时需手动设置 `XUANSHU_NODE_BIN`。
 
-## A. 本机自动化已验证项（2026-12-25）
+## A. 本机自动化已验证项（2026-12-26 · v1.0.0）
 
-- [x] **静态类型检查、全量单测与构建**：`pnpm typecheck:v2`（0 错）；`pnpm test:v2`（`Test Files 26 passed (26)` · `Tests 124 passed (124)`，含 `desktop-main.test.mjs`、`gui-modules.test.mjs`、`supervisor.test.mjs`、`package-win.test.mjs`）；`pnpm build:v2`（22 个 JS 分片 + 1 个 CSS）。
-- [x] **零联网可复现打包**：`pnpm package:win --skip-web-build` 产出 `release/win-unpacked/`、`release/XuanShu-v2.1.0-win32-x64.zip`（`160799209` B，SHA256 `cd9b07b08b37b435187327434a7575d2e60e2bc0c349a408e0181e8d8575d9e0`）、`release/PACKAGE-MANIFEST.json`、`release/SHA256SUMS.txt` 及安装/卸载脚本；自动跳过 1 个损坏的 Electron 缓存压缩包并选用有效 `electron-v38.2.2-win32-x64.zip`；因随包 `node.exe` 启动 `cli.mjs` 无法直接读取 `.asar` 内部文件，使用干净的 `resources/app/` 结构（`asar: false`）与真实目录拷贝 `@xuanshu/core`。
-- [x] **产物安全扫描与无重解析点核验**：打包阶段扫描 164 个文件 / 92 个文本文件（`reparsePoints: 0`），解压复扫 165 个文件 / 93 个文本文件（`reparsePoints: 0`），零 `sk-` / Bearer / 私钥块 / 凭据文件 / `.env` / `.dsh` 数据目录 / 开发临时目录；单测已证明扫描器可拦截模拟泄漏与 junction/symlink。
-- [x] **干净隔离环境启动与无底座降级（`pnpm verify:package:win`）**：`SHA256SUMS.txt` 4 项校验通过；在全新临时安装目录、全新 `XUANSHU_HOME` 与空 `HOROSA_RUNTIME_ROOT` 下由随包 `resources/runtime/node/node.exe`（`v24.19.0`）启动 `xuanshu-server`，`/api/health` 返回 `schemaVersion: 3`、`ftsEnabled: true`、`isolatedFromDsh: true`、`version: "2.1.0"`；`/` 与 23 项 JS/CSS 静态资源（22 个 JS 分片）全部 200 且零 DSH 痕迹；`/api/horosa/status`（`installedReady: false`）与 `/api/horosa/tools`（`connected: false`, `toolsCount: 0`）优雅返回引导不崩溃。
-- [x] **进程退出与卸载脚本行为（`pnpm verify:package:win`）**：终止服务后主 PID（`39836`）无存活且无残留子进程；`uninstall.ps1` 硬拒 `~/.dsh`、默认保留用户数据 `xuanshu.db`、显式传 `-RemoveData` 时干净清理测试数据目录。
-- [x] **隔离 Edge 全旅程回归（mock MCP + 离线 LLM）**：`run-v2-journeys.mjs` **17/17 PASS**（含按需工具依据卡、合盘对照与删档重启可读、Toast 防遮挡与路由清理、`loadedJs=20/22` 拆包验证、零未预期浏览器报错）—— 报告：`ux-reports/verify-xuanshu-v2-2026-12-25T15-50-20-879Z/report.json`。
+- [x] **静态类型检查、全量单测与构建**：`pnpm typecheck:v2`（0 错）；`pnpm test:v2`（`Test Files 27 passed (27)` · `Tests 128 passed (128)`，含 `desktop-main.test.mjs`、`gui-modules.test.mjs`、`supervisor.test.mjs`、`package-win.test.mjs`、`dual-style-and-vfx.test.mjs`）；`pnpm build:v2`（23 个 JS 分片 + 1 个 CSS）。
+- [x] **零联网可复现打包**：`pnpm package:win --skip-web-build` 产出 `release/win-unpacked/`、`release/XuanShu-v1.0.0-win32-x64.zip`（`160799194` B，SHA256 `653573897b5db8537fb97dc2bfeed61165a89aaa0f711761e5f596c11e23add1`）、`release/PACKAGE-MANIFEST.json`、`release/SHA256SUMS.txt` 及安装/卸载脚本；自动跳过 1 个损坏的 Electron 缓存压缩包并选用有效 `electron-v38.2.2-win32-x64.zip`；因随包 `node.exe` 启动 `cli.mjs` 无法直接读取 `.asar` 内部文件，使用干净的 `resources/app/` 结构（`asar: false`）与真实目录拷贝 `@xuanshu/core`。
+- [x] **产物安全扫描与无重解析点核验**：打包阶段扫描 165 个文件 / 93 个文本文件（`reparsePoints: 0`），解压复扫 166 个文件 / 94 个文本文件（`reparsePoints: 0`），零 `sk-` / Bearer / 私钥块 / 凭据文件 / `.env` / `.dsh` 数据目录 / 开发临时目录；单测已证明扫描器可拦截模拟泄漏与 junction/symlink。
+- [x] **干净隔离环境启动与无底座降级（`pnpm verify:package:win`）**：`SHA256SUMS.txt` 4 项校验通过；在全新临时安装目录、全新 `XUANSHU_HOME` 与空 `HOROSA_RUNTIME_ROOT` 下由随包 `resources/runtime/node/node.exe`（`v24.19.0`）启动 `xuanshu-server`，`/api/health` 返回 `schemaVersion: 3`、`ftsEnabled: true`、`isolatedFromDsh: true`、`version: "1.0.0"`；`/` 与 24 项 JS/CSS 静态资源（23 个 JS 分片）全部 200 且零 DSH 痕迹；`/api/horosa/status`（`installedReady: false`）与 `/api/horosa/tools`（`connected: false`, `toolsCount: 0`）优雅返回引导不崩溃。
+- [x] **进程退出与卸载脚本行为（`pnpm verify:package:win`）**：终止服务后主 PID（`41500`）无存活且无残留子进程；`uninstall.ps1` 硬拒 `~/.dsh`、默认保留用户数据 `xuanshu.db`、显式传 `-RemoveData` 时干净清理测试数据目录。
+- [x] **隔离 Edge + 真实 `horosa-skill v0.57.0` 全旅程验证（`--with-real-horosa` + 离线 mock LLM）**：`run-v2-journeys.mjs` **17/17 PASS**（动态发现 `total=133, blocked=9`、双人合盘 `basis=horosa-relative`、`loadedJs=21/23`、零未预期浏览器报错）—— 报告：`ux-reports/verify-xuanshu-v2-2026-12-26T02-32-21-054Z/report.json`。
 
 ## B. 待人工 Windows 真机桌面目检项（未在 OS GUI 实点）
 

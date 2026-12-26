@@ -1,6 +1,6 @@
 {
   "name": "@xuanshu/core",
-  "version": "2.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "玄枢 v2 纯领域核（home 隔离、node:sqlite 存储、模型/底座/藏/谱/问事/底稿/事记/合参/沉淀/触达/备份）",
   "type": "module",

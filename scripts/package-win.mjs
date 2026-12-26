@@ -11,7 +11,7 @@
  *   - 当前产物未做 Windows 代码签名，安装/卸载脚本与 manifest 均如实标注 SmartScreen 提示
  *
  * 用法：
- *   node scripts/package-win.mjs [--electron-zip <zip>] [--node-bin <node.exe>] [--out-dir <dir>] [--version 2.1.0] [--skip-web-build]
+ *   node scripts/package-win.mjs [--electron-zip <zip>] [--node-bin <node.exe>] [--out-dir <dir>] [--version 1.0.0] [--skip-web-build]
  */
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'

@@ -1,4 +1,4 @@
-# 玄枢 XuanShu
+# 玄枢 XuanShu v1.0.0
 
 **玄枢 · 个人的 AI 化入口** —— 玄学为地基，谱为血肉，你为中枢。
 
@@ -72,19 +72,19 @@ node scripts/setup-v2.mjs --verify-only --home .xuanshu-dev
 
 > 文档边界（ADR-0016）：**代码与测试是唯一事实真源**。旧 v1 / DSH 架构代码、被取代的 ADR（`0001`、`0002`、`0009`–`0012`、`0015`）、旧 `.codex` 验证技能与过程性文档已全部清理（历史记录见 git 历史）。
 
-## 当前验证状态（2026-12-26）
+## 当前验证状态（2026-12-26 · v1.0.0）
 
 - **`pnpm verify:all`（真实工具输出）**：
   - `typecheck:v2`：`tsc --noEmit -p tsconfig.json` 通过（0 错）
-  - `test:v2`：**Test Files 27 passed (27) · Tests 128 passed (128)**（25.62s）
-  - `build:v2`：`23` 个 JS 分片 + `1` 个 CSS（`dist/assets/index-CTAqpzY9.js 67.22 kB │ gzip: 20.00 kB`、`dist/assets/index-DuGdDlQB.css 67.34 kB │ gzip: 13.31 kB`、`dist/assets/react-vendor-WWpmTZo5.js 142.92 kB │ gzip: 45.78 kB`、`dist/assets/markdown-vendor-CVu9NXAS.js 167.96 kB │ gzip: 50.98 kB`，12.07s）
+  - `test:v2`：**Test Files 27 passed (27) · Tests 128 passed (128)**（33.52s）
+  - `build:v2`：`23` 个 JS 分片 + `1` 个 CSS（`dist/assets/index-CTAqpzY9.js 67.22 kB │ gzip: 20.00 kB`、`dist/assets/index-DuGdDlQB.css 67.34 kB │ gzip: 13.31 kB`、`dist/assets/react-vendor-WWpmTZo5.js 142.92 kB │ gzip: 45.78 kB`、`dist/assets/markdown-vendor-CVu9NXAS.js 167.96 kB │ gzip: 50.98 kB`，9.23s）
 - **`pnpm package:win --skip-web-build`（真实工具输出）**：
-  - 产物：`release/XuanShu-v2.1.0-win32-x64.zip`（`160799209` B，SHA256 `cd9b07b08b37b435187327434a7575d2e60e2bc0c349a408e0181e8d8575d9e0`），Electron `38.2.2`（自动跳过 1 个损坏缓存条目），随包 Node `v24.19.0`，扫描 `165` 文件 / `93` 文本文件 / `reparsePoints: 0`，`unsigned: true`
-  - 单源版本号：分发包与工作区、`APP_VERSION` 已统一为 `2.1.0`（`scripts/package-win.mjs` 直接导入 `packages/xuanshu-core/src/constants.mjs`）
+  - 产物：`release/XuanShu-v1.0.0-win32-x64.zip`（`160799194` B，SHA256 `653573897b5db8537fb97dc2bfeed61165a89aaa0f711761e5f596c11e23add1`），Electron `38.2.2`（自动跳过 1 个损坏缓存条目），随包 Node `v24.19.0`，扫描 `165` 文件 / `93` 文本文件 / `reparsePoints: 0`，`unsigned: true`
+  - 单源版本号：分发包、工作区与 `APP_VERSION` 统一为 `1.0.0`（`scripts/package-win.mjs` 直接导入 `packages/xuanshu-core/src/constants.mjs`）
 - **`pnpm verify:package:win`（真实工具输出）**：
   - `checksumsVerified: 4`，解压复扫 `166` 文件 / `94` 文本文件 / `reparsePoints: 0` / `findings: []`
-  - 干净隔离启动（空 `HOROSA_RUNTIME_ROOT`）：`/api/health`（`schemaVersion: 3`、`ftsEnabled: true`、`isolatedFromDsh: true`、`version: "2.1.0"`）、`staticAssetsVerified: 24`（`jsChunkCount: 23`）、`/api/horosa/status`（`statusVerdict: "free"`, `installedReady: false`）、`/api/horosa/tools`（`connected: false`, `toolsCount: 0`）、退出后主 PID `39836` 无残留且 `remainingChildren: []`、`uninstall.ps1` 硬拒 `~/.dsh` / 默认保留数据 / `-RemoveData` 清理全部通过
-- **真实系统 Edge + 真实 `horosa-skill v0.57.0` MCP 全旅程验证（2026-12-26，`--with-real-horosa` + 离线 mock LLM）**：**17/17 PASS**（动态发现 `total=133, blocked=9`、双人合盘 `basis=horosa-relative`、`loadedJs=21/23`、`zero-unexpected-browser-errors`、`portReleased=true`、`tempHomeRemoved=true`）—— 报告：`ux-reports/verify-xuanshu-v2-2026-12-26T02-04-12-817Z/report.json`
+  - 干净隔离启动（空 `HOROSA_RUNTIME_ROOT`）：`/api/health`（`schemaVersion: 3`、`ftsEnabled: true`、`isolatedFromDsh: true`、`version: "1.0.0"`）、`staticAssetsVerified: 24`（`jsChunkCount: 23`）、`/api/horosa/status`（`statusVerdict: "free"`, `installedReady: false`）、`/api/horosa/tools`（`connected: false`, `toolsCount: 0`）、退出后主 PID `41500` 无残留且 `remainingChildren: []`、`uninstall.ps1` 硬拒 `~/.dsh` / 默认保留数据 / `-RemoveData` 清理全部通过
+- **真实系统 Edge + 真实 `horosa-skill v0.57.0` MCP 全旅程验证（2026-12-26，`--with-real-horosa` + 离线 mock LLM）**：**17/17 PASS**（动态发现 `total=133, blocked=9`、双人合盘 `basis=horosa-relative`、`loadedJs=21/23`、`zero-unexpected-browser-errors`、`portReleased=true`、`tempHomeRemoved=true`）—— 报告：`ux-reports/verify-xuanshu-v2-2026-12-26T02-32-21-054Z/report.json`
 - **双风格 UI（2026-12-26 已合入）**：`设置 → 外观` 支持 **`星穹五行`（默认，晨玉晴岚/星穹夜仪 + 互动五行灵脉星图 + 强化光尘粒子）** 与 **`素雅笺纸`（宣纸浅色/墨玉深色，零常驻粒子）** 2×2 组合切换，减动效模式自动静止。
 - **待人工 Windows 真机桌面目检**：单实例唤起、关窗退托盘首次气泡、托盘菜单点击、原生 Toast 点击直达「今日」、开机自启重启实测、SmartScreen 未签名提示详见 [desktop-v2-checklist.md](docs/runbook/desktop-v2-checklist.md) B 节。
 
