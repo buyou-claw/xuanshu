@@ -3,9 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  buildHorosaBaziArgs,
   castOrSaveBazi,
   deleteBaziProfile,
   listBaziProfiles,
+  readBaziProfile,
+  readBaziProfilesMeta,
   readBaziSnapshot,
   switchActiveBaziProfile,
   writeBaziSnapshot,
@@ -92,5 +95,96 @@ describe('multi-person bazi profiles', () => {
     expect(afterDelAll.activeId).toBeNull()
     expect(readBaziSnapshot(dataDir).state).toBe('empty')
     expect(existsSync(join(dataDir, 'pus', '_base', 'manifest.md'))).toBe(false)
+  })
+
+  it('setActive: false 与 promoteFallback: false 守住主视角隔离，且支持透传 clarificationNotes', async () => {
+    const dataDir = makeDataDir()
+
+    // 尚无 self 时以 setActive: false 建他人档案，不得占用 activeId 或写入 snapshot/_base
+    const firstOther = await castOrSaveBazi(
+      dataDir,
+      {
+        profileId: 'zhangsan',
+        label: '张三',
+        relation: '朋友',
+        date: '1996-08-12',
+        time: '14:20',
+        gender: '女',
+        place: '上海',
+        longitude: 121.4737,
+        latitude: 31.2304,
+        zone: 'Asia/Shanghai',
+        timeAlg: 0,
+        setActive: false,
+      },
+      { horosaPort: 59997, autoStart: false },
+    )
+    expect(firstOther.ok).toBe(true)
+    expect(readBaziProfilesMeta(dataDir).activeId).toBeNull()
+    expect(readBaziSnapshot(dataDir).state).toBe('empty')
+    expect(existsSync(join(dataDir, 'pus', '_base', 'manifest.md'))).toBe(false)
+
+    // 建 self 并激活，随后更新他人档案不得覆盖 activeId/snapshot/_base
+    const selfRes = await castOrSaveBazi(
+      dataDir,
+      {
+        profileId: 'self',
+        label: '本人',
+        relation: '本人',
+        date: '1994-05-18',
+        time: '09:40',
+        gender: '男',
+        place: '浙江 · 杭州',
+        longitude: 120.1551,
+        latitude: 30.2741,
+        zone: 'Asia/Shanghai',
+        timeAlg: 0,
+        setActive: true,
+      },
+      { horosaPort: 59997, autoStart: false },
+    )
+    expect(selfRes.activeId).toBe('self')
+    expect(readBaziSnapshot(dataDir).snapshot.profile.id).toBe('self')
+
+    await castOrSaveBazi(
+      dataDir,
+      {
+        profileId: 'zhangsan',
+        label: '张三',
+        relation: '朋友',
+        date: '1996-08-13',
+        time: '15:00',
+        gender: '女',
+        place: '上海',
+        longitude: 121.4737,
+        latitude: 31.2304,
+        zone: 'Asia/Shanghai',
+        timeAlg: 0,
+        setActive: false,
+      },
+      { horosaPort: 59997, autoStart: false },
+    )
+    expect(readBaziProfilesMeta(dataDir).activeId).toBe('self')
+    expect(readBaziSnapshot(dataDir).snapshot.profile.id).toBe('self')
+    expect(readBaziProfile(dataDir, 'zhangsan').snapshot.birth.date).toBe('1996-08-13')
+
+    // promoteFallback: false 删除 self 时不得把他人提升为 activeId 或写入 _base
+    const afterDel = deleteBaziProfile(dataDir, 'self', { promoteFallback: false })
+    expect(afterDel.activeId).toBeNull()
+    expect(readBaziSnapshot(dataDir).state).toBe('empty')
+    expect(existsSync(join(dataDir, 'pus', '_base', 'manifest.md'))).toBe(false)
+    expect(readBaziProfile(dataDir, 'zhangsan').state).toBe('ready')
+
+    // clarificationNotes 透传
+    const args = buildHorosaBaziArgs({
+      date: '1994-05-18',
+      time: '09:40',
+      zone: 'Asia/Shanghai',
+      latitude: 30.2741,
+      longitude: 120.1551,
+      gender: '男',
+      clarificationNotes: '用户已口头确认使用真太阳时',
+    })
+    expect(args.clarification_notes).toBe('用户已口头确认使用真太阳时')
   })
 })

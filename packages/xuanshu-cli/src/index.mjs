@@ -3,6 +3,7 @@
  */
 import { HomeIsolationError, resolveXuanshuHome } from '@xuanshu/core'
 import { parseArgs } from './args.mjs'
+import { createBaziCommands } from './commands/bazi.mjs'
 import { createDigaoCommands } from './commands/digao.mjs'
 import { createDoctorCommand } from './commands/doctor.mjs'
 import { createHelpCommand } from './commands/help.mjs'
@@ -41,6 +42,7 @@ export {
 export function createDefaultRegistry() {
   const registry = createCommandRegistry()
   registry.register(createDoctorCommand())
+  for (const cmd of createBaziCommands()) registry.register(cmd)
   for (const cmd of createPuCommands()) registry.register(cmd)
   for (const cmd of createDigaoCommands()) registry.register(cmd)
   for (const cmd of createShijiCommands()) registry.register(cmd)
@@ -132,6 +134,8 @@ export async function runCli(argv = [], { env = process.env, registry = createDe
         envelope: createErrorEnvelope({
           command: commandName,
           error,
+          ...(error.clarification ? { clarification: error.clarification } : {}),
+          ...(error.perspective ? { perspective: error.perspective } : {}),
         }),
       }
     }
