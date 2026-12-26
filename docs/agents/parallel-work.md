@@ -20,6 +20,12 @@ node scripts/worktree-create.mjs <name> --base main
 
 ## 3. 验证与合并顺序
 
-1. 合并前在分支上执行 `pnpm verify:all`（`typecheck:v2 && test:v2 && build:v2`）。
-2. 涉及界面或核心链路时补跑 `pnpm verify:journeys`（本机有 `horosa-skill v0.57.0` 时加 `-- --with-real-horosa`）。
+1. 合并前在分支上执行 `pnpm verify:all`（worktree 内按 §4 加 `--config.verify-deps-before-run=false`）。
+2. 涉及界面或核心链路时补跑 `pnpm verify:journeys`；改动无头 CLI 或底座链路时补跑 `pnpm verify:agent-cli`（本机有 `horosa-skill v0.57.0` 时均加 `-- --with-real-horosa`）。
 3. 报告前确认主分支最新进度已合入，避免遗漏未并回提交。
+
+## 4. Junction worktree 实测坑点与可选钩子
+
+- **pnpm 11 `ERR_PNPM_UNSAFE_MODULES_DIR`**：因 worktree 的 `node_modules` 链接到主仓，pnpm 11 运行脚本前会报 `ERR_PNPM_UNSAFE_MODULES_DIR`；在 worktree 内运行脚本统一使用 `pnpm --config.verify-deps-before-run=false <script>`。
+- **Node 子进程测试的 `@xuanshu/core` 解析**：直接 `spawn node packages/xuanshu-cli/src/cli.mjs` 会经由主仓 `node_modules` 联接解析到主仓旧版 `@xuanshu/core`；worktree 内编写或运行 `@xuanshu/cli` 子进程测试一律使用 `packages/xuanshu-cli/test/helpers/run-cli.mjs`（通过 Node 24 `module.registerHooks` 将 `@xuanshu/core` 及其子路径映射到当前 worktree 源码）。
+- **可选预提交钩子**：仓内跟踪了 `.githooks/pre-commit`（调用 `scripts/check-contracts.mjs`），需在本地按需手动启用：`git config core.hooksPath .githooks`。
