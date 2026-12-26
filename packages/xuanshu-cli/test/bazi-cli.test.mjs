@@ -9,7 +9,7 @@ import {
   resolveHorosaLeasePath,
   stopManagedHorosa,
 } from '@xuanshu/core'
-import { WORKTREE_ROOT, runCli } from './helpers/run-cli.mjs'
+import { WORKTREE_ROOT, runCli, runCliInProcess } from './helpers/run-cli.mjs'
 
 const STUB_SERVER = join(WORKTREE_ROOT, 'packages', 'xuanshu-cli', 'test', 'fixtures', 'stub-bazi-horosa-mcp.mjs')
 const STUB_LAUNCHER_JSON = JSON.stringify([process.execPath, STUB_SERVER])
@@ -67,7 +67,7 @@ afterEach(async () => {
 
 describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式确认与合盘对照）', () => {
   it('bazi cities / profiles / get 纯只读且零副作用，help 列出全部 7 条 bazi 命令，get 兼容旧 snapshot.json', async () => {
-    const help = await runCli(['help'])
+    const help = await runCliInProcess(['help'])
     expect(help.exitCode).toBe(0)
     expectSingleEnvelope(help)
     const names = help.json.data.commands.map((c) => c.name)
@@ -100,7 +100,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(existsSync(resolveHorosaLeasePath(join(emptyHome, 'xuanshu')))).toBe(false)
     expect(readdirSync(emptyHome)).toEqual([])
 
-    const profiles = await runCli(['bazi', 'profiles', '--home', emptyHome], { env })
+    const profiles = await runCliInProcess(['bazi', 'profiles', '--home', emptyHome], { env })
     expect(profiles.exitCode).toBe(0)
     expectSingleEnvelope(profiles)
     expect(profiles.json.responseStyle).toBe('receipt')
@@ -108,7 +108,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(profiles.json.data.profiles).toEqual([])
     expect(readdirSync(emptyHome)).toEqual([])
 
-    const emptyGet = await runCli(['bazi', 'get', '--home', emptyHome], { env })
+    const emptyGet = await runCliInProcess(['bazi', 'get', '--home', emptyHome], { env })
     expect(emptyGet.exitCode).toBe(0)
     expectSingleEnvelope(emptyGet)
     expect(emptyGet.json.data.state).toBe('empty')
@@ -145,7 +145,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
       'utf8',
     )
 
-    const legacyGet = await runCli(['bazi', 'get', '--home', legacyHome], { env: offlineEnv(legacyHome) })
+    const legacyGet = await runCliInProcess(['bazi', 'get', '--home', legacyHome], { env: offlineEnv(legacyHome) })
     expect(legacyGet.exitCode).toBe(0)
     expectSingleEnvelope(legacyGet)
     expect(legacyGet.json.responseStyle).toBe('four-part')
@@ -159,7 +159,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(existsSync(resolveHorosaLeasePath(legacyDataDir))).toBe(false)
 
     // bazi get 拒绝非 self 的 --profile
-    const badGet = await runCli(['bazi', 'get', '--profile', 'zhangsan', '--home', legacyHome], { env: offlineEnv(legacyHome) })
+    const badGet = await runCliInProcess(['bazi', 'get', '--profile', 'zhangsan', '--home', legacyHome], { env: offlineEnv(legacyHome) })
     expect(badGet.exitCode).toBe(2)
     expect(badGet.json.error.code).toBe('INVALID_ARGS')
   })
@@ -170,7 +170,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     const port = await getFreePort()
 
     // 缺少时间/性别/地点 -> 退出码 2 + clarification，零写入、零拉起 horosa
-    const missing = await runCli(['bazi', 'cast', '--date', '1994-05-18', '--home', home, '--port', String(port)], { env: offlineEnv(home) })
+    const missing = await runCliInProcess(['bazi', 'cast', '--date', '1994-05-18', '--home', home, '--port', String(port)], { env: offlineEnv(home) })
     expect(missing.exitCode).toBe(2)
     expectSingleEnvelope(missing)
     expect(missing.json.ok).toBe(false)
@@ -180,7 +180,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(readdirSync(home)).toEqual([])
 
     // 模糊城市名（"州" 匹配杭州与广州）-> 退出码 2 + 候选列表
-    const ambiguous = await runCli(
+    const ambiguous = await runCliInProcess(
       ['bazi', 'cast', '--date', '1994-05-18', '--time', '09:40', '--city', '州', '--gender', '男', '--home', home, '--port', String(port)],
       { env: offlineEnv(home) },
     )
@@ -191,7 +191,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(readdirSync(home)).toEqual([])
 
     // 仅给经纬度未给时区 -> 拒绝臆测时区
-    const noZone = await runCli(
+    const noZone = await runCliInProcess(
       ['bazi', 'cast', '--date', '1994-05-18', '--time', '09:40', '--lat', '30.2741', '--lon', '120.1551', '--gender', '男', '--home', home, '--port', String(port)],
       { env: offlineEnv(home) },
     )
@@ -200,7 +200,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(readdirSync(home)).toEqual([])
 
     // 命中底座澄清闸门 -> 原样透出 clarification，零建档写入
-    const gated = await runCli(
+    const gated = await runCliInProcess(
       [
         'bazi', 'cast',
         '--date', '1994-05-18',
@@ -249,7 +249,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(cast.json.facts.join('\n')).toContain('1994-05-18 09:44:13')
     expect(cast.json.evidence.some((e) => e.source === 'horosa_cn_bazi_birth')).toBe(true)
 
-    const got = await runCli(['bazi', 'get', '--home', home], { env: offlineEnv(home) })
+    const got = await runCliInProcess(['bazi', 'get', '--home', home], { env: offlineEnv(home) })
     expect(got.exitCode).toBe(0)
     expect(got.json.data.state).toBe('ready')
     expect(got.json.data.snapshot.pillars.day).toBe('甲辰')
@@ -260,7 +260,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     const dataDir = trackDataDir(home)
     const port = await getFreePort()
 
-    const initial = await runCli(
+    const initial = await runCliInProcess(
       [
         'bazi', 'cast',
         '--date', '1994-05-18',
@@ -276,7 +276,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(initial.exitCode).toBe(0)
 
     // 1. 重复 bazi cast 不带 --confirm -> 仅预览 diff 与 token，零覆盖、零唤醒 horosa
-    const preview = await runCli(
+    const preview = await runCliInProcess(
       [
         'bazi', 'cast',
         '--date', '1994-05-19',
@@ -301,13 +301,13 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(existsSync(resolveHorosaLeasePath(dataDir))).toBe(false)
 
     // 确认前磁盘仍是旧值
-    const beforeConfirm = await runCli(['bazi', 'get', '--home', home], { env: offlineEnv(home) })
+    const beforeConfirm = await runCliInProcess(['bazi', 'get', '--home', home], { env: offlineEnv(home) })
     expect(beforeConfirm.json.data.snapshot.birth.date).toBe('1994-05-18')
 
     const updateToken = preview.json.confirmation.token
 
     // 伪造凭证拒绝
-    const forged = await runCli(
+    const forged = await runCliInProcess(
       [
         'bazi', 'cast',
         '--date', '1994-05-19',
@@ -324,7 +324,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(forged.json.error.code).toBe('CONFIRM_INVALID')
 
     // 参数篡改拒绝
-    const tampered = await runCli(
+    const tampered = await runCliInProcess(
       [
         'bazi', 'cast',
         '--date', '1994-05-20',
@@ -341,7 +341,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(tampered.json.error.code).toBe('CONFIRM_MISMATCH')
 
     // 匹配凭证首次覆盖成功
-    const updated = await runCli(
+    const updated = await runCliInProcess(
       [
         'bazi', 'cast',
         '--date', '1994-05-19',
@@ -362,11 +362,11 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(updated.json.data.created).toBe(false)
     expect(updated.json.data.snapshot.pillars).toEqual({ year: '甲戌', month: '己巳', day: '乙巳', hour: '辛巳' })
 
-    const afterUpdate = await runCli(['bazi', 'get', '--home', home], { env: offlineEnv(home) })
+    const afterUpdate = await runCliInProcess(['bazi', 'get', '--home', home], { env: offlineEnv(home) })
     expect(afterUpdate.json.data.snapshot.birth.date).toBe('1994-05-19')
 
     // 重放拒绝
-    const replay = await runCli(
+    const replay = await runCliInProcess(
       [
         'bazi', 'cast',
         '--date', '1994-05-19',
@@ -383,11 +383,11 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(replay.json.error.code).toBe('CONFIRM_REPLAYED')
 
     // 2. bazi delete 两段式确认
-    const delMissing = await runCli(['bazi', 'delete', '--profile', 'nope', '--home', home], { env: offlineEnv(home) })
+    const delMissing = await runCliInProcess(['bazi', 'delete', '--profile', 'nope', '--home', home], { env: offlineEnv(home) })
     expect(delMissing.exitCode).toBe(2)
     expect(delMissing.json.error.code).toBe('NOT_FOUND')
 
-    const delPreview = await runCli(['bazi', 'delete', '--profile', 'self', '--home', home], { env: offlineEnv(home) })
+    const delPreview = await runCliInProcess(['bazi', 'delete', '--profile', 'self', '--home', home], { env: offlineEnv(home) })
     expect(delPreview.exitCode).toBe(0)
     expectSingleEnvelope(delPreview)
     expect(delPreview.json.responseStyle).toBe('receipt')
@@ -399,7 +399,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(existsSync(join(dataDir, 'bazi', 'profiles', 'self.json'))).toBe(true)
 
     const delToken = delPreview.json.confirmation.token
-    const deleted = await runCli(
+    const deleted = await runCliInProcess(
       ['bazi', 'delete', '--profile', 'self', '--confirm', delToken, '--home', home],
       { env: offlineEnv(home) },
     )
@@ -408,7 +408,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(deleted.json.data.deleted).toBe(true)
     expect(existsSync(join(dataDir, 'bazi', 'profiles', 'self.json'))).toBe(false)
 
-    const delReplay = await runCli(
+    const delReplay = await runCliInProcess(
       ['bazi', 'delete', '--profile', 'self', '--confirm', delToken, '--home', home],
       { env: offlineEnv(home) },
     )
@@ -423,7 +423,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
 
     // 先建 self，再建 zhangsan（复用同一短 TTL 租约，最后 stop 回收，测试更快）
     const env = stubEnv()
-    const selfCast = await runCli(
+    const selfCast = await runCliInProcess(
       [
         'bazi', 'cast',
         '--date', '1994-05-18',
@@ -437,7 +437,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     )
     expect(selfCast.exitCode).toBe(0)
 
-    const otherCast = await runCli(
+    const otherCast = await runCliInProcess(
       [
         'bazi', 'cast',
         '--profile', 'zhangsan',
@@ -472,7 +472,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(baseBefore).toContain('甲辰')
 
     // bazi inspect 只读查他人（离线也能跑）
-    const inspected = await runCli(
+    const inspected = await runCliInProcess(
       ['bazi', 'inspect', '--profile', 'zhangsan', '--home', home],
       { env: offlineEnv(home) },
     )
@@ -487,7 +487,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(readFileSync(snapshotPath, 'utf8')).toBe(snapshotBefore)
 
     // bazi compare --with zhangsan（调用 horosa_astro_relative）
-    const compared = await runCli(
+    const compared = await runCliInProcess(
       ['bazi', 'compare', '--with', 'zhangsan', '--home', home, '--port', String(port)],
       { env },
     )
@@ -515,7 +515,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(readFileSync(baseManifestPath, 'utf8')).toBe(baseBefore)
 
     // 事后再执行 bazi get，返回对象仍是 self
-    const afterGet = await runCli(['bazi', 'get', '--home', home], { env: offlineEnv(home) })
+    const afterGet = await runCliInProcess(['bazi', 'get', '--home', home], { env: offlineEnv(home) })
     expect(afterGet.exitCode).toBe(0)
     expect(afterGet.json.perspective).toEqual({ id: 'self', autoReset: true, targetId: 'self' })
     expect(afterGet.json.data.snapshot.profile.id).toBe('self')
@@ -523,7 +523,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
 
     // bazi compare 缺盘立即拦截（退出码 2，不拉起 horosa）
     const emptyPort = await getFreePort()
-    const missCompare = await runCli(
+    const missCompare = await runCliInProcess(
       ['bazi', 'compare', '--with', 'missing', '--home', home, '--port', String(emptyPort)],
       { env: offlineEnv(home) },
     )
@@ -531,7 +531,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(missCompare.json.error.code).toBe('INCOMPLETE_PROFILES')
 
     // --mount 藏库硬拒
-    const blockedMount = await runCli(
+    const blockedMount = await runCliInProcess(
       ['bazi', 'profiles', '--mount', 'cang-123', '--home', home],
       { env: offlineEnv(home) },
     )
@@ -539,8 +539,8 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(blockedMount.json.error.code).toBe('POLICY_BLOCKED')
 
     // 删除 self 不得将 zhangsan 提升为 activeId 或写入 _base/manifest.md
-    const delSelfPreview = await runCli(['bazi', 'delete', '--profile', 'self', '--home', home], { env: offlineEnv(home) })
-    const delSelfDone = await runCli(
+    const delSelfPreview = await runCliInProcess(['bazi', 'delete', '--profile', 'self', '--home', home], { env: offlineEnv(home) })
+    const delSelfDone = await runCliInProcess(
       ['bazi', 'delete', '--profile', 'self', '--confirm', delSelfPreview.json.confirmation.token, '--home', home],
       { env: offlineEnv(home) },
     )
@@ -561,7 +561,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     const port = await getFreePort()
     const env = stubEnv()
 
-    const initial = await runCli(
+    const initial = await runCliInProcess(
       [
         'bazi', 'cast',
         '--date', '1994-05-18',
@@ -585,7 +585,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     // 停掉 stub 底座，进入更新流程拿确认凭证
     await stopManagedHorosa({ dataDir, port })
 
-    const preview = await runCli(
+    const preview = await runCliInProcess(
       [
         'bazi', 'cast',
         '--date', '1994-05-19',
@@ -604,7 +604,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(token).toBeTruthy()
 
     // 1. 底座离线：请求失败，但确认凭证不得被消耗
-    const offlineAttempt = await runCli(
+    const offlineAttempt = await runCliInProcess(
       [
         'bazi', 'cast',
         '--date', '1994-05-19',
@@ -622,7 +622,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(offlineAttempt.exitCode).not.toBe(0)
 
     // 2. 底座恢复正常后，同一张 token 仍可成功完成更新！
-    const okAttempt = await runCli(
+    const okAttempt = await runCliInProcess(
       [
         'bazi', 'cast',
         '--date', '1994-05-19',
@@ -642,7 +642,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     expect(okAttempt.json.data.snapshot.birth.date).toBe('1994-05-19')
 
     // 3. 底座命中澄清闸：请求被拒，但确认凭证仍未被消耗（consumed_at === null）
-    const gatePreview = await runCli(
+    const gatePreview = await runCliInProcess(
       [
         'bazi', 'cast',
         '--date', '1994-05-20',
@@ -659,7 +659,7 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     )
     const gateToken = gatePreview.json.confirmation?.token
     expect(gateToken).toBeTruthy()
-    const gateAttempt = await runCli(
+    const gateAttempt = await runCliInProcess(
       [
         'bazi', 'cast',
         '--date', '1994-05-20',

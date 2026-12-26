@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openXuanshuDb, SCHEMA_VERSION } from '@xuanshu/core/db'
 import { createCommandRegistry, parseArgs } from '../src/index.mjs'
-import { runCli } from './helpers/run-cli.mjs'
+import { runCli, runCliInProcess } from './helpers/run-cli.mjs'
 
 const tempDirs = []
 function makeTempDir(prefix = 'xuanshu-cli-') {
@@ -75,7 +75,7 @@ describe('xuanshu-cli · 子进程入口契约', () => {
 
   it('doctor 在空隔离 home 上只读检查：退出码 0、不创建文件、返回 horosa 只读状态', async () => {
     const tempHome = makeTempDir('xuanshu-cli-doctor-empty-')
-    const res = await runCli(['doctor', '--home', tempHome], {
+    const res = await runCliInProcess(['doctor', '--home', tempHome], {
       env: {
         HOROSA_RUNTIME_ROOT: join(tempHome, 'no-horosa-runtime'),
         XUANSHU_CACHE_DIR: join(tempHome, 'no-horosa-cache'),
@@ -104,7 +104,7 @@ describe('xuanshu-cli · 子进程入口契约', () => {
     const handle = openXuanshuDb({ dbPath })
     handle.close()
 
-    const res = await runCli(['doctor', '--home', tempHome], {
+    const res = await runCliInProcess(['doctor', '--home', tempHome], {
       env: {
         HOROSA_RUNTIME_ROOT: join(tempHome, 'no-horosa-runtime'),
         XUANSHU_CACHE_DIR: join(tempHome, 'no-horosa-cache'),
@@ -135,7 +135,7 @@ describe('xuanshu-cli · 子进程入口契约', () => {
     ]
 
     for (const testCase of cases) {
-      const res = await runCli(testCase.args, { env: testCase.env })
+      const res = await runCliInProcess(testCase.args, { env: testCase.env })
       expect(res.exitCode).toBe(2)
       expectValidSingleJsonEnvelope(res)
       expect(res.json.ok).toBe(false)
@@ -147,7 +147,7 @@ describe('xuanshu-cli · 子进程入口契约', () => {
 
   it('调用任何藏库命令均以退出码 2 / POLICY_BLOCKED 拦截，且注册表拒绝注册 cang 命令', async () => {
     for (const argv of [['cang'], ['cang', 'list'], ['cang.read'], ['藏'], ['cang', '--help']]) {
-      const res = await runCli(argv)
+      const res = await runCliInProcess(argv)
       expect(res.exitCode).toBe(2)
       expectValidSingleJsonEnvelope(res)
       expect(res.json.ok).toBe(false)
@@ -164,24 +164,24 @@ describe('xuanshu-cli · 子进程入口契约', () => {
   })
 
   it('未知命令与非法参数均返回退出码 2 与可读错误码，且兼容 --json / --ephemeral 全局参数', async () => {
-    const unknown = await runCli(['no-such-cmd', 'extra'])
+    const unknown = await runCliInProcess(['no-such-cmd', 'extra'])
     expect(unknown.exitCode).toBe(2)
     expectValidSingleJsonEnvelope(unknown)
     expect(unknown.json.ok).toBe(false)
     expect(unknown.json.error.code).toBe('UNKNOWN_COMMAND')
 
-    const missingHome = await runCli(['doctor', '--home'])
+    const missingHome = await runCliInProcess(['doctor', '--home'])
     expect(missingHome.exitCode).toBe(2)
     expectValidSingleJsonEnvelope(missingHome)
     expect(missingHome.json.error.code).toBe('INVALID_ARGS')
 
-    const emptyHome = await runCli(['doctor', '--home='])
+    const emptyHome = await runCliInProcess(['doctor', '--home='])
     expect(emptyHome.exitCode).toBe(2)
     expectValidSingleJsonEnvelope(emptyHome)
     expect(emptyHome.json.error.code).toBe('INVALID_ARGS')
 
     const tempHome = makeTempDir('xuanshu-cli-flags-')
-    const flagged = await runCli(['doctor', '--home', tempHome, '--json', '--ephemeral'], {
+    const flagged = await runCliInProcess(['doctor', '--home', tempHome, '--json', '--ephemeral'], {
       env: {
         HOROSA_RUNTIME_ROOT: join(tempHome, 'no-horosa-runtime'),
         XUANSHU_CACHE_DIR: join(tempHome, 'no-horosa-cache'),
@@ -194,7 +194,7 @@ describe('xuanshu-cli · 子进程入口契约', () => {
   })
 
   it('无参数回退至 help 并仅输出单个合法 JSON 对象（含单行纯净校验）', async () => {
-    const noArgs = await runCli([])
+    const noArgs = await runCliInProcess([])
     expect(noArgs.exitCode).toBe(0)
     expectValidSingleJsonEnvelope(noArgs)
     expect(noArgs.json.command).toBe('help')
@@ -284,23 +284,23 @@ describe('xuanshu-cli · 子进程入口契约', () => {
     expect(boolParsed.positionals).toEqual(['target-pos'])
 
     const tempHome = makeTempDir('xuanshu-cli-unknown-flag-')
-    const badFlag = await runCli(['doctor', '--profle', 'self', '--home', tempHome])
+    const badFlag = await runCliInProcess(['doctor', '--profle', 'self', '--home', tempHome])
     expect(badFlag.exitCode).toBe(2)
     expectValidSingleJsonEnvelope(badFlag)
     expect(badFlag.json.ok).toBe(false)
     expect(badFlag.json.error.code).toBe('INVALID_ARGS')
 
-    const safeNonMount = await runCli(['doctor', '--mount', 'mnt-proj-safe', '--home', tempHome])
+    const safeNonMount = await runCliInProcess(['doctor', '--mount', 'mnt-proj-safe', '--home', tempHome])
     expect(safeNonMount.exitCode).toBe(2)
     expect(safeNonMount.json.error.code).toBe('INVALID_ARGS')
 
-    const cangMount = await runCli(['doctor', '--mount', 'cang-123', '--home', tempHome])
+    const cangMount = await runCliInProcess(['doctor', '--mount', 'cang-123', '--home', tempHome])
     expect(cangMount.exitCode).toBe(2)
     expect(cangMount.json.error.code).toBe('POLICY_BLOCKED')
   })
 
   it('help 支持单命令聚焦输出与 --help 跳转，未知命令返回退出码 2 UNKNOWN_COMMAND', async () => {
-    const focused = await runCli(['help', 'bazi', 'cast'])
+    const focused = await runCliInProcess(['help', 'bazi', 'cast'])
     expect(focused.exitCode).toBe(0)
     expectValidSingleJsonEnvelope(focused)
     expect(focused.json.data.commands).toBeUndefined()
@@ -312,12 +312,12 @@ describe('xuanshu-cli · 子进程入口契约', () => {
     expect(Array.isArray(focused.json.data.command.flags)).toBe(true)
     expect(focused.json.data.command.flags.some((f) => f.name === 'lat')).toBe(true)
 
-    const dashHelp = await runCli(['bazi', 'cast', '--help'])
+    const dashHelp = await runCliInProcess(['bazi', 'cast', '--help'])
     expect(dashHelp.exitCode).toBe(0)
     expectValidSingleJsonEnvelope(dashHelp)
     expect(dashHelp.json.data.command?.name).toBe('bazi.cast')
 
-    const unknownHelp = await runCli(['help', 'no-such-cmd'])
+    const unknownHelp = await runCliInProcess(['help', 'no-such-cmd'])
     expect(unknownHelp.exitCode).toBe(2)
     expectValidSingleJsonEnvelope(unknownHelp)
     expect(unknownHelp.json.ok).toBe(false)
@@ -339,7 +339,7 @@ describe('xuanshu-cli · 子进程入口契约', () => {
     const { port } = stub.address()
     try {
       const tempHome = makeTempDir('xuanshu-cli-doctor-port-')
-      const res = await runCli(['doctor', '--home', tempHome, '--port', String(port)], {
+      const res = await runCliInProcess(['doctor', '--home', tempHome, '--port', String(port)], {
         env: {
           HOROSA_RUNTIME_ROOT: join(tempHome, 'no-horosa-runtime'),
           XUANSHU_CACHE_DIR: join(tempHome, 'no-horosa-cache'),

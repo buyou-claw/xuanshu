@@ -6,53 +6,33 @@
  *   - 区分 `deleted` 墓碑与 `frozen` 冻结语义，删除后自动扫描不再重生，可显式 restore。
  */
 import { existsSync } from 'node:fs'
-import { DatabaseSync } from 'node:sqlite'
 import {
-  consumeConfirmToken,
   deleteShiji,
-  issueConfirmToken,
   listShiji,
   openXuanshuDb,
   restoreShiji,
 } from '@xuanshu/core'
 import { CliError, EXIT_CODES, createOkEnvelope } from '../envelope.mjs'
+import { openDbReadOnlyIfExists, requireIdFlag } from './common.mjs'
 import {
+  consumeConfirmation,
   guardCommandMountFlag,
+  issueConfirmation,
   readConfirmFlag,
   resolveContextPaths,
-  rethrowAsCliError,
 } from './guards.mjs'
 
-function requireIdFlag(flags) {
-  if (typeof flags?.id !== 'string' || !flags.id.trim()) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: '缺少有效参数 --id。',
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  return flags.id.trim()
-}
-
 function readShijiReadOnly(dbPath, includeDeleted) {
-  if (!existsSync(dbPath)) {
-    return { initialized: false, items: [] }
-  }
-  let db
+  const db = openDbReadOnlyIfExists(dbPath, { requiredTables: ['shiji_entries'] })
+  if (!db) return { initialized: false, items: [] }
   try {
-    db = new DatabaseSync(dbPath, { readOnly: true })
-    db.exec('PRAGMA busy_timeout = 5000;')
-    const hasTable = Boolean(
-      db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'shiji_entries'").get(),
-    )
-    if (!hasTable) return { initialized: false, items: [] }
     const all = listShiji(db)
     return {
       initialized: true,
       items: includeDeleted ? all : all.filter((entry) => !entry.deleted),
     }
   } finally {
-    try { db?.close() } catch { /* ignore */ }
+    try { db.close() } catch { /* ignore */ }
   }
 }
 
@@ -150,7 +130,8 @@ export function createShijiCommands() {
 
           const confirmToken = readConfirmFlag(ctx.flags)
           if (!confirmToken) {
-            const confirmation = issueConfirmToken(handle.db, {
+            const confirmation = issueConfirmation({
+              db: handle.db,
               action: 'shiji.delete',
               targetId: entry.id,
               payload,
@@ -169,16 +150,13 @@ export function createShijiCommands() {
             })
           }
 
-          try {
-            consumeConfirmToken(handle.db, {
-              token: confirmToken,
-              action: 'shiji.delete',
-              targetId: entry.id,
-              payload,
-            })
-          } catch (error) {
-            rethrowAsCliError(error)
-          }
+          consumeConfirmation({
+            db: handle.db,
+            token: confirmToken,
+            action: 'shiji.delete',
+            targetId: entry.id,
+            payload,
+          })
 
           deleteShiji(handle.db, entry.id)
           const updated = listShiji(handle.db).find((e) => e.id === entry.id)

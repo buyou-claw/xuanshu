@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createCangStore, createPuStore, openXuanshuDb } from '@xuanshu/core'
-import { runCli } from './helpers/run-cli.mjs'
+import { runCli, runCliInProcess } from './helpers/run-cli.mjs'
 
 const tempDirs = []
 function makeTempDir(prefix = 'xuanshu-cli-pu-') {
@@ -37,12 +37,12 @@ describe('xuanshu-cli · pu 命令两段式确认与敏感路径拦截', () => {
     expect(listRes.json.data.items).toEqual([])
     expect(readdirSync(home)).toEqual([])
 
-    const missing = await runCli(['pu', 'get', '--slug', 'missing', '--home', home], { env })
+    const missing = await runCliInProcess(['pu', 'get', '--slug', 'missing', '--home', home], { env })
     expect(missing.exitCode).toBe(2)
     expect(missing.json.ok).toBe(false)
     expect(missing.json.error.code).toBe('NOT_FOUND')
 
-    const helpRes = await runCli(['help'])
+    const helpRes = await runCliInProcess(['help'])
     expect(helpRes.exitCode).toBe(0)
     const names = helpRes.json.data.commands.map((c) => c.name)
     for (const cmd of ['pu.list', 'pu.get', 'pu.create', 'pu.update', 'pu.delete', 'digao.get', 'shiji.list', 'shiji.delete', 'shiji.restore']) {
@@ -59,7 +59,7 @@ describe('xuanshu-cli · pu 命令两段式确认与敏感路径拦截', () => {
     const env = envFor(home)
 
     // 1. pu create 预览（不写盘）
-    const createPreview = await runCli(
+    const createPreview = await runCliInProcess(
       ['pu', 'create', '--name', 'Career Notes', '--content', '# 事业\n第一版', '--tags', '工作, 规划,工作', '--home', home],
       { env },
     )
@@ -76,7 +76,7 @@ describe('xuanshu-cli · pu 命令两段式确认与敏感路径拦截', () => {
     const createToken = createPreview.json.confirmation.token
 
     // 伪造凭证拒绝
-    const forged = await runCli(
+    const forged = await runCliInProcess(
       ['pu', 'create', '--name', 'Career Notes', '--content', '# 事业\n第一版', '--tags', '工作, 规划', '--confirm', 'tok_fake', '--home', home],
       { env },
     )
@@ -85,7 +85,7 @@ describe('xuanshu-cli · pu 命令两段式确认与敏感路径拦截', () => {
     expect(existsSync(join(dataDir, 'pus', 'career-notes'))).toBe(false)
 
     // 参数篡改拒绝且不消耗凭证
-    const tampered = await runCli(
+    const tampered = await runCliInProcess(
       ['pu', 'create', '--name', 'Career Notes', '--content', '# 事业\n被改过', '--tags', '工作,规划', '--confirm', createToken, '--home', home],
       { env },
     )
@@ -94,7 +94,7 @@ describe('xuanshu-cli · pu 命令两段式确认与敏感路径拦截', () => {
     expect(existsSync(join(dataDir, 'pus', 'career-notes'))).toBe(false)
 
     // 匹配凭证首次成功落盘
-    const created = await runCli(
+    const created = await runCliInProcess(
       ['pu', 'create', '--name', 'Career Notes', '--content', '# 事业\n第一版', '--tags', '工作,规划', '--confirm', createToken, '--home', home],
       { env },
     )
@@ -105,13 +105,13 @@ describe('xuanshu-cli · pu 命令两段式确认与敏感路径拦截', () => {
     expect(created.json.data.pu.tags).toEqual(['工作', '规划'])
 
     // 回读确认
-    const got = await runCli(['pu', 'get', '--slug', 'career-notes', '--home', home], { env })
+    const got = await runCliInProcess(['pu', 'get', '--slug', 'career-notes', '--home', home], { env })
     expect(got.exitCode).toBe(0)
     expect(got.json.data.pu.body).toContain('第一版')
     expect(got.json.data.pu.tags).toEqual(['工作', '规划'])
 
     // 重放拒绝
-    const replayed = await runCli(
+    const replayed = await runCliInProcess(
       ['pu', 'create', '--name', 'Career Notes', '--content', '# 事业\n第一版', '--tags', '工作,规划', '--confirm', createToken, '--home', home],
       { env },
     )
@@ -119,7 +119,7 @@ describe('xuanshu-cli · pu 命令两段式确认与敏感路径拦截', () => {
     expect(['ALREADY_EXISTS', 'CONFIRM_REPLAYED']).toContain(replayed.json.error.code)
 
     // 2. pu update 预览 + 过期拒绝 + 正常确认 + 重放拒绝
-    const updatePreview = await runCli(
+    const updatePreview = await runCliInProcess(
       ['pu', 'update', '--slug', 'career-notes', '--content', '# 事业\n第二版', '--tags', '核心', '--home', home],
       { env },
     )
@@ -139,7 +139,7 @@ describe('xuanshu-cli · pu 命令两段式确认与敏感路径拦截', () => {
       .run('2000-01-01T00:00:00.000Z', updateToken)
     dbHandle.close()
 
-    const expiredUpdate = await runCli(
+    const expiredUpdate = await runCliInProcess(
       ['pu', 'update', '--slug', 'career-notes', '--content', '# 事业\n第二版', '--tags', '核心', '--confirm', updateToken, '--home', home],
       { env },
     )
@@ -148,12 +148,12 @@ describe('xuanshu-cli · pu 命令两段式确认与敏感路径拦截', () => {
     expect(createPuStore(dataDir).read('career-notes').body).toContain('第一版')
 
     // 重新签发并确认 update
-    const updatePreview2 = await runCli(
+    const updatePreview2 = await runCliInProcess(
       ['pu', 'update', '--slug', 'career-notes', '--content', '# 事业\n第二版', '--tags', '核心', '--home', home],
       { env },
     )
     const updateToken2 = updatePreview2.json.confirmation.token
-    const updated = await runCli(
+    const updated = await runCliInProcess(
       ['pu', 'update', '--slug', 'career-notes', '--content', '# 事业\n第二版', '--tags', '核心', '--confirm', updateToken2, '--home', home],
       { env },
     )
@@ -163,7 +163,7 @@ describe('xuanshu-cli · pu 命令两段式确认与敏感路径拦截', () => {
     expect(updated.json.data.pu.tags).toEqual(['核心'])
 
     // 重放 update token 必须拒绝
-    const replayUpdate = await runCli(
+    const replayUpdate = await runCliInProcess(
       ['pu', 'update', '--slug', 'career-notes', '--content', '# 事业\n第二版', '--tags', '核心', '--confirm', updateToken2, '--home', home],
       { env },
     )
@@ -171,13 +171,13 @@ describe('xuanshu-cli · pu 命令两段式确认与敏感路径拦截', () => {
     expect(replayUpdate.json.error.code).toBe('CONFIRM_REPLAYED')
 
     // 3. pu delete 预览 + 确认 + 确认后回读 NOT_FOUND
-    const delPreview = await runCli(['pu', 'delete', '--slug', 'career-notes', '--home', home], { env })
+    const delPreview = await runCliInProcess(['pu', 'delete', '--slug', 'career-notes', '--home', home], { env })
     expect(delPreview.exitCode).toBe(0)
     expect(delPreview.json.data.applied).toBe(false)
     expect(delPreview.json.confirmation.required).toBe(true)
     expect(existsSync(join(dataDir, 'pus', 'career-notes'))).toBe(true)
 
-    const deleted = await runCli(
+    const deleted = await runCliInProcess(
       ['pu', 'delete', '--slug', 'career-notes', '--confirm', delPreview.json.confirmation.token, '--home', home],
       { env },
     )
@@ -208,21 +208,21 @@ describe('xuanshu-cli · pu 命令两段式确认与敏感路径拦截', () => {
       ['pu', 'update', '--slug', '_base', '--content', 'hack', '--home', home],
       ['pu', 'delete', '--slug', '_base', '--home', home],
     ]) {
-      const res = await runCli(args, { env })
+      const res = await runCliInProcess(args, { env })
       expect(res.exitCode).toBe(2)
       expect(res.json.ok).toBe(false)
       expect(res.json.error.code).toBe('POLICY_BLOCKED')
     }
 
     // 路径越界 slug 硬拒
-    const traversal = await runCli(['pu', 'get', '--slug', '../credentials/providers', '--home', home], { env })
+    const traversal = await runCliInProcess(['pu', 'get', '--slug', '../credentials/providers', '--home', home], { env })
     expect(traversal.exitCode).toBe(2)
     expect(traversal.json.error.code).toBe('INVALID_ARGS')
 
     // --content-file 命中藏库 / 凭据 / ~/.dsh 均 POLICY_BLOCKED
     const realDshChild = join(homedir(), '.dsh', 'config.json')
     for (const badPath of [cangFile, join(credDir, 'horosa-mcp.token'), realDshChild]) {
-      const res = await runCli(
+      const res = await runCliInProcess(
         ['pu', 'create', '--name', 'Blocked Pu', '--content-file', badPath, '--home', home],
         { env },
       )
@@ -232,19 +232,19 @@ describe('xuanshu-cli · pu 命令两段式确认与敏感路径拦截', () => {
 
     // --mount 命中藏库标识或路径均 POLICY_BLOCKED
     for (const badMount of ['cang-1234', cangFile]) {
-      const res = await runCli(['pu', 'list', '--mount', badMount, '--home', home], { env })
+      const res = await runCliInProcess(['pu', 'list', '--mount', badMount, '--home', home], { env })
       expect(res.exitCode).toBe(2)
       expect(res.json.error.code).toBe('POLICY_BLOCKED')
     }
 
     // --content-file 预览后若文件内容被篡改，确认必须报 CONFIRM_MISMATCH
-    const preview = await runCli(
+    const preview = await runCliInProcess(
       ['pu', 'create', '--name', 'File Pu', '--content-file', safeFile, '--home', home],
       { env },
     )
     expect(preview.exitCode).toBe(0)
     writeFileSync(safeFile, '# 被替换的内容', 'utf8')
-    const mismatch = await runCli(
+    const mismatch = await runCliInProcess(
       ['pu', 'create', '--name', 'File Pu', '--content-file', safeFile, '--confirm', preview.json.confirmation.token, '--home', home],
       { env },
     )
