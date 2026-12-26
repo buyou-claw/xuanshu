@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process'
 import {
   addProject,
   appendMessage,
+  assertValidProfileId,
   BUILTIN_PROVIDER_TEMPLATES,
   backupDataDir,
   buildLlmHistory,
@@ -51,6 +52,7 @@ import {
   listSchedules,
   listSessions,
   listShiji,
+  listSuijiEntries,
   listTouchEntries,
   markTouchRead,
   planSediment,
@@ -492,6 +494,24 @@ export function createApiRouter({
       if (pathname === '/api/digao/refresh' && method === 'POST') {
         const result = await refreshDigao({ db, dataDir, puStore, recipeList: recipeStore.list(), useAi: true })
         return sendJson(res, 200, { ok: true, ...result })
+      }
+
+      // ─── v1.1 T05: 随记只读视图（与事记 / 谱 / 底稿独立） ───
+      if (pathname === '/api/suiji' && method === 'GET') {
+        const rawProfileId = url.searchParams.get('profileId')
+        const profileId = assertValidProfileId(rawProfileId && rawProfileId.trim() ? rawProfileId : 'self')
+        const rawLimit = url.searchParams.get('limit')
+        const limit = rawLimit !== null && rawLimit.trim() !== '' ? Number(rawLimit) : undefined
+        const entries = listSuijiEntries(db, {
+          profileId,
+          fromDate: url.searchParams.get('from') || undefined,
+          toDate: url.searchParams.get('to') || undefined,
+          tag: url.searchParams.get('tag') || undefined,
+          query: url.searchParams.get('q') || undefined,
+          includeDeleted: false,
+          limit,
+        })
+        return sendJson(res, 200, { ok: true, profileId, entries })
       }
 
       // ─── T08: 临时挂载 ───

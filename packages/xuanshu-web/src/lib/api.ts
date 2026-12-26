@@ -1,4 +1,10 @@
-import type { HecanRunResponse, SynastryCompareResult, SynastryMissingProfile, SynastrySnapshot } from '../types/domain'
+import type {
+  HecanRunResponse,
+  SuijiEntry,
+  SynastryCompareResult,
+  SynastryMissingProfile,
+  SynastrySnapshot,
+} from '../types/domain'
 
 /**
  * 玄枢 v2 前端 API 客户端（REST + SSE）。
@@ -150,6 +156,28 @@ export const api = {
   restoreShiji: (id: string) => requestJson(`/api/shiji/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
   getDigao: () => requestJson('/api/digao'),
   refreshDigao: () => requestJson('/api/digao/refresh', { method: 'POST' }),
+
+  // v1.1 T05 随记（只读，与事记/谱/底稿独立）
+  fetchSuiji: (params?: {
+    profileId?: string
+    from?: string
+    to?: string
+    tag?: string
+    q?: string
+    limit?: number
+  }) => {
+    const qs = new URLSearchParams()
+    if (params?.profileId) qs.set('profileId', params.profileId)
+    if (params?.from) qs.set('from', params.from)
+    if (params?.to) qs.set('to', params.to)
+    if (params?.tag) qs.set('tag', params.tag)
+    if (params?.q) qs.set('q', params.q)
+    if (params?.limit !== undefined) qs.set('limit', String(params.limit))
+    const suffix = qs.toString()
+    return requestJson<{ ok: true; profileId: string; entries: SuijiEntry[] }>(
+      `/api/suiji${suffix ? `?${suffix}` : ''}`,
+    )
+  },
 
   // T08 挂载
   listMounts: () => requestJson<{ budget: number; mounts: any[] }>('/api/mounts'),

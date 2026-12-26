@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ArrowUpRight,
   Code2,
@@ -18,7 +18,7 @@ import { useAppStore } from '../store/app-store'
 import { formatLocalTime } from '../lib/format'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
-import type { ArchiveTab } from '../types/domain'
+import type { ArchiveTab, SuijiEntry } from '../types/domain'
 import { MingpanBoard } from '../components/MingpanBoard'
 import { SynastryPanel } from '../components/SynastryPanel'
 import {
@@ -74,6 +74,30 @@ export function ArchivePage() {
   const [puLevelFilter, setPuLevelFilter] = useState<'all' | 'base' | 'optional'>('all')
   const [shijiView, setShijiView] = useState<'active' | 'deleted'>('active')
   const [confirmShijiDeleteId, setConfirmShijiDeleteId] = useState<string | null>(null)
+  const [suijiEntries, setSuijiEntries] = useState<SuijiEntry[]>([])
+  const [suijiLoading, setSuijiLoading] = useState(true)
+  const [suijiError, setSuijiError] = useState<string | null>(null)
+
+  const loadSuiji = useCallback(async (signal?: AbortSignal) => {
+    setSuijiLoading(true)
+    setSuijiError(null)
+    try {
+      const res = await api.fetchSuiji({ profileId: 'self', limit: 20 })
+      if (signal?.aborted) return
+      setSuijiEntries(res.entries)
+    } catch (err) {
+      if (signal?.aborted) return
+      setSuijiError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (!signal?.aborted) setSuijiLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    const ctrl = new AbortController()
+    void loadSuiji(ctrl.signal)
+    return () => ctrl.abort()
+  }, [loadSuiji])
   const openEditBirthWizard = () =>
     setOverlays((p) => ({ ...p, baziWizardOpen: true, baziWizardPrefill: true, baziWizardIsNew: false }))
   const openAddBirthWizard = () =>
@@ -600,6 +624,68 @@ export function ArchivePage() {
             )}
           </div>
         )}
+
+        {/* ─────────── 随记（独立只读区，不混入 底稿 / 谱 / 事记） ─────────── */}
+        <section
+          aria-label="随记（只读 · 与事记/谱/底稿独立）"
+          className="pt-4 border-t border-[var(--xs-border)] space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <h2 className="text-[14.5px] font-semibold text-[var(--xs-text-primary)]">
+                随记（只读 · 与事记/谱/底稿独立）
+              </h2>
+              <Badge tone="readonly">
+                <Lock className="h-3 w-3" />
+                仅主视角：自己
+              </Badge>
+            </div>
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={suijiLoading}
+              onClick={() => void loadSuiji()}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${suijiLoading ? 'animate-spin' : ''}`} />
+              刷新随记
+            </Button>
+          </div>
+
+          {suijiError ? (
+            <Banner tone="warning" title="未能读取随记">
+              {suijiError}
+            </Banner>
+          ) : suijiLoading && suijiEntries.length === 0 ? (
+            <Skeleton className="h-16 w-full" />
+          ) : suijiEntries.length === 0 ? (
+            <Card className="px-4 py-3.5 bg-[var(--xs-bg-readonly)] border-[var(--xs-border-subtle)]">
+              <p className="text-[13px] text-[var(--xs-text-tertiary)]">
+                暂无随记。通过无头 CLI 追加的日常记录会同步显示在这里，且不会混入底稿、谱或事记。
+              </p>
+            </Card>
+          ) : (
+            <div className="space-y-2">
+              {suijiEntries.map((item) => (
+                <Card
+                  key={item.id}
+                  className="px-4 py-3 bg-[var(--xs-bg-surface)] border-[var(--xs-border-subtle)] space-y-1.5"
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--xs-text-tertiary)] tabular-nums">
+                    <span>{item.entryDate}</span>
+                    {item.tags.map((tag) => (
+                      <Badge key={tag} tone="neutral">
+                        {tag}
+                      </Badge>
+                    ))}
+                  </div>
+                  <p className="text-[13.5px] leading-relaxed text-[var(--xs-text-primary)] whitespace-pre-wrap break-words">
+                    {item.content}
+                  </p>
+                </Card>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
 
       <ConfirmDialog

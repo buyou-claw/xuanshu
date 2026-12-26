@@ -194,6 +194,19 @@ export interface ShijiEntry {
   deletedAt?: string
 }
 
+export interface SuijiEntry {
+  id: string
+  profileId: string
+  entryDate: string
+  content: string
+  tags: string[]
+  source: string
+  deleted: boolean
+  deletedAt?: string
+  createdAt: string
+  updatedAt: string
+}
+
 export interface MountLayer {
   name: string
   status: 'kept' | 'trimmed' | 'dropped' | 'empty'
