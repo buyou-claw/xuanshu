@@ -1,6 +1,6 @@
 {
   "name": "xuanshu",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "玄枢 — 独立本地优先的个人 AI 中枢（horosa-skill v0.57.0 + SQLite + 独立 Web UI + 桌面看护壳）",
   "license": "AGPL-3.0-only",
@@ -24,7 +24,8 @@
     "package:win": "node scripts/package-win.mjs",
     "verify:package:win": "node scripts/verify-package-win.mjs",
     "cleanup:worktrees": "node scripts/cleanup-worktrees.mjs",
-    "verify:all": "pnpm typecheck:v2 && pnpm test:v2 && pnpm build:v2",
+    "check:contracts": "node scripts/check-contracts.mjs",
+    "verify:all": "pnpm check:contracts && pnpm typecheck:v2 && pnpm test:v2 && pnpm build:v2",
     "verify:agent-cli": "node scripts/verify-agent-cli.mjs",
     "verify:journeys": "node .agents/skills/verify-xuanshu-v2/scripts/run-v2-journeys.mjs"
   },
