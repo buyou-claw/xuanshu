@@ -4,6 +4,7 @@
 import { HomeIsolationError, resolveXuanshuHome } from '@xuanshu/core'
 import { parseArgs } from './args.mjs'
 import { createBaziCommands } from './commands/bazi.mjs'
+import { createConsultCommands } from './commands/consult.mjs'
 import { createDigaoCommands } from './commands/digao.mjs'
 import { createDoctorCommand } from './commands/doctor.mjs'
 import { createHelpCommand } from './commands/help.mjs'
@@ -11,6 +12,8 @@ import { createPuCommands } from './commands/pu.mjs'
 import { createShijiCommands } from './commands/shiji.mjs'
 import { createSuijiCommands } from './commands/suiji.mjs'
 import {
+  createHorosaCallCommand,
+  createHorosaSearchCommand,
   createHorosaStartCommand,
   createHorosaStatusCommand,
   createHorosaStopCommand,
@@ -48,10 +51,13 @@ export function createDefaultRegistry() {
   for (const cmd of createDigaoCommands()) registry.register(cmd)
   for (const cmd of createShijiCommands()) registry.register(cmd)
   for (const cmd of createSuijiCommands()) registry.register(cmd)
+  for (const cmd of createConsultCommands()) registry.register(cmd)
   registry.register(createHelpCommand(registry))
   registry.register(createHorosaStatusCommand())
   registry.register(createHorosaStartCommand())
   registry.register(createHorosaStopCommand())
+  registry.register(createHorosaSearchCommand())
+  registry.register(createHorosaCallCommand())
   return registry
 }
 
