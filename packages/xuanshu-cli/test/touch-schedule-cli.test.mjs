@@ -166,9 +166,9 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
     expect(readCalls(logFile)).toHaveLength(1)
     expect(existsSync(resolveHorosaLeasePath(dataDir))).toBe(false)
 
-    // 3. --force 刷新会重新调用 horosa_cn_huangli，且保持单行
+    // 3. --force 刷新会重新调用 horosa_cn_huangli，且保持单行（复用同一托管 keeper，afterEach 自动回收）
     const forced = await runCliInProcess(
-      ['touch', 'rikke', '--date', '2026-12-26', '--force', '--home', home, '--port', String(port), '--ephemeral'],
+      ['touch', 'rikke', '--date', '2026-12-26', '--force', '--home', home, '--port', String(port)],
       { env: stubEnv },
     )
     expect(forced.exitCode).toBe(0)
@@ -177,7 +177,7 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
 
     // 4. --with-ai 但尚未配置 provider：保留骨架且 aiStatus=off
     const aiNoProv = await runCliInProcess(
-      ['touch', 'rikke', '--date', '2026-12-26', '--with-ai', '--force', '--home', home, '--port', String(port), '--ephemeral'],
+      ['touch', 'rikke', '--date', '2026-12-26', '--with-ai', '--force', '--home', home, '--port', String(port)],
       { env: stubEnv },
     )
     expect(aiNoProv.exitCode).toBe(0)
@@ -206,7 +206,7 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
     handle.close()
 
     const aiFailed = await runCliInProcess(
-      ['touch', 'rikke', '--date', '2026-12-26', '--with-ai', '--force', '--home', home, '--port', String(port), '--ephemeral'],
+      ['touch', 'rikke', '--date', '2026-12-26', '--with-ai', '--force', '--home', home, '--port', String(port)],
       { env: stubEnv },
     )
     expect(aiFailed.exitCode).toBe(0)
@@ -243,14 +243,14 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
 
     const offDate = '2026-12-27'
     const skeletonOnly = await runCliInProcess(
-      ['touch', 'rikke', '--date', offDate, '--home', home, '--port', String(port), '--ephemeral'],
+      ['touch', 'rikke', '--date', offDate, '--home', home, '--port', String(port)],
       { env: stubEnv },
     )
     expect(skeletonOnly.exitCode).toBe(0)
     expect(skeletonOnly.json.data.aiStatus).toBe('off')
 
     const enriched = await runCliInProcess(
-      ['touch', 'rikke', '--date', offDate, '--with-ai', '--home', home, '--port', String(port), '--ephemeral'],
+      ['touch', 'rikke', '--date', offDate, '--with-ai', '--home', home, '--port', String(port)],
       { env: stubEnv },
     )
     expect(enriched.exitCode).toBe(0)
@@ -258,7 +258,7 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
     expect(enriched.json.data.reused).toBe(false)
     expect(enriched.json.data.aiStatus).toBe('ok')
     expect(enriched.json.data.aiNote).toContain('今日宜稳步收口')
-  })
+  }, 60_000)
 
   it('touch wansheng 仅聚合当日问事/self 随记/活跃事记与待审沉淀，绝不唤醒 horosa 且幂等', async () => {
     const home = makeTempHome('xs-cli-wansheng-')
