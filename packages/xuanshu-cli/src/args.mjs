@@ -3,7 +3,7 @@
  */
 import { CliError, EXIT_CODES } from './envelope.mjs'
 
-const GLOBAL_VALUE_FLAGS = new Set(['home'])
+const GLOBAL_VALUE_FLAGS = new Set(['home', 'port'])
 const GLOBAL_BOOLEAN_FLAGS = new Set(['json', 'ephemeral', 'help'])
 
 /**
@@ -105,6 +105,7 @@ export function parseArgs(argv = [], { booleanFlags = [], valueFlags = [] } = {}
     flags,
     globals: {
       home: typeof flags.home === 'string' ? flags.home : undefined,
+      port: typeof flags.port === 'string' ? flags.port : undefined,
       json: Boolean(flags.json),
       ephemeral: Boolean(flags.ephemeral),
       help: Boolean(flags.help),

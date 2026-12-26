@@ -6,6 +6,12 @@ import { parseArgs } from './args.mjs'
 import { createDoctorCommand } from './commands/doctor.mjs'
 import { createHelpCommand } from './commands/help.mjs'
 import {
+  createHorosaStartCommand,
+  createHorosaStatusCommand,
+  createHorosaStopCommand,
+  withHorosaLease,
+} from './commands/horosa.mjs'
+import {
   CLI_SCHEMA,
   CliError,
   DEFAULT_PERSPECTIVE,
@@ -26,12 +32,16 @@ export {
   createErrorEnvelope,
   createOkEnvelope,
   parseArgs,
+  withHorosaLease,
 }
 
 export function createDefaultRegistry() {
   const registry = createCommandRegistry()
   registry.register(createDoctorCommand())
   registry.register(createHelpCommand(registry))
+  registry.register(createHorosaStatusCommand())
+  registry.register(createHorosaStartCommand())
+  registry.register(createHorosaStopCommand())
   return registry
 }
 
