@@ -14,7 +14,7 @@ import {
   saveProvider,
   stopManagedHorosa,
 } from '@xuanshu/core'
-import { WORKTREE_ROOT, runCli } from './helpers/run-cli.mjs'
+import { WORKTREE_ROOT, runCli, runCliInProcess } from './helpers/run-cli.mjs'
 
 const STUB_TOUCH_SERVER = join(WORKTREE_ROOT, 'packages', 'xuanshu-cli', 'test', 'fixtures', 'stub-touch-horosa-mcp.mjs')
 const STUB_LAUNCHER_JSON = JSON.stringify([process.execPath, STUB_TOUCH_SERVER])
@@ -84,7 +84,7 @@ afterEach(async () => {
 
 describe('xuanshu-cli · touch 与 schedule 命令集', () => {
   it('help 列出 touch/schedule 命令集，空 home 下 list 纯只读不建库', async () => {
-    const help = await runCli(['help'])
+    const help = await runCliInProcess(['help'])
     expect(help.exitCode).toBe(0)
     expectSingleEnvelope(help)
     const names = help.json.data.commands.map((c) => c.name)
@@ -107,7 +107,7 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
     expect(tList.json.data).toEqual({ initialized: false, count: 0, items: [] })
     expect(existsSync(dbPath)).toBe(false)
 
-    const sList = await runCli(['schedule', 'list', '--home', home])
+    const sList = await runCliInProcess(['schedule', 'list', '--home', home])
     expect(sList.exitCode).toBe(0)
     expectSingleEnvelope(sList)
     expect(sList.json.data).toEqual({ initialized: false, count: 0, schedules: [] })
@@ -155,7 +155,7 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
       XUANSHU_CACHE_DIR: join(home, 'no-cache'),
       [HOROSA_LAUNCHER_ENV]: undefined,
     }
-    const second = await runCli(
+    const second = await runCliInProcess(
       ['touch', 'rikke', '--date', '2026-12-26', '--home', home, '--port', String(port), '--ephemeral'],
       { env: noHorosaEnv },
     )
@@ -167,7 +167,7 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
     expect(existsSync(resolveHorosaLeasePath(dataDir))).toBe(false)
 
     // 3. --force 刷新会重新调用 horosa_cn_huangli，且保持单行
-    const forced = await runCli(
+    const forced = await runCliInProcess(
       ['touch', 'rikke', '--date', '2026-12-26', '--force', '--home', home, '--port', String(port), '--ephemeral'],
       { env: stubEnv },
     )
@@ -176,7 +176,7 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
     expect(readCalls(logFile)).toHaveLength(2)
 
     // 4. --with-ai 但尚未配置 provider：保留骨架且 aiStatus=off
-    const aiNoProv = await runCli(
+    const aiNoProv = await runCliInProcess(
       ['touch', 'rikke', '--date', '2026-12-26', '--with-ai', '--force', '--home', home, '--port', String(port), '--ephemeral'],
       { env: stubEnv },
     )
@@ -205,7 +205,7 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
     })
     handle.close()
 
-    const aiFailed = await runCli(
+    const aiFailed = await runCliInProcess(
       ['touch', 'rikke', '--date', '2026-12-26', '--with-ai', '--force', '--home', home, '--port', String(port), '--ephemeral'],
       { env: stubEnv },
     )
@@ -242,14 +242,14 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
     okHandle.close()
 
     const offDate = '2026-12-27'
-    const skeletonOnly = await runCli(
+    const skeletonOnly = await runCliInProcess(
       ['touch', 'rikke', '--date', offDate, '--home', home, '--port', String(port), '--ephemeral'],
       { env: stubEnv },
     )
     expect(skeletonOnly.exitCode).toBe(0)
     expect(skeletonOnly.json.data.aiStatus).toBe('off')
 
-    const enriched = await runCli(
+    const enriched = await runCliInProcess(
       ['touch', 'rikke', '--date', offDate, '--with-ai', '--home', home, '--port', String(port), '--ephemeral'],
       { env: stubEnv },
     )
@@ -287,7 +287,7 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
     deleteSuijiEntry(handle.db, deleted.id)
     handle.close()
 
-    const first = await runCli(['touch', 'wansheng', '--date', targetDate, '--home', home], { env: noHorosaEnv })
+    const first = await runCliInProcess(['touch', 'wansheng', '--date', targetDate, '--home', home], { env: noHorosaEnv })
     expect(first.exitCode).toBe(0)
     expectSingleEnvelope(first)
     expect(first.json.ok).toBe(true)
@@ -308,7 +308,7 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
     expect(existsSync(join(dataDir, 'horosa'))).toBe(false)
     expect(existsSync(join(dataDir, 'pu'))).toBe(false)
 
-    const second = await runCli(['touch', 'wansheng', '--date', targetDate, '--home', home], { env: noHorosaEnv })
+    const second = await runCliInProcess(['touch', 'wansheng', '--date', targetDate, '--home', home], { env: noHorosaEnv })
     expect(second.exitCode).toBe(0)
     expect(second.json.data.reused).toBe(true)
   })
@@ -337,14 +337,14 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
       ['schedule', 'update', '--id', 'sch-rikke', '--timezone', 'Invalid/Zone', '--home', home],
       ['schedule', 'update', '--id', 'sch-rikke', '--home', home],
     ]) {
-      const res = await runCli(argv, { env: noHorosaEnv })
+      const res = await runCliInProcess(argv, { env: noHorosaEnv })
       expect(res.exitCode).toBe(2)
       expectSingleEnvelope(res)
       expect(res.json.ok).toBe(false)
     }
 
     // 先生成一条晚省 + 一条手动日课记录
-    await runCli(['touch', 'wansheng', '--date', '2026-12-26', '--home', home], { env: noHorosaEnv })
+    await runCliInProcess(['touch', 'wansheng', '--date', '2026-12-26', '--home', home], { env: noHorosaEnv })
     const handle = openXuanshuDb({ dbPath })
     handle.db.prepare(`
       INSERT INTO touch_ledger
@@ -353,15 +353,15 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
     `).run()
     handle.close()
 
-    const unreadAll = await runCli(['touch', 'list', '--unread', '--home', home], { env: noHorosaEnv })
+    const unreadAll = await runCliInProcess(['touch', 'list', '--unread', '--home', home], { env: noHorosaEnv })
     expect(unreadAll.exitCode).toBe(0)
     expect(unreadAll.json.data.count).toBe(2)
 
-    const rikkeOnly = await runCli(['touch', 'list', '--kind', 'rikke', '--unread', '--limit', '1', '--home', home], { env: noHorosaEnv })
+    const rikkeOnly = await runCliInProcess(['touch', 'list', '--kind', 'rikke', '--unread', '--limit', '1', '--home', home], { env: noHorosaEnv })
     expect(rikkeOnly.exitCode).toBe(0)
     expect(rikkeOnly.json.data.items.map((x) => x.id)).toEqual(['touch-rikke-2026-12-25'])
 
-    const markRead = await runCli(['touch', 'read', '--id', 'touch-rikke-2026-12-25', '--home', home], { env: noHorosaEnv })
+    const markRead = await runCliInProcess(['touch', 'read', '--id', 'touch-rikke-2026-12-25', '--home', home], { env: noHorosaEnv })
     expect(markRead.exitCode).toBe(0)
     expect(markRead.json.data.updated).toBe(true)
     expect(markRead.json.data.entry.unread).toBe(false)
@@ -371,15 +371,15 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
     expect(listTouchEntries(checkTouchHandle.db).find((e) => e.id === 'touch-rikke-2026-12-25')?.unread).toBe(false)
     checkTouchHandle.close()
 
-    const unreadAfter = await runCli(['touch', 'list', '--unread', '--home', home], { env: noHorosaEnv })
+    const unreadAfter = await runCliInProcess(['touch', 'list', '--unread', '--home', home], { env: noHorosaEnv })
     expect(unreadAfter.json.data.items.map((x) => x.id)).toEqual(['touch-wansheng-2026-12-26'])
 
     // schedule list & update 共享 schedules 表
-    const schList = await runCli(['schedule', 'list', '--home', home], { env: noHorosaEnv })
+    const schList = await runCliInProcess(['schedule', 'list', '--home', home], { env: noHorosaEnv })
     expect(schList.exitCode).toBe(0)
     expect(schList.json.data.schedules.map((s) => s.id)).toEqual(['sch-digao', 'sch-rikke', 'sch-wansheng'])
 
-    const schUpd = await runCli(
+    const schUpd = await runCliInProcess(
       [
         'schedule', 'update',
         '--id', 'sch-rikke',
@@ -413,7 +413,7 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
       timezone: 'Asia/Tokyo',
     })
 
-    const unknownSch = await runCli(['schedule', 'update', '--id', 'sch-nope', '--enabled', 'true', '--home', home], { env: noHorosaEnv })
+    const unknownSch = await runCliInProcess(['schedule', 'update', '--id', 'sch-nope', '--enabled', 'true', '--home', home], { env: noHorosaEnv })
     expect(unknownSch.exitCode).toBe(2)
     expect(unknownSch.json.error.code).toBe('NOT_FOUND')
   })

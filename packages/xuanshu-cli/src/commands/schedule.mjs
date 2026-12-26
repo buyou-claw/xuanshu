@@ -4,7 +4,6 @@
  *   - update：校验后更新开关、时间、AI 开关、通知开关或时区
  */
 import { existsSync } from 'node:fs'
-import { DatabaseSync } from 'node:sqlite'
 import {
   DEFAULT_SCHEDULES,
   mapScheduleRow,
@@ -12,22 +11,11 @@ import {
   updateSchedule,
 } from '@xuanshu/core'
 import { CliError, EXIT_CODES, createOkEnvelope } from '../envelope.mjs'
+import { openDbReadOnlyIfExists, parseStrictBooleanFlag, requireIdFlag } from './common.mjs'
 import { guardCommandMountFlag, resolveContextPaths } from './guards.mjs'
-import { parseStrictBooleanFlag } from './touch.mjs'
 
 const TIME_HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/
 const DEFAULT_SCHEDULE_IDS = new Set(DEFAULT_SCHEDULES.map((d) => d.id))
-
-function requireIdFlag(flags) {
-  if (typeof flags?.id !== 'string' || !flags.id.trim()) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: '缺少有效参数 --id。',
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  return flags.id.trim()
-}
 
 function parseSchedulePatch(flags) {
   const patch = {}
@@ -81,15 +69,9 @@ function parseSchedulePatch(flags) {
 }
 
 function readSchedulesReadOnly(dbPath) {
-  if (!existsSync(dbPath)) return { initialized: false, persisted: false, schedules: [] }
-  let db
+  const db = openDbReadOnlyIfExists(dbPath, { requiredTables: ['schedules'] })
+  if (!db) return { initialized: false, persisted: false, schedules: [] }
   try {
-    db = new DatabaseSync(dbPath, { readOnly: true })
-    db.exec('PRAGMA busy_timeout = 5000;')
-    const hasTable = Boolean(
-      db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'schedules'").get(),
-    )
-    if (!hasTable) return { initialized: false, persisted: false, schedules: [] }
     const rows = db.prepare('SELECT * FROM schedules ORDER BY id ASC').all()
     if (rows.length > 0) {
       return { initialized: true, persisted: true, schedules: rows.map(mapScheduleRow) }

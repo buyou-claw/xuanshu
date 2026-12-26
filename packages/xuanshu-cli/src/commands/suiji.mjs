@@ -6,8 +6,6 @@
  *   - 与 `shiji`、`pu`、`digao` 完全隔离，绝不启动 `horosa-skill`；
  *   - 默认归属主视角 `self`，显式 `--profile <id>` 仅当次生效，完成后自动回到 `self`。
  */
-import { existsSync } from 'node:fs'
-import { DatabaseSync } from 'node:sqlite'
 import {
   SuijiError,
   addSuijiEntry,
@@ -18,6 +16,13 @@ import {
   openXuanshuDb,
 } from '@xuanshu/core'
 import { CliError, EXIT_CODES, createOkEnvelope } from '../envelope.mjs'
+import {
+  openDbReadOnlyIfExists,
+  parseIntRangeFlag,
+  parseOptionalStringFlag,
+  requireIdFlag,
+  requireStringFlag,
+} from './common.mjs'
 import {
   consumeConfirmation,
   guardCommandMountFlag,
@@ -38,28 +43,11 @@ function rethrowSuijiError(error) {
   rethrowAsCliError(error)
 }
 
-function requireNonBlankFlag(flags, name) {
-  if (typeof flags?.[name] !== 'string' || !flags[name].trim()) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `缺少有效参数 --${name}。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  return flags[name].trim()
-}
-
 function parseProfileFlag(flags) {
   if (flags?.profile === undefined) return 'self'
-  if (typeof flags.profile !== 'string' || !flags.profile.trim()) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: '参数 --profile 缺少有效取值。',
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
+  const raw = parseOptionalStringFlag(flags, 'profile')
   try {
-    return assertValidProfileId(flags.profile)
+    return assertValidProfileId(raw)
   } catch (error) {
     rethrowSuijiError(error)
   }
@@ -78,53 +66,17 @@ function parseTagsFlag(raw) {
   return raw.split(',').map((t) => t.trim()).filter(Boolean)
 }
 
-function parseOptionalStringFlag(flags, name) {
-  if (flags?.[name] === undefined) return undefined
-  if (typeof flags[name] !== 'string' || !flags[name].trim()) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `参数 --${name} 缺少有效取值。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  return flags[name].trim()
-}
-
 function parseOptionalLimit(flags) {
-  if (flags?.limit === undefined) return undefined
-  const num = Number(flags.limit)
-  if (!Number.isInteger(num) || num < 1) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: '参数 --limit 必须是大于 0 的整数。',
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  return num
-}
-
-function openSuijiReadOnly(dbPath) {
-  if (!existsSync(dbPath)) return null
-  let db
-  try {
-    db = new DatabaseSync(dbPath, { readOnly: true })
-    db.exec('PRAGMA busy_timeout = 5000;')
-    const hasTable = Boolean(
-      db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'suiji_entries'").get(),
-    )
-    if (!hasTable) {
-      db.close()
-      return null
-    }
-    return db
-  } catch (error) {
-    try { db?.close() } catch { /* ignore */ }
-    throw error
-  }
+  return parseIntRangeFlag(flags, 'limit', {
+    min: 1,
+    max: Number.MAX_SAFE_INTEGER,
+    defaultValue: undefined,
+    message: '参数 --limit 必须是大于 0 的整数。',
+  })
 }
 
 function readSuijiListReadOnly(dbPath, options) {
-  const db = openSuijiReadOnly(dbPath)
+  const db = openDbReadOnlyIfExists(dbPath, { requiredTables: ['suiji_entries'] })
   if (!db) return { initialized: false, items: [] }
   try {
     return { initialized: true, items: listSuijiEntries(db, options) }
@@ -136,7 +88,7 @@ function readSuijiListReadOnly(dbPath, options) {
 }
 
 function readSuijiByIdReadOnly(dbPath, id) {
-  const db = openSuijiReadOnly(dbPath)
+  const db = openDbReadOnlyIfExists(dbPath, { requiredTables: ['suiji_entries'] })
   if (!db) return null
   try {
     return getSuijiEntry(db, id)
@@ -168,7 +120,7 @@ export function createSuijiCommands() {
       run(ctx) {
         const { dataDir, dbPath } = resolveContextPaths(ctx)
         guardCommandMountFlag(ctx.flags, { dataDir, env: ctx.env })
-        const content = requireNonBlankFlag(ctx.flags, 'content')
+        const content = requireStringFlag(ctx.flags, 'content')
         const entryDate = parseOptionalStringFlag(ctx.flags, 'date')
         const tags = parseTagsFlag(ctx.flags.tags)
         const profileId = parseProfileFlag(ctx.flags)
@@ -265,7 +217,7 @@ export function createSuijiCommands() {
       run(ctx) {
         const { dataDir, dbPath } = resolveContextPaths(ctx)
         guardCommandMountFlag(ctx.flags, { dataDir, env: ctx.env })
-        const query = requireNonBlankFlag(ctx.flags, 'query')
+        const query = requireStringFlag(ctx.flags, 'query')
         const profileId = parseProfileFlag(ctx.flags)
         const fromDate = parseOptionalStringFlag(ctx.flags, 'from')
         const toDate = parseOptionalStringFlag(ctx.flags, 'to')
@@ -309,7 +261,7 @@ export function createSuijiCommands() {
       run(ctx) {
         const { dataDir, dbPath } = resolveContextPaths(ctx)
         guardCommandMountFlag(ctx.flags, { dataDir, env: ctx.env })
-        const id = requireNonBlankFlag(ctx.flags, 'id')
+        const id = requireIdFlag(ctx.flags)
         const confirmToken = readConfirmFlag(ctx.flags)
         const entry = readSuijiByIdReadOnly(dbPath, id)
 
