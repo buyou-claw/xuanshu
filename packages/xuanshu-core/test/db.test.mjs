@@ -46,6 +46,7 @@ describe('xuanshu-core · 嵌入式 SQLite 初始化与幂等迁移', () => {
       'schedules',
       'touch_ledger',
       'agent_confirm_tokens',
+      'suiji_entries',
     ]) {
       expect(tables).toContain(required)
     }
@@ -55,6 +56,13 @@ describe('xuanshu-core · 嵌入式 SQLite 初始化与幂等迁移', () => {
       .all()
       .map((row) => row.name)
     expect(indexes).toContain('idx_agent_confirm_tokens_expires_at')
+
+    const suijiIndexes = first.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'suiji_entries'")
+      .all()
+      .map((row) => row.name)
+    expect(suijiIndexes).toContain('idx_suiji_entries_profile_date')
+    expect(suijiIndexes).toContain('idx_suiji_entries_deleted_at')
 
     const migrationCount = first.db
       .prepare('SELECT COUNT(*) AS count FROM schema_migrations WHERE version = ?')
@@ -157,7 +165,7 @@ describe('xuanshu-core · 嵌入式 SQLite 初始化与幂等迁移', () => {
     }
   })
 
-  it('从既有 v3 数据库幂等升级到 v4（SCHEMA_VERSION=4）且不丢任何数据', () => {
+  it('从既有 v3 数据库幂等升级到 v5 且不丢任何数据', () => {
     const dbPath = join(makeTempDir(), 'xuanshu-v3.db')
     const raw = new DatabaseSync(dbPath)
     raw.exec(`
@@ -189,10 +197,10 @@ describe('xuanshu-core · 嵌入式 SQLite 初始化与幂等迁移', () => {
     `)
     raw.close()
 
-    expect(SCHEMA_VERSION).toBe(4)
+    expect(SCHEMA_VERSION).toBe(5)
     const migrated = openXuanshuDb({ dbPath })
     try {
-      expect(migrated.schemaVersion).toBe(4)
+      expect(migrated.schemaVersion).toBe(5)
       expect(migrated.db.prepare('SELECT title, synastry_json FROM sessions WHERE id = ?').get('s-v3')).toEqual({
         title: 'v3 会话',
         synastry_json: '{"pair":true}',
@@ -213,6 +221,73 @@ describe('xuanshu-core · 嵌入式 SQLite 初始化与幂等迁移', () => {
         'expires_at',
         'consumed_at',
         'created_at',
+      ])
+    } finally {
+      migrated.close()
+    }
+  })
+
+  it('从既有 v4 数据库幂等升级到 v5（SCHEMA_VERSION=5）并保留既有业务与凭证数据', () => {
+    const dbPath = join(makeTempDir(), 'xuanshu-v4.db')
+    const raw = new DatabaseSync(dbPath)
+    raw.exec(`
+      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
+      CREATE TABLE sessions (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'consult', title TEXT NOT NULL,
+        checked_pus_json TEXT NOT NULL DEFAULT '[]', mounted_items_json TEXT NOT NULL DEFAULT '[]',
+        unread INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0,
+        synastry_json TEXT,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+      CREATE TABLE messages (
+        id TEXT PRIMARY KEY, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL,
+        tool_calls_json TEXT, approval_json TEXT, status TEXT NOT NULL DEFAULT 'done', created_at TEXT NOT NULL
+      );
+      CREATE TABLE shiji_entries (
+        id TEXT PRIMARY KEY, project_id TEXT, project_name TEXT NOT NULL, summary TEXT NOT NULL,
+        first_seen_at TEXT NOT NULL, last_active_at TEXT NOT NULL, evidence_count INTEGER NOT NULL DEFAULT 0,
+        frozen_at TEXT, deleted_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+      CREATE TABLE agent_confirm_tokens (
+        token TEXT PRIMARY KEY, action TEXT NOT NULL, target_id TEXT NOT NULL,
+        payload_hash TEXT NOT NULL, preview_json TEXT NOT NULL, expires_at TEXT NOT NULL,
+        consumed_at TEXT, created_at TEXT NOT NULL
+      );
+      CREATE VIRTUAL TABLE messages_fts USING fts5(content, content='messages', content_rowid='rowid');
+      INSERT INTO schema_migrations VALUES (1, 'v2-initial-schema', '2026-12-01T00:00:00.000Z');
+      INSERT INTO schema_migrations VALUES (2, 'v2-kv-settings', '2026-12-02T00:00:00.000Z');
+      INSERT INTO schema_migrations VALUES (3, 'v2.1-synastry-snapshots', '2026-12-03T00:00:00.000Z');
+      INSERT INTO schema_migrations VALUES (4, 'v1.1-agent-confirm-tokens', '2026-12-20T00:00:00.000Z');
+      INSERT INTO sessions VALUES ('s-v4', 'consult', 'v4 会话', '[]', '[]', 0, 0, NULL, '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z');
+      INSERT INTO shiji_entries VALUES ('sj-v4', 'p4', '玄枢 CLI', '无头入口', '2026-12-18', '2026-12-20', 5, NULL, NULL, '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z');
+      INSERT INTO agent_confirm_tokens VALUES ('tok_keep', 'pu.delete', 'demo', 'abc', '{}', '2099-01-01T00:00:00.000Z', NULL, '2026-12-20T00:00:00.000Z');
+    `)
+    raw.close()
+
+    const migrated = openXuanshuDb({ dbPath })
+    try {
+      expect(migrated.schemaVersion).toBe(5)
+      expect(migrated.db.prepare('SELECT title FROM sessions WHERE id = ?').get('s-v4').title).toBe('v4 会话')
+      expect(migrated.db.prepare('SELECT project_name, summary FROM shiji_entries WHERE id = ?').get('sj-v4')).toEqual({
+        project_name: '玄枢 CLI',
+        summary: '无头入口',
+      })
+      expect(migrated.db.prepare('SELECT action, target_id FROM agent_confirm_tokens WHERE token = ?').get('tok_keep')).toEqual({
+        action: 'pu.delete',
+        target_id: 'demo',
+      })
+
+      const suijiCols = migrated.db.prepare('PRAGMA table_info(suiji_entries)').all().map((c) => c.name)
+      expect(suijiCols).toEqual([
+        'id',
+        'profile_id',
+        'entry_date',
+        'content',
+        'tags_json',
+        'source',
+        'deleted_at',
+        'created_at',
+        'updated_at',
       ])
     } finally {
       migrated.close()
