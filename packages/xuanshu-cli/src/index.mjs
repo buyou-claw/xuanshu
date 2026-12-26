@@ -8,8 +8,10 @@ import { createDigaoCommands } from './commands/digao.mjs'
 import { createDoctorCommand } from './commands/doctor.mjs'
 import { createHelpCommand } from './commands/help.mjs'
 import { createPuCommands } from './commands/pu.mjs'
+import { createScheduleCommands } from './commands/schedule.mjs'
 import { createShijiCommands } from './commands/shiji.mjs'
 import { createSuijiCommands } from './commands/suiji.mjs'
+import { createTouchCommands } from './commands/touch.mjs'
 import {
   createHorosaStartCommand,
   createHorosaStatusCommand,
@@ -48,6 +50,8 @@ export function createDefaultRegistry() {
   for (const cmd of createDigaoCommands()) registry.register(cmd)
   for (const cmd of createShijiCommands()) registry.register(cmd)
   for (const cmd of createSuijiCommands()) registry.register(cmd)
+  for (const cmd of createTouchCommands()) registry.register(cmd)
+  for (const cmd of createScheduleCommands()) registry.register(cmd)
   registry.register(createHelpCommand(registry))
   registry.register(createHorosaStatusCommand())
   registry.register(createHorosaStartCommand())
