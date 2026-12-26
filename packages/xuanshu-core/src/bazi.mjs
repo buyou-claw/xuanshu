@@ -254,7 +254,7 @@ export function switchActiveBaziProfile(dataDir, profileId) {
   return { ok: true, activeId: id, snapshot: synced, ...listBaziProfiles(dataDir) }
 }
 
-export function deleteBaziProfile(dataDir, profileId) {
+export function deleteBaziProfile(dataDir, profileId, { promoteFallback = true } = {}) {
   const id = String(profileId || '').trim()
   if (!PROFILE_ID_RE.test(id)) {
     throw new Error('无效的命盘档案标识')
@@ -272,13 +272,24 @@ export function deleteBaziProfile(dataDir, profileId) {
   let nextSnapshot = null
 
   if (index.activeId === id) {
-    if (remaining.length > 0) {
+    if (promoteFallback && remaining.length > 0) {
       nextActiveId = remaining[0].id
       const snap = loadProfileSnapshot(dataDir, nextActiveId)
       if (snap) {
         nextSnapshot = {
           ...snap,
           profile: { id: remaining[0].id, label: remaining[0].label || '本人', relation: remaining[0].relation || '本人' },
+        }
+        writeBaziSnapshot(dataDir, nextSnapshot)
+      }
+    } else if (id !== 'self' && remaining.some((p) => p.id === 'self')) {
+      nextActiveId = 'self'
+      const selfMeta = remaining.find((p) => p.id === 'self')
+      const snap = loadProfileSnapshot(dataDir, 'self')
+      if (snap) {
+        nextSnapshot = {
+          ...snap,
+          profile: { id: 'self', label: selfMeta?.label || '本人', relation: selfMeta?.relation || '本人' },
         }
         writeBaziSnapshot(dataDir, nextSnapshot)
       }
@@ -343,9 +354,12 @@ export function toUtcOffset(zone, dateStr = '2000-01-01', timeStr = '12:00') {
   return '+08:00'
 }
 
-export function buildHorosaBaziArgs({ date, time, zone, longitude, latitude, gender, timeAlg = 0 }) {
+export function buildHorosaBaziArgs({ date, time, zone, longitude, latitude, gender, timeAlg = 0, clarificationNotes }) {
   const hhmm = time.slice(0, 5)
   const fullTime = /^\d{2}:\d{2}:\d{2}$/.test(time) ? time : `${hhmm}:00`
+  const note = typeof clarificationNotes === 'string' && clarificationNotes.trim()
+    ? clarificationNotes.trim()
+    : DEFAULT_CLARIFICATION_NOTES
   return {
     date,
     time: fullTime,
@@ -355,7 +369,7 @@ export function buildHorosaBaziArgs({ date, time, zone, longitude, latitude, gen
     gender: gender === '女' ? '0' : '1',
     timeAlg: Number(timeAlg) === 1 ? 1 : 0,
     agent_confirmed_settings: true,
-    clarification_notes: DEFAULT_CLARIFICATION_NOTES,
+    clarification_notes: note,
   }
 }
 
@@ -791,7 +805,7 @@ function persistProfileAndMaybeActivate(dataDir, snapshot, input) {
   const nextProfiles = existingMeta
     ? index.profiles.map((p) => (p.id === targetId ? nextMeta : p))
     : [...index.profiles, nextMeta]
-  const shouldActivate = input?.setActive !== false || !index.activeId || index.activeId === targetId
+  const shouldActivate = input?.setActive !== false
   const nextActiveId = shouldActivate ? targetId : index.activeId
   writeProfilesIndex(dataDir, { activeId: nextActiveId, profiles: nextProfiles })
 
@@ -807,7 +821,7 @@ function persistProfileAndMaybeActivate(dataDir, snapshot, input) {
  *   - 底座就绪时严格按 horosa_cn_bazi_birth 真实契约出盘并解析 fourColumns.{year,month,day,time}.ganzi；
  *   - 命中澄清闸时绝不落盘；底座确实不可用时诚实只存出生信息（pillars: null）。
  */
-export async function castOrSaveBazi(dataDir, input, { horosaPort, autoStart = false } = {}) {
+export async function castOrSaveBazi(dataDir, input, { horosaPort, autoStart = false, beforePersist } = {}) {
   const date = String(input?.date || '').trim()
   const time = String(input?.time || '').trim()
   const gender = input?.gender === '女' ? '女' : '男'
@@ -836,7 +850,16 @@ export async function castOrSaveBazi(dataDir, input, { horosaPort, autoStart = f
 
   let failureNote = probe.detail
   if (probe.verdict === 'horosa-ready') {
-    const args = buildHorosaBaziArgs({ date, time, zone, longitude, latitude, gender, timeAlg })
+    const args = buildHorosaBaziArgs({
+      date,
+      time,
+      zone,
+      longitude,
+      latitude,
+      gender,
+      timeAlg,
+      clarificationNotes: input?.clarificationNotes,
+    })
     if (!args.lat || !args.lon) {
       throw new Error('缺少有效的经纬度坐标，无法按真太阳时出盘。')
     }
@@ -863,6 +886,7 @@ export async function castOrSaveBazi(dataDir, input, { horosaPort, autoStart = f
           },
           horosa: { ready: true, version: parsed.version },
         }
+        if (typeof beforePersist === 'function') beforePersist()
         const savedSnapshot = persistProfileAndMaybeActivate(dataDir, snapshot, input)
         return { ok: true, horosaUsed: true, snapshot: savedSnapshot, ...listBaziProfiles(dataDir) }
       }
@@ -884,6 +908,7 @@ export async function castOrSaveBazi(dataDir, input, { horosaPort, autoStart = f
     },
     horosa: { ready: false, note: failureNote },
   }
+  if (typeof beforePersist === 'function') beforePersist()
   const savedSnapshot = persistProfileAndMaybeActivate(dataDir, snapshot, input)
   return {
     ok: true,

@@ -61,10 +61,17 @@ describe('v2 安全边界与隔离不变量', () => {
     mkdirSync(join(dataDir, 'pus', 'demo'), { recursive: true })
     mkdirSync(join(dataDir, 'credentials'), { recursive: true })
     mkdirSync(join(dataDir, 'horosa'), { recursive: true })
+    mkdirSync(join(dataDir, 'runtime'), { recursive: true })
     writeFileSync(join(dataDir, 'pus', 'demo', 'body.md'), '# hello\n')
     writeFileSync(join(dataDir, 'credentials', 'providers.json'), '{"secret":"DO_NOT_COPY"}')
     writeFileSync(join(dataDir, 'credentials', 'horosa-mcp.token'), 'TOKEN_DO_NOT_COPY')
     writeFileSync(join(dataDir, 'horosa', 'serve.log'), 'log line')
+    writeFileSync(join(dataDir, 'runtime', 'horosa-lease.json'), '{"pid":123}')
+    writeFileSync(join(dataDir, 'runtime', 'horosa-keeper.log'), 'keeper log')
+    const liveHandle = openXuanshuDb({ dbPath: join(dataDir, 'xuanshu.db') })
+    cleanups.push(() => { try { liveHandle.close() } catch { /* ignore */ } })
+    const sess = createSession(liveHandle.db, { title: 'WAL实时快照测试' })
+    appendMessage(liveHandle.db, { sessionId: sess.id, role: 'user', content: 'wal_uncheckpointed_marker_42' })
     writeFileSync(outsideFile, 'EXTERNAL_LINK_TARGET')
     let symlinkCreated = false
     try {
@@ -82,6 +89,10 @@ describe('v2 安全边界与隔离不变量', () => {
     expect(existsSync(join(result.backupRoot, 'credentials', 'providers.json'))).toBe(false)
     expect(existsSync(join(result.backupRoot, 'credentials', 'horosa-mcp.token'))).toBe(false)
     expect(existsSync(join(result.backupRoot, 'horosa', 'serve.log'))).toBe(false)
+    expect(existsSync(join(result.backupRoot, 'runtime', 'horosa-lease.json'))).toBe(false)
+    expect(existsSync(join(result.backupRoot, 'runtime', 'horosa-keeper.log'))).toBe(false)
+    expect(existsSync(join(result.backupRoot, 'xuanshu.db-wal'))).toBe(false)
+    expect(existsSync(join(result.backupRoot, 'xuanshu.db-shm'))).toBe(false)
     if (symlinkCreated) {
       expect(existsSync(join(result.backupRoot, 'pus', 'demo', 'linked.txt'))).toBe(false)
     }
@@ -91,9 +102,17 @@ describe('v2 安全边界与隔离不变量', () => {
     expect(sums.length).toBe(result.copiedCount)
     for (const line of sums) {
       const [hash, rel] = line.split('  ')
-      expect(rel).not.toMatch(/credentials|horosa/)
+      expect(rel).not.toMatch(/credentials|horosa|runtime/)
       const actual = createHash('sha256').update(readFileSync(join(result.backupRoot, rel))).digest('hex')
       expect(actual).toBe(hash)
+    }
+
+    const restoredDb = openXuanshuDb({ dbPath: join(result.backupRoot, 'xuanshu.db') })
+    try {
+      const msg = restoredDb.db.prepare("SELECT content FROM messages WHERE content = 'wal_uncheckpointed_marker_42'").get()
+      expect(msg?.content).toBe('wal_uncheckpointed_marker_42')
+    } finally {
+      restoredDb.close()
     }
   })
 

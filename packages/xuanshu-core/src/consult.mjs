@@ -2,7 +2,7 @@
  * T06 · 问事会话存储、全文检索与显式上下文装配（绝不把依据伪装成用户消息）。
  */
 import { randomUUID } from 'node:crypto'
-import { readBaziSnapshot } from './bazi.mjs'
+import { readBaziProfile, readBaziSnapshot } from './bazi.mjs'
 import { formatToolEvidenceForHistory } from './horosa-tools.mjs'
 import { formatHecanEvidenceForHistory, unwrapTurnToolsEnvelope } from './hecan.mjs'
 import { readDigao } from './shiji-digao.mjs'
@@ -175,7 +175,7 @@ export function getSessionDetail(db, sessionId) {
       bestOf = {
         id: bo.id,
         status: bo.status,
-        judgeMode: bo.judge_mode === 'structured' ? '结构化判定' : '降级回落',
+        judgeMode: bo.judge_mode === 'structured' ? '结构化判定' : bo.judge_mode === 'skipped' ? '已跳过' : '降级回落',
         judgeSummary: bo.judge_reason || '',
         recommendedId: safeJsonParse(bo.lanes_json, {}).recommendedId,
         adoptedId: bo.adopted_candidate_id || undefined,
@@ -314,14 +314,33 @@ export function buildLlmHistory(session, limit = 10) {
   return sliced
 }
 
+export const DEFAULT_SUIJI_BUDGET = 2400
+
 /**
  * 请求期显式装配系统上下文（绝不混入用户历史消息）。
- * 物理守卫：永不读取藏库与凭据目录。
+ * 物理守卫：永不读取藏库与凭据目录；传入 profileId 时只读加载对应档案且不改写 activeId / snapshot.json；
+ * 传入 suijiEntries 时严格校验 profileId 一致并受 suijiBudgetChars 预算约束。
  */
-export function buildTurnContext({ db, dataDir, puStore, recipeStore, cangStore, checkedPus = [], mountedIds = [], includeMounts = true, synastry = null }) {
+export function buildTurnContext({
+  db,
+  dataDir,
+  puStore,
+  recipeStore,
+  cangStore,
+  checkedPus = [],
+  mountedIds = [],
+  includeMounts = true,
+  synastry = null,
+  profileId,
+  suijiEntries = [],
+  suijiBudgetChars = DEFAULT_SUIJI_BUDGET,
+}) {
   const parts = ['你是「玄枢」，只属于用户本人的个人 AI 中枢。回答直给结论、条理清晰、善用对比表与可执行建议，避免空泛套话。']
   const normalizedSynastry = synastry ? normalizeSynastrySnapshot(synastry) : null
-  const baziRead = readBaziSnapshot(dataDir)
+  const effectiveProfileId = typeof profileId === 'string' && profileId.trim() ? profileId.trim() : null
+  const baziRead = effectiveProfileId
+    ? readBaziProfile(dataDir, effectiveProfileId)
+    : readBaziSnapshot(dataDir)
   const baseplateIncluded = baziRead.state === 'ready'
   if (baseplateIncluded) {
     const s = baziRead.snapshot
@@ -388,6 +407,74 @@ export function buildTurnContext({ db, dataDir, puStore, recipeStore, cangStore,
     }
   }
 
+  const parsedSuijiBudget =
+    suijiBudgetChars !== null &&
+    suijiBudgetChars !== undefined &&
+    suijiBudgetChars !== '' &&
+    Number.isFinite(Number(suijiBudgetChars)) &&
+    Number(suijiBudgetChars) >= 0
+      ? Number(suijiBudgetChars)
+      : DEFAULT_SUIJI_BUDGET
+
+  const suijiMeta = {
+    included: false,
+    profileId: effectiveProfileId || 'self',
+    count: 0,
+    totalCount: 0,
+    keptChars: 0,
+    totalChars: 0,
+    truncated: false,
+    budgetChars: parsedSuijiBudget,
+    entries: [],
+  }
+  if (Array.isArray(suijiEntries) && suijiEntries.length > 0) {
+    const scopeId = effectiveProfileId || 'self'
+    const scoped = suijiEntries.filter((e) => e && !e.deleted && e.profileId === scopeId)
+    suijiMeta.totalCount = scoped.length
+    let remaining = suijiMeta.budgetChars
+    const lines = []
+    for (const entry of scoped) {
+      const tagsText = Array.isArray(entry.tags) && entry.tags.length > 0 ? ` [${entry.tags.join('、')}]` : ''
+      const line = `- ${entry.entryDate}${tagsText}：${String(entry.content || '').trim()}`
+      suijiMeta.totalChars += line.length
+      if (remaining <= 0) {
+        suijiMeta.truncated = true
+        continue
+      }
+      if (line.length <= remaining) {
+        lines.push(line)
+        remaining -= line.length
+        suijiMeta.keptChars += line.length
+        suijiMeta.count += 1
+        suijiMeta.entries.push({
+          id: entry.id,
+          entryDate: entry.entryDate,
+          tags: Array.isArray(entry.tags) ? entry.tags : [],
+          content: String(entry.content || '').trim(),
+        })
+      } else {
+        const sliced = line.slice(0, remaining)
+        lines.push(sliced)
+        suijiMeta.keptChars += sliced.length
+        suijiMeta.count += 1
+        suijiMeta.truncated = true
+        remaining = 0
+        suijiMeta.entries.push({
+          id: entry.id,
+          entryDate: entry.entryDate,
+          tags: Array.isArray(entry.tags) ? entry.tags : [],
+          content: sliced,
+          truncated: true,
+        })
+      }
+    }
+    if (lines.length > 0) {
+      suijiMeta.included = true
+      const suffix = suijiMeta.truncated ? '\n（已按近期随记预算截断）' : ''
+      parts.push(`## 近期随记（${scopeId}）\n${lines.join('\n')}${suffix}`)
+    }
+  }
+
   return {
     systemPrompt: parts.join('\n\n'),
     snapshot: {
@@ -398,6 +485,7 @@ export function buildTurnContext({ db, dataDir, puStore, recipeStore, cangStore,
       budgetChars: DEFAULT_MOUNT_BUDGET,
       synastry: normalizedSynastry || undefined,
     },
+    suiji: suijiMeta,
   }
 }
 

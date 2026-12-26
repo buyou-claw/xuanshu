@@ -8,7 +8,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 5
 
 const MIGRATIONS = [
   {
@@ -204,6 +204,48 @@ const MIGRATIONS = [
       ALTER TABLE context_snapshots ADD COLUMN synastry_json TEXT;
     `,
   },
+  {
+    version: 4,
+    name: 'v1.1-agent-confirm-tokens',
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_confirm_tokens (
+        token TEXT PRIMARY KEY,
+        action TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        payload_hash TEXT NOT NULL,
+        preview_json TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        consumed_at TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_agent_confirm_tokens_expires_at
+        ON agent_confirm_tokens(expires_at);
+    `,
+  },
+  {
+    version: 5,
+    name: 'v1.1-suiji-entries',
+    sql: `
+      CREATE TABLE IF NOT EXISTS suiji_entries (
+        id TEXT PRIMARY KEY,
+        profile_id TEXT NOT NULL DEFAULT 'self',
+        entry_date TEXT NOT NULL,
+        content TEXT NOT NULL,
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        source TEXT NOT NULL DEFAULT 'agent',
+        deleted_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_suiji_entries_profile_date
+        ON suiji_entries(profile_id, entry_date);
+
+      CREATE INDEX IF NOT EXISTS idx_suiji_entries_deleted_at
+        ON suiji_entries(deleted_at);
+    `,
+  },
 ]
 
 /**
@@ -216,6 +258,7 @@ export function openXuanshuDb({ dbPath = ':memory:' } = {}) {
   }
 
   const db = new DatabaseSync(dbPath)
+  db.exec('PRAGMA busy_timeout = 5000;')
   db.exec('PRAGMA foreign_keys = ON;')
   db.exec('PRAGMA recursive_triggers = ON;')
   if (dbPath !== ':memory:') {

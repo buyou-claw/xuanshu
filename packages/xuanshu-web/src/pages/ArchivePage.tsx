@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ArrowUpRight,
   Code2,
@@ -18,7 +18,7 @@ import { useAppStore } from '../store/app-store'
 import { formatLocalTime } from '../lib/format'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
-import type { ArchiveTab } from '../types/domain'
+import type { ArchiveTab, SuijiEntry } from '../types/domain'
 import { MingpanBoard } from '../components/MingpanBoard'
 import { SynastryPanel } from '../components/SynastryPanel'
 import {
@@ -74,6 +74,47 @@ export function ArchivePage() {
   const [puLevelFilter, setPuLevelFilter] = useState<'all' | 'base' | 'optional'>('all')
   const [shijiView, setShijiView] = useState<'active' | 'deleted'>('active')
   const [confirmShijiDeleteId, setConfirmShijiDeleteId] = useState<string | null>(null)
+  const [suijiEntries, setSuijiEntries] = useState<SuijiEntry[]>([])
+  const [suijiLoading, setSuijiLoading] = useState(true)
+  const [suijiError, setSuijiError] = useState<string | null>(null)
+  const [suijiFrom, setSuijiFrom] = useState('')
+  const [suijiTo, setSuijiTo] = useState('')
+  const [suijiQuery, setSuijiQuery] = useState('')
+  const [suijiDebouncedQuery, setSuijiDebouncedQuery] = useState('')
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSuijiDebouncedQuery(suijiQuery.trim()), 200)
+    return () => window.clearTimeout(timer)
+  }, [suijiQuery])
+
+  const loadSuiji = useCallback(async (signal?: AbortSignal) => {
+    setSuijiLoading(true)
+    setSuijiError(null)
+    try {
+      const res = await api.fetchSuiji({
+        profileId: 'self',
+        from: suijiFrom || undefined,
+        to: suijiTo || undefined,
+        q: suijiDebouncedQuery || undefined,
+        limit: 50,
+      })
+      if (signal?.aborted) return
+      setSuijiEntries(res.entries)
+    } catch (err) {
+      if (signal?.aborted) return
+      setSuijiError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (!signal?.aborted) setSuijiLoading(false)
+    }
+  }, [suijiFrom, suijiTo, suijiDebouncedQuery])
+
+  useEffect(() => {
+    const ctrl = new AbortController()
+    void loadSuiji(ctrl.signal)
+    return () => ctrl.abort()
+  }, [loadSuiji])
+
+  const hasSuijiFilters = Boolean(suijiFrom || suijiTo || suijiQuery.trim())
   const openEditBirthWizard = () =>
     setOverlays((p) => ({ ...p, baziWizardOpen: true, baziWizardPrefill: true, baziWizardIsNew: false }))
   const openAddBirthWizard = () =>
@@ -600,6 +641,113 @@ export function ArchivePage() {
             )}
           </div>
         )}
+
+        {/* ─────────── 随记（独立只读区，不混入 底稿 / 谱 / 事记） ─────────── */}
+        <section
+          aria-label="随记（只读 · 与事记/谱/底稿独立）"
+          className="pt-4 border-t border-[var(--xs-border)] space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <h2 className="text-[14.5px] font-semibold text-[var(--xs-text-primary)]">
+                随记（只读 · 与事记/谱/底稿独立）
+              </h2>
+              <Badge tone="readonly">
+                <Lock className="h-3 w-3" />
+                仅主视角：自己
+              </Badge>
+            </div>
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={suijiLoading}
+              onClick={() => void loadSuiji()}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${suijiLoading ? 'animate-spin' : ''}`} />
+              刷新随记
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[180px] max-w-[260px]">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[var(--xs-text-muted)]" />
+              <Input
+                type="search"
+                aria-label="搜索随记关键词"
+                value={suijiQuery}
+                onChange={(e) => setSuijiQuery(e.target.value)}
+                placeholder="搜索随记关键词…"
+                className="pl-8 text-[13px]"
+              />
+            </div>
+            <Input
+              type="date"
+              aria-label="随记起始日期"
+              value={suijiFrom}
+              onChange={(e) => setSuijiFrom(e.target.value)}
+              className="w-[148px] text-[12.5px] tabular-nums"
+            />
+            <span className="text-[12px] text-[var(--xs-text-tertiary)]">至</span>
+            <Input
+              type="date"
+              aria-label="随记结束日期"
+              value={suijiTo}
+              onChange={(e) => setSuijiTo(e.target.value)}
+              className="w-[148px] text-[12.5px] tabular-nums"
+            />
+            {hasSuijiFilters && (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => {
+                  setSuijiFrom('')
+                  setSuijiTo('')
+                  setSuijiQuery('')
+                  setSuijiDebouncedQuery('')
+                }}
+              >
+                清空筛选
+              </Button>
+            )}
+          </div>
+
+          {suijiError ? (
+            <Banner tone="warning" title="未能读取随记">
+              {suijiError}
+            </Banner>
+          ) : suijiLoading && suijiEntries.length === 0 ? (
+            <Skeleton className="h-16 w-full" />
+          ) : suijiEntries.length === 0 ? (
+            <Card className="px-4 py-3.5 bg-[var(--xs-bg-readonly)] border-[var(--xs-border-subtle)]">
+              <p className="text-[13px] text-[var(--xs-text-tertiary)]">
+                {hasSuijiFilters
+                  ? '没有符合当前日期或关键词筛选条件的随记。'
+                  : '暂无随记。通过无头 CLI 追加的日常记录会同步显示在这里，且不会混入底稿、谱或事记。'}
+              </p>
+            </Card>
+          ) : (
+            <div className="space-y-2">
+              {suijiEntries.map((item) => (
+                <Card
+                  key={item.id}
+                  className="px-4 py-3 bg-[var(--xs-bg-surface)] border-[var(--xs-border-subtle)] space-y-1.5"
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--xs-text-tertiary)] tabular-nums">
+                    <span>{item.entryDate}</span>
+                    {item.tags.map((tag) => (
+                      <Badge key={tag} tone="neutral">
+                        {tag}
+                      </Badge>
+                    ))}
+                  </div>
+                  <p className="text-[13.5px] leading-relaxed text-[var(--xs-text-primary)] whitespace-pre-wrap break-words">
+                    {item.content}
+                  </p>
+                </Card>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
 
       <ConfirmDialog

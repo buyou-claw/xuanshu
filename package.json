@@ -20,10 +20,12 @@
     "test:v2": "vitest run --config vitest.v2.config.mjs",
     "test:watch": "vitest --config vitest.v2.config.mjs",
     "setup:v2": "node scripts/setup-v2.mjs",
+    "cli": "node packages/xuanshu-cli/src/cli.mjs",
     "package:win": "node scripts/package-win.mjs",
     "verify:package:win": "node scripts/verify-package-win.mjs",
     "cleanup:worktrees": "node scripts/cleanup-worktrees.mjs",
     "verify:all": "pnpm typecheck:v2 && pnpm test:v2 && pnpm build:v2",
+    "verify:agent-cli": "node scripts/verify-agent-cli.mjs",
     "verify:journeys": "node .agents/skills/verify-xuanshu-v2/scripts/run-v2-journeys.mjs"
   },
   "devDependencies": {
