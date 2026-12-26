@@ -222,6 +222,42 @@ describe('xuanshu-cli · touch 与 schedule 命令集', () => {
     const rows = verifyHandle.db.prepare("SELECT COUNT(*) AS c FROM touch_ledger WHERE kind = 'rikke' AND target_date = '2026-12-26'").get().c
     verifyHandle.close()
     expect(rows).toBe(1)
+
+    // 6. 同日已有 aiStatus='off' 记录时，携带 --with-ai（不传 --force）不得静默复用旧 off 行，应触发 AI 补全
+    const okAi = await startHttpServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({
+        choices: [{ message: { content: '今日宜稳步收口，重要承诺落文字。' }, finish_reason: 'stop' }],
+      }))
+    })
+    const okHandle = openXuanshuDb({ dbPath })
+    saveProvider(okHandle.db, dataDir, {
+      name: 'Ok Stub AI',
+      protocol: 'OpenAI 兼容',
+      baseUrl: `http://127.0.0.1:${okAi.port}/v1`,
+      model: 'stub-model',
+      apiKey: 'sk-ok-touch-key',
+      isDefault: true,
+    })
+    okHandle.close()
+
+    const offDate = '2026-12-27'
+    const skeletonOnly = await runCli(
+      ['touch', 'rikke', '--date', offDate, '--home', home, '--port', String(port), '--ephemeral'],
+      { env: stubEnv },
+    )
+    expect(skeletonOnly.exitCode).toBe(0)
+    expect(skeletonOnly.json.data.aiStatus).toBe('off')
+
+    const enriched = await runCli(
+      ['touch', 'rikke', '--date', offDate, '--with-ai', '--home', home, '--port', String(port), '--ephemeral'],
+      { env: stubEnv },
+    )
+    expect(enriched.exitCode).toBe(0)
+    expectSingleEnvelope(enriched)
+    expect(enriched.json.data.reused).toBe(false)
+    expect(enriched.json.data.aiStatus).toBe('ok')
+    expect(enriched.json.data.aiNote).toContain('今日宜稳步收口')
   })
 
   it('touch wansheng 仅聚合当日问事/self 随记/活跃事记与待审沉淀，绝不唤醒 horosa 且幂等', async () => {

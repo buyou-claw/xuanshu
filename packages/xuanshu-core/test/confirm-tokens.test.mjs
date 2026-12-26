@@ -13,6 +13,7 @@ import {
   computePayloadHash,
   consumeConfirmToken,
   issueConfirmToken,
+  peekConfirmToken,
 } from '../src/index.mjs'
 
 const tempDirs = []
@@ -60,6 +61,84 @@ describe('xuanshu-core · 两段式确认凭证与敏感路径守卫', () => {
     expect(h1).toMatch(/^[0-9a-f]{64}$/)
     expect(h1).toBe(h2)
     expect(h1).not.toBe(h3)
+  })
+
+  it('computePayloadHash 区分 Set / Map / RegExp 与空对象且 Set/Map 与插入顺序无关', () => {
+    const emptyObj = computePayloadHash({})
+    const emptySet = computePayloadHash(new Set())
+    const setAB = computePayloadHash(new Set(['a', 'b']))
+    const setBA = computePayloadHash(new Set(['b', 'a']))
+    const setAC = computePayloadHash(new Set(['a', 'c']))
+    const emptyMap = computePayloadHash(new Map())
+    const map1 = computePayloadHash(new Map([['x', 1], ['y', 2]]))
+    const map2 = computePayloadHash(new Map([['y', 2], ['x', 1]]))
+    const map3 = computePayloadHash(new Map([['x', 1], ['y', 3]]))
+    const reI = computePayloadHash(/abc/i)
+    const reG = computePayloadHash(/abc/g)
+
+    expect(emptySet).not.toBe(emptyObj)
+    expect(emptyMap).not.toBe(emptyObj)
+    expect(emptyMap).not.toBe(emptySet)
+    expect(setAB).toBe(setBA)
+    expect(setAB).not.toBe(setAC)
+    expect(map1).toBe(map2)
+    expect(map1).not.toBe(map3)
+    expect(reI).not.toBe(emptyObj)
+    expect(reI).not.toBe(reG)
+  })
+
+  it('peekConfirmToken 只读校验不消耗凭证，随后 consumeConfirmToken 仍可消费一次', () => {
+    const dbHandle = openXuanshuDb({ dbPath: ':memory:' })
+    try {
+      const now = new Date('2026-12-26T04:00:00.000Z')
+      const payload = { profileId: 'self', date: '1994-05-18' }
+      const issued = issueConfirmToken(dbHandle.db, {
+        action: 'bazi.update',
+        targetId: 'self',
+        payload,
+        ttlMs: 60_000,
+        now,
+      })
+      const peeked = peekConfirmToken(dbHandle.db, {
+        token: issued.token,
+        action: 'bazi.update',
+        targetId: 'self',
+        payload,
+        now,
+      })
+      expect(peeked.ok).toBe(true)
+      // 尚未被消费，可再次 peek 并随后原子消费
+      const consumed = consumeConfirmToken(dbHandle.db, {
+        token: issued.token,
+        action: 'bazi.update',
+        targetId: 'self',
+        payload,
+        now,
+      })
+      expect(consumed.ok).toBe(true)
+      expectConfirmError(
+        () => peekConfirmToken(dbHandle.db, {
+          token: issued.token,
+          action: 'bazi.update',
+          targetId: 'self',
+          payload,
+          now,
+        }),
+        'CONFIRM_REPLAYED',
+      )
+      expectConfirmError(
+        () => peekConfirmToken(dbHandle.db, {
+          token: 'tok_missing',
+          action: 'bazi.update',
+          targetId: 'self',
+          payload,
+          now,
+        }),
+        'CONFIRM_INVALID',
+      )
+    } finally {
+      dbHandle.close()
+    }
   })
 
   it('issueConfirmToken 与 consumeConfirmToken 支持一次性原子消费并拒绝重放/过期/篡改/伪造/缺失', () => {

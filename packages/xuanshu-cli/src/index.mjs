@@ -1,8 +1,9 @@
 /**
  * `@xuanshu/cli` 库入口：供 `src/cli.mjs` 与测试/后续波次直接复用。
  */
-import { HomeIsolationError, resolveXuanshuHome } from '@xuanshu/core'
+import { HomeIsolationError, resolveDataDir, resolveXuanshuHome } from '@xuanshu/core'
 import { parseArgs } from './args.mjs'
+import { guardCommandMountFlag } from './commands/guards.mjs'
 import { createBaziCommands } from './commands/bazi.mjs'
 import { createConsultCommands } from './commands/consult.mjs'
 import { createDigaoCommands } from './commands/digao.mjs'
@@ -73,18 +74,18 @@ export function createDefaultRegistry() {
 export async function runCli(argv = [], { env = process.env, registry = createDefaultRegistry() } = {}) {
   let commandName = 'unknown'
   try {
-    const parsed = parseArgs(argv)
+    const preParsed = parseArgs(argv)
     const resolvedHome = resolveXuanshuHome({
-      explicitHome: parsed.globals.home,
+      explicitHome: preParsed.globals.home,
       env,
     })
 
-    if (parsed.positionals.length === 0) {
+    if (preParsed.positionals.length === 0) {
       const helpCmd = registry.resolve(['help'])
       const envelope = await helpCmd.command.run({
         args: [],
-        flags: parsed.flags,
-        globals: parsed.globals,
+        flags: preParsed.flags,
+        globals: preParsed.globals,
         home: resolvedHome,
         env,
         registry,
@@ -92,24 +93,24 @@ export async function runCli(argv = [], { env = process.env, registry = createDe
       return { exitCode: EXIT_CODES.OK, envelope }
     }
 
-    const matched = registry.resolve(parsed.positionals)
+    const matched = registry.resolve(preParsed.positionals)
     if (!matched) {
-      commandName = parsed.positionals.join('.')
+      commandName = preParsed.positionals.join('.')
       throw new CliError({
         code: 'UNKNOWN_COMMAND',
-        message: `未知命令：${parsed.positionals.join(' ')}。请运行 xuanshu help 查看可用命令。`,
+        message: `未知命令：${preParsed.positionals.join(' ')}。请运行 xuanshu help 查看可用命令。`,
         exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
         recoveryHint: '运行 xuanshu help 获取已注册命令清单。',
       })
     }
 
     commandName = matched.command.name
-    if (parsed.globals.help && commandName !== 'help') {
+    if (preParsed.globals.help && commandName !== 'help') {
       const helpCmd = registry.resolve(['help'])
       const envelope = await helpCmd.command.run({
         args: [commandName],
-        flags: parsed.flags,
-        globals: parsed.globals,
+        flags: preParsed.flags,
+        globals: preParsed.globals,
         home: resolvedHome,
         env,
         registry,
@@ -117,8 +118,34 @@ export async function runCli(argv = [], { env = process.env, registry = createDe
       return { exitCode: EXIT_CODES.OK, envelope }
     }
 
-    const envelope = await matched.command.run({
-      args: matched.rest,
+    const booleanFlags = []
+    const valueFlags = []
+    for (const flagDef of matched.command.flags || []) {
+      const names = [flagDef.name, ...(Array.isArray(flagDef.aliases) ? flagDef.aliases : [])]
+      if (flagDef.type === 'boolean') booleanFlags.push(...names)
+      else valueFlags.push(...names)
+    }
+
+    // ADR-0003：任何命令携带藏库/敏感 --mount 参数时，优先返回 POLICY_BLOCKED 而非 UNKNOWN FLAG
+    if (preParsed.flags.mount !== undefined && !valueFlags.includes('mount')) {
+      const dataDir = resolveDataDir({ home: resolvedHome.home, env })
+      guardCommandMountFlag(preParsed.flags, { dataDir, env })
+    }
+
+    const parsed = parseArgs(argv, { booleanFlags, valueFlags, strict: true })
+    const resolvedCall = registry.resolve(parsed.positionals) || matched
+
+    if (resolvedCall.command.name !== 'help' && resolvedCall.rest.length > 0) {
+      throw new CliError({
+        code: 'INVALID_ARGS',
+        message: `命令 ${resolvedCall.command.name} 不接受多余位置参数：${resolvedCall.rest.join(' ')}`,
+        exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
+        recoveryHint: `请运行 xuanshu help ${resolvedCall.command.name} 查看可用参数。`,
+      })
+    }
+
+    const envelope = await resolvedCall.command.run({
+      args: resolvedCall.rest,
       flags: parsed.flags,
       globals: parsed.globals,
       home: resolvedHome,

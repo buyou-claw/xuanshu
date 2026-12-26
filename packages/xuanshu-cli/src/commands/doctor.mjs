@@ -8,6 +8,7 @@ import {
   APP_ID,
   APP_NAME,
   APP_VERSION,
+  HOROSA_PORT,
   SCHEMA_VERSION,
   checkHorosaEndpoint,
   discoverLocalHorosaInstall,
@@ -15,6 +16,7 @@ import {
   resolveXuanshuHome,
 } from '@xuanshu/core'
 import { createOkEnvelope } from '../envelope.mjs'
+import { parseHorosaPort } from './horosa.mjs'
 
 function readBusyTimeoutMs(db) {
   const row = db.prepare('PRAGMA busy_timeout').get()
@@ -98,15 +100,16 @@ export function createDoctorCommand() {
       const dataDir = resolveDataDir({ home: resolved.home, env: ctx.env })
       const dbPath = join(dataDir, 'xuanshu.db')
       const db = inspectDatabaseReadOnly(dbPath)
+      const port = parseHorosaPort(ctx.globals.port ?? HOROSA_PORT)
       const installed = discoverLocalHorosaInstall()
-      const endpoint = await checkHorosaEndpoint({ dataDir })
+      const endpoint = await checkHorosaEndpoint({ dataDir, port })
 
       const facts = [
         `隔离 home：${resolved.home}（来源：${resolved.source}，realDsh=false）。`,
         db.exists
           ? `SQLite：已存在（schema=v${db.schemaVersion ?? '?'}，期望 v${SCHEMA_VERSION}，FTS5=${db.ftsEnabled ? 'on' : 'off'}，busy_timeout=${db.busyTimeoutMs ?? '?'}ms）。`
           : `SQLite：尚未初始化（${dbPath} 不存在，doctor 保持只读不创建）。`,
-        `horosa-skill：${endpoint.verdict}（本地运行时${installed.ok ? `已就绪 v${installed.version}` : '未就绪'}，本次未拉起底座）。`,
+        `horosa-skill：${endpoint.verdict}（端口 ${port}，本地运行时${installed.ok ? `已就绪 v${installed.version}` : '未就绪'}，本次未拉起底座）。`,
       ]
 
       return createOkEnvelope({
@@ -125,14 +128,14 @@ export function createDoctorCommand() {
           db,
           horosa: {
             installed,
-            endpoint,
+            endpoint: { ...endpoint, port },
           },
         },
         facts,
         evidence: [
           { source: 'home-isolation', value: { source: resolved.source, realDsh: false } },
           { source: 'sqlite-readonly', value: { exists: db.exists, schemaVersion: db.schemaVersion, ftsEnabled: db.ftsEnabled } },
-          { source: 'horosa-probe', value: { verdict: endpoint.verdict, ready: installed.ok } },
+          { source: 'horosa-probe', value: { port, verdict: endpoint.verdict, ready: installed.ok } },
         ],
       })
     },

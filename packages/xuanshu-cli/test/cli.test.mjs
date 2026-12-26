@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openXuanshuDb, SCHEMA_VERSION } from '@xuanshu/core/db'
-import { createCommandRegistry } from '../src/index.mjs'
+import { createCommandRegistry, parseArgs } from '../src/index.mjs'
 import { runCli } from './helpers/run-cli.mjs'
 
 const tempDirs = []
@@ -258,5 +258,101 @@ describe('xuanshu-cli · 子进程入口契约', () => {
     expectValidSingleJsonEnvelope(res)
     expect(res.stdout).not.toContain('NOISE_ON_LOG')
     expect(res.stderr).toContain('NOISE_ON_LOG')
+  })
+
+  it('parseArgs 支持负数参数值且布尔标志不吞位置参数，严格模式拒绝未知标志', async () => {
+    const negParsed = parseArgs(['bazi', 'cast', '--lat', '-33.86', '--lon', '-118.24'], {
+      valueFlags: ['lat', 'lon'],
+      booleanFlags: [],
+      strict: true,
+    })
+    expect(negParsed.positionals).toEqual(['bazi', 'cast'])
+    expect(negParsed.flags.lat).toBe('-33.86')
+    expect(negParsed.flags.lon).toBe('-118.24')
+
+    const negLoose = parseArgs(['--lat', '-33.86', '--lon', '-118.24'])
+    expect(negLoose.positionals).toEqual([])
+    expect(negLoose.flags.lat).toBe('-33.86')
+    expect(negLoose.flags.lon).toBe('-118.24')
+
+    const boolParsed = parseArgs(['--force', 'target-pos'], {
+      booleanFlags: ['force'],
+      valueFlags: [],
+      strict: true,
+    })
+    expect(boolParsed.flags.force).toBe(true)
+    expect(boolParsed.positionals).toEqual(['target-pos'])
+
+    const tempHome = makeTempDir('xuanshu-cli-unknown-flag-')
+    const badFlag = await runCli(['doctor', '--profle', 'self', '--home', tempHome])
+    expect(badFlag.exitCode).toBe(2)
+    expectValidSingleJsonEnvelope(badFlag)
+    expect(badFlag.json.ok).toBe(false)
+    expect(badFlag.json.error.code).toBe('INVALID_ARGS')
+
+    const safeNonMount = await runCli(['doctor', '--mount', 'mnt-proj-safe', '--home', tempHome])
+    expect(safeNonMount.exitCode).toBe(2)
+    expect(safeNonMount.json.error.code).toBe('INVALID_ARGS')
+
+    const cangMount = await runCli(['doctor', '--mount', 'cang-123', '--home', tempHome])
+    expect(cangMount.exitCode).toBe(2)
+    expect(cangMount.json.error.code).toBe('POLICY_BLOCKED')
+  })
+
+  it('help 支持单命令聚焦输出与 --help 跳转，未知命令返回退出码 2 UNKNOWN_COMMAND', async () => {
+    const focused = await runCli(['help', 'bazi', 'cast'])
+    expect(focused.exitCode).toBe(0)
+    expectValidSingleJsonEnvelope(focused)
+    expect(focused.json.data.commands).toBeUndefined()
+    expect(focused.json.data.command).toMatchObject({
+      name: 'bazi.cast',
+      tier: 1,
+      requiresHorosa: true,
+    })
+    expect(Array.isArray(focused.json.data.command.flags)).toBe(true)
+    expect(focused.json.data.command.flags.some((f) => f.name === 'lat')).toBe(true)
+
+    const dashHelp = await runCli(['bazi', 'cast', '--help'])
+    expect(dashHelp.exitCode).toBe(0)
+    expectValidSingleJsonEnvelope(dashHelp)
+    expect(dashHelp.json.data.command?.name).toBe('bazi.cast')
+
+    const unknownHelp = await runCli(['help', 'no-such-cmd'])
+    expect(unknownHelp.exitCode).toBe(2)
+    expectValidSingleJsonEnvelope(unknownHelp)
+    expect(unknownHelp.json.ok).toBe(false)
+    expect(unknownHelp.json.error.code).toBe('UNKNOWN_COMMAND')
+  })
+
+  it('doctor 将 --port 透传给 checkHorosaEndpoint 并在 facts/evidence 中报告真实端口', async () => {
+    const { createServer } = await import('node:http')
+    const stub = createServer((req, res) => {
+      if (req.method === 'GET') {
+        res.writeHead(405, { allow: 'POST' })
+        res.end()
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'doc-sess' })
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { serverInfo: { version: '0.57.0' } } }))
+    })
+    await new Promise((resolve) => stub.listen(0, '127.0.0.1', resolve))
+    const { port } = stub.address()
+    try {
+      const tempHome = makeTempDir('xuanshu-cli-doctor-port-')
+      const res = await runCli(['doctor', '--home', tempHome, '--port', String(port)], {
+        env: {
+          HOROSA_RUNTIME_ROOT: join(tempHome, 'no-horosa-runtime'),
+          XUANSHU_CACHE_DIR: join(tempHome, 'no-horosa-cache'),
+        },
+      })
+      expect(res.exitCode).toBe(0)
+      expectValidSingleJsonEnvelope(res)
+      expect(res.json.data.horosa.endpoint.port).toBe(port)
+      expect(res.json.data.horosa.endpoint.verdict).toBe('horosa-ready')
+      expect(res.json.facts.join('\n')).toContain(String(port))
+      expect(res.json.evidence.find((e) => e.source === 'horosa-probe')?.value.port).toBe(port)
+    } finally {
+      await new Promise((resolve) => stub.close(resolve))
+    }
   })
 })

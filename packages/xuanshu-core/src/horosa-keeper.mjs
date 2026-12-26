@@ -10,12 +10,15 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { writeFileAtomic } from './atomic.mjs'
 import { DEFAULT_HOST, HOROSA_PORT } from './constants.mjs'
 import { HOROSA_MCP_PATH, checkHorosaEndpoint } from './horosa.mjs'
-
-const LEASE_SCHEMA = 'xuanshu/horosa-lease@1'
-const LEASE_OWNER = 'xuanshu-cli'
+import {
+  HOROSA_LEASE_OWNER,
+  HOROSA_LEASE_SCHEMA,
+  removeLeaseIfMine,
+  sanitizeHorosaChildEnv,
+  writeLeaseIfMine,
+} from './horosa-lease.mjs'
 
 function readEnvJsonArray(raw) {
   if (!raw || !String(raw).trim()) return null
@@ -60,22 +63,6 @@ function readJsonSafe(filePath) {
   } catch {
     return { state: 'invalid', value: null }
   }
-}
-
-function writeLeaseIfMine(leasePath, leaseId, payload) {
-  const current = readJsonSafe(leasePath)
-  if (current.state === 'ok' && current.value.leaseId && current.value.leaseId !== leaseId) {
-    return false
-  }
-  writeFileAtomic(leasePath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 })
-  return true
-}
-
-function removeLeaseIfMine(leasePath, leaseId) {
-  const current = readJsonSafe(leasePath)
-  if (current.state === 'missing') return
-  if (current.state === 'ok' && current.value.leaseId && current.value.leaseId !== leaseId) return
-  removeFileSafe(leasePath)
 }
 
 function killProcessTree(pid, child) {
@@ -176,16 +163,13 @@ async function main() {
     serveLogFd = openSync(logFile, 'a')
   } catch { /* ignore */ }
 
-  const childEnv = { ...process.env }
-  for (const key of Object.keys(childEnv)) {
-    if (key.startsWith('XUANSHU_KEEPER_')) delete childEnv[key]
-  }
-  delete childEnv.XUANSHU_HOROSA_LAUNCHER
-  if (runtimeRoot) childEnv.HOROSA_RUNTIME_ROOT = runtimeRoot
-  childEnv.HOROSA_SKILL_DATA_DIR = horosaDataDir
-  childEnv.HOROSA_SKILL_HOST = host
-  childEnv.HOROSA_SKILL_PORT = String(port)
-  if (token) childEnv.HOROSA_MCP_TOKEN = token
+  const childEnv = sanitizeHorosaChildEnv(process.env, {
+    horosaDataDir,
+    host,
+    port,
+    token,
+    runtimeRoot,
+  })
 
   const [bin, ...args] = command
   const startedAt = new Date().toISOString()
@@ -235,8 +219,8 @@ async function main() {
   process.on('SIGINT', () => shutdown('SIGINT', 0))
 
   const baseLease = {
-    schema: LEASE_SCHEMA,
-    owner: LEASE_OWNER,
+    schema: HOROSA_LEASE_SCHEMA,
+    owner: HOROSA_LEASE_OWNER,
     leaseId,
     pid: process.pid,
     horosaPid,

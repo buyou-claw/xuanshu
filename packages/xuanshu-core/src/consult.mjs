@@ -175,7 +175,7 @@ export function getSessionDetail(db, sessionId) {
       bestOf = {
         id: bo.id,
         status: bo.status,
-        judgeMode: bo.judge_mode === 'structured' ? '结构化判定' : '降级回落',
+        judgeMode: bo.judge_mode === 'structured' ? '结构化判定' : bo.judge_mode === 'skipped' ? '已跳过' : '降级回落',
         judgeSummary: bo.judge_reason || '',
         recommendedId: safeJsonParse(bo.lanes_json, {}).recommendedId,
         adoptedId: bo.adopted_candidate_id || undefined,
@@ -407,6 +407,15 @@ export function buildTurnContext({
     }
   }
 
+  const parsedSuijiBudget =
+    suijiBudgetChars !== null &&
+    suijiBudgetChars !== undefined &&
+    suijiBudgetChars !== '' &&
+    Number.isFinite(Number(suijiBudgetChars)) &&
+    Number(suijiBudgetChars) >= 0
+      ? Number(suijiBudgetChars)
+      : DEFAULT_SUIJI_BUDGET
+
   const suijiMeta = {
     included: false,
     profileId: effectiveProfileId || 'self',
@@ -415,7 +424,7 @@ export function buildTurnContext({
     keptChars: 0,
     totalChars: 0,
     truncated: false,
-    budgetChars: Math.max(0, Number(suijiBudgetChars) || DEFAULT_SUIJI_BUDGET),
+    budgetChars: parsedSuijiBudget,
     entries: [],
   }
   if (Array.isArray(suijiEntries) && suijiEntries.length > 0) {

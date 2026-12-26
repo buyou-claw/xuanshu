@@ -9,7 +9,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { writeFileAtomic } from './atomic.mjs'
@@ -22,11 +22,74 @@ import {
 } from './horosa.mjs'
 
 export const HOROSA_LEASE_SCHEMA = 'xuanshu/horosa-lease@1'
+export const HOROSA_LEASE_OWNER = 'xuanshu-cli'
 export const DEFAULT_HOROSA_IDLE_TTL_MS = 10 * 60 * 1000
 export const HOROSA_LAUNCHER_ENV = 'XUANSHU_HOROSA_LAUNCHER'
 
-const LEASE_OWNER = 'xuanshu-cli'
 const KEEPER_SCRIPT = fileURLToPath(new URL('./horosa-keeper.mjs', import.meta.url))
+const EXPLICIT_STRIPPED_ENV_KEYS = new Set([
+  'OPENAI_API_KEY',
+  'DEEPSEEK_API_KEY',
+  'ANTHROPIC_API_KEY',
+  'AZURE_OPENAI_API_KEY',
+  'GEMINI_API_KEY',
+  'GOOGLE_API_KEY',
+  'OPENROUTER_API_KEY',
+  'DASHSCOPE_API_KEY',
+  'OPENCODE_API_KEY',
+  'AWS_SECRET_ACCESS_KEY',
+  'AWS_SESSION_TOKEN',
+  'XUANSHU_HOROSA_LAUNCHER',
+])
+const SECRET_ENV_SUFFIX_RE = /(?:_SECRET|_TOKEN|_API_KEY)$/i
+
+export function sanitizeHorosaChildEnv(
+  sourceEnv = process.env,
+  { horosaDataDir, host, port, token, runtimeRoot } = {},
+) {
+  const childEnv = {}
+  for (const [key, value] of Object.entries(sourceEnv || {})) {
+    if (value === undefined) continue
+    if (key.startsWith('XUANSHU_KEEPER_')) continue
+    if (EXPLICIT_STRIPPED_ENV_KEYS.has(key.toUpperCase())) continue
+    const isAllowedHorosaSecret = key.toUpperCase() === 'XUANSHU_HOROSA_TOKEN' || key.toUpperCase().startsWith('HOROSA_')
+    if (!isAllowedHorosaSecret && SECRET_ENV_SUFFIX_RE.test(key)) continue
+    childEnv[key] = value
+  }
+  if (runtimeRoot) childEnv.HOROSA_RUNTIME_ROOT = runtimeRoot
+  if (horosaDataDir) childEnv.HOROSA_SKILL_DATA_DIR = horosaDataDir
+  if (host) childEnv.HOROSA_SKILL_HOST = host
+  if (port !== undefined && port !== null) childEnv.HOROSA_SKILL_PORT = String(port)
+  if (token) childEnv.HOROSA_MCP_TOKEN = token
+  return childEnv
+}
+
+function readJsonState(filePath) {
+  if (!existsSync(filePath)) return { state: 'missing', value: null }
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8'))
+    if (!parsed || typeof parsed !== 'object') return { state: 'invalid', value: null }
+    return { state: 'ok', value: parsed }
+  } catch {
+    return { state: 'invalid', value: null }
+  }
+}
+
+export function writeLeaseIfMine(leasePath, leaseId, payload) {
+  const current = readJsonState(leasePath)
+  if (current.state === 'ok' && current.value.leaseId && current.value.leaseId !== leaseId) {
+    return false
+  }
+  writeFileAtomic(leasePath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 })
+  return true
+}
+
+export function removeLeaseIfMine(leasePath, leaseId) {
+  const current = readJsonState(leasePath)
+  if (current.state === 'missing') return
+  if (current.state === 'ok' && current.value.leaseId && current.value.leaseId !== leaseId) return
+  removeFileSafe(leasePath)
+}
 
 export function resolveHorosaLeasePath(dataDir) {
   return join(dataDir, 'runtime', 'horosa-lease.json')
@@ -66,7 +129,7 @@ function isProcessAlive(pid) {
 function isCliManagedLease(lease) {
   return Boolean(
     lease &&
-    lease.owner === LEASE_OWNER &&
+    lease.owner === HOROSA_LEASE_OWNER &&
     lease.managedByKeeper === true &&
     Number.isInteger(Number(lease.pid)) &&
     Number(lease.pid) > 0,
@@ -159,20 +222,76 @@ function ensureLoopbackTokenFile(dataDir) {
 }
 
 function touchManagedLease(dataDir, lease) {
-  const updated = {
-    ...lease,
-    lastUsedAt: new Date().toISOString(),
-  }
   const leasePath = resolveHorosaLeasePath(dataDir)
   for (let attempt = 0; attempt < 3; attempt += 1) {
+    const current = readJsonState(leasePath)
+    if (
+      current.state !== 'ok' ||
+      current.value.owner !== HOROSA_LEASE_OWNER ||
+      current.value.leaseId !== lease.leaseId
+    ) {
+      return null
+    }
+    const updated = {
+      ...current.value,
+      lastUsedAt: new Date().toISOString(),
+    }
     try {
-      writeFileAtomic(leasePath, `${JSON.stringify(updated, null, 2)}\n`, { mode: 0o600 })
+      if (!writeLeaseIfMine(leasePath, lease.leaseId, updated)) return null
       return updated
     } catch (error) {
       if (attempt === 2 || (error?.code !== 'EPERM' && error?.code !== 'EBUSY')) throw error
     }
   }
-  return updated
+  return null
+}
+
+function readProcessCmdline(pid) {
+  const n = Number(pid)
+  if (!Number.isInteger(n) || n <= 0) return null
+  try {
+    if (process.platform === 'win32') {
+      const res = spawnSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `(Get-CimInstance Win32_Process -Filter "ProcessId = ${n}").CommandLine`,
+        ],
+        { windowsHide: true, encoding: 'utf8', timeout: 4000 },
+      )
+      if (res.status !== 0) return null
+      const out = String(res.stdout || '').trim()
+      return out || null
+    }
+    const procPath = `/proc/${n}/cmdline`
+    if (existsSync(procPath)) {
+      const raw = readFileSync(procPath, 'utf8').replace(/\0+/g, ' ').trim()
+      if (raw) return raw
+    }
+    const res = spawnSync('ps', ['-p', String(n), '-o', 'args='], { encoding: 'utf8', timeout: 3000 })
+    if (res.status !== 0) return null
+    const out = String(res.stdout || '').trim()
+    return out || null
+  } catch {
+    return null
+  }
+}
+
+function matchesKeeperProcess(pid, leaseId) {
+  const cmdline = readProcessCmdline(pid)
+  if (cmdline === null) return true
+  if (!cmdline.includes('horosa-keeper')) return false
+  if (leaseId && !cmdline.includes(String(leaseId))) return false
+  return true
+}
+
+function matchesHorosaChildProcess(pid, port) {
+  const cmdline = readProcessCmdline(pid)
+  if (cmdline === null) return true
+  const lower = cmdline.toLowerCase()
+  return lower.includes('horosa') || (port !== undefined && cmdline.includes(String(port)))
 }
 
 function killProcessTree(pid) {
@@ -182,7 +301,11 @@ function killProcessTree(pid) {
     if (process.platform === 'win32') {
       spawnSync('taskkill', ['/PID', String(n), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
     } else {
-      process.kill(n, 'SIGTERM')
+      try {
+        process.kill(-n, 'SIGTERM')
+      } catch {
+        process.kill(n, 'SIGTERM')
+      }
     }
   } catch { /* ignore */ }
 }
@@ -213,27 +336,58 @@ async function acquireStartLock(dataDir, timeoutMs = 15_000) {
   const dir = runtimeDirPath(dataDir)
   mkdirSync(dir, { recursive: true })
   const lockPath = startLockFilePath(dataDir)
+  const lockNonce = randomBytes(8).toString('hex')
+  const payload = JSON.stringify({ pid: process.pid, nonce: lockNonce, at: Date.now() })
   const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
+
+  const release = () => {
     try {
-      const fd = openSync(lockPath, 'wx')
-      try {
-        writeFileSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }), 'utf8')
-      } finally {
-        closeSync(fd)
+      const current = readJsonState(lockPath)
+      if (current.state === 'ok' && current.value.nonce === lockNonce) {
+        removeFileSafe(lockPath)
       }
-      return () => removeFileSafe(lockPath)
+    } catch { /* ignore */ }
+  }
+
+  while (Date.now() < deadline) {
+    const tmpPath = `${lockPath}.${process.pid}.${lockNonce}.tmp`
+    try {
+      writeFileSync(tmpPath, payload, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
+      try {
+        linkSync(tmpPath, lockPath)
+        removeFileSafe(tmpPath)
+        return release
+      } catch (linkErr) {
+        removeFileSafe(tmpPath)
+        if (linkErr?.code === 'EEXIST') throw linkErr
+        const fd = openSync(lockPath, 'wx')
+        try {
+          writeFileSync(fd, payload, 'utf8')
+        } finally {
+          closeSync(fd)
+        }
+        return release
+      }
     } catch (error) {
+      removeFileSafe(tmpPath)
       if (error?.code !== 'EEXIST') throw error
       try {
-        const content = JSON.parse(readFileSync(lockPath, 'utf8'))
-        if (!content?.pid || !isProcessAlive(content.pid)) {
+        const current = readJsonState(lockPath)
+        const ageMs = (() => {
+          try { return Date.now() - statSync(lockPath).mtimeMs } catch { return 0 }
+        })()
+        if (current.state === 'ok' && current.value.pid && !isProcessAlive(current.value.pid)) {
+          const confirm = readJsonState(lockPath)
+          if (confirm.state === 'ok' && confirm.value.nonce === current.value.nonce) {
+            removeFileSafe(lockPath)
+            continue
+          }
+        } else if (current.state === 'invalid' && ageMs > 2000) {
           removeFileSafe(lockPath)
           continue
         }
       } catch {
-        removeFileSafe(lockPath)
-        continue
+        // 并发释放或刚创建，稍后重试
       }
       await new Promise((resolve) => setTimeout(resolve, 80))
     }
@@ -496,7 +650,7 @@ export async function ensureManagedHorosa({
 
     let keeperChild
     try {
-      keeperChild = spawn(process.execPath, [KEEPER_SCRIPT], {
+      keeperChild = spawn(process.execPath, [KEEPER_SCRIPT, '--lease-id', leaseId], {
         env: keeperEnv,
         detached: true,
         windowsHide: true,
@@ -564,7 +718,9 @@ export async function ensureManagedHorosa({
     }
 
     await stopManagedHorosa({ dataDir, host, port: targetPort, expectedLeaseId: leaseId })
-    if (keeperPid && isProcessAlive(keeperPid)) killProcessTree(keeperPid)
+    if (keeperPid && isProcessAlive(keeperPid) && matchesKeeperProcess(keeperPid, leaseId)) {
+      killProcessTree(keeperPid)
+    }
     return failureResult({
       errorCode: 'HOROSA_START_FAILED',
       exitCode: 1,
@@ -666,8 +822,8 @@ export async function stopManagedHorosa({
   const keeperPid = Number(lease.pid)
   const horosaPid = lease.horosaPid ? Number(lease.horosaPid) : null
   const stopFlag = lease.leaseId ? stopFlagFilePath(dataDir, lease.leaseId) : null
-  if (!isProcessAlive(keeperPid)) {
-    removeFileSafe(record.leasePath)
+  if (!isProcessAlive(keeperPid) || !matchesKeeperProcess(keeperPid, lease.leaseId)) {
+    removeLeaseIfMine(record.leasePath, lease.leaseId)
     if (stopFlag) removeFileSafe(stopFlag)
     return {
       ok: true,
@@ -679,7 +835,7 @@ export async function stopManagedHorosa({
       previousPid: keeperPid,
       previousHorosaPid: horosaPid,
       leaseCleared: true,
-      detail: '托管进程已退出，已清理过期租约文件。',
+      detail: '托管进程已退出或 PID 已被其他进程复用，已安全清理过期租约文件且未结束无关进程。',
     }
   }
 
@@ -694,10 +850,10 @@ export async function stopManagedHorosa({
     await new Promise((resolve) => setTimeout(resolve, 60))
   }
 
-  if (isProcessAlive(keeperPid)) {
+  if (isProcessAlive(keeperPid) && matchesKeeperProcess(keeperPid, lease.leaseId)) {
     killProcessTree(keeperPid)
   }
-  if (horosaPid && isProcessAlive(horosaPid)) {
+  if (horosaPid && isProcessAlive(horosaPid) && matchesHorosaChildProcess(horosaPid, lease.port)) {
     killProcessTree(horosaPid)
   }
 

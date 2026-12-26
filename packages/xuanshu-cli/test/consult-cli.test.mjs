@@ -661,4 +661,66 @@ describe('xuanshu-cli · consult hecan（严格 opt-in 多 AI 合参 + 判官降
 
     await stopManagedHorosa({ dataDir, port })
   }, 25_000)
+
+  it('consult hecan 支持 --with-judge=false 跳过判官调用并向 runBestOfRound 透传 --profile 而不改 activeId', async () => {
+    const home = makeTempDir('xs-consult-hecan-flags-')
+    const dataDir = join(home, 'xuanshu')
+    const dbPath = join(dataDir, 'xuanshu.db')
+    const { indexPath, snapshotPath } = seedProfiles(dataDir)
+    const indexBefore = readFileSync(indexPath, 'utf8')
+    const snapshotBefore = readFileSync(snapshotPath, 'utf8')
+
+    let judgeCalls = 0
+    const capturedSystems = []
+    const mockLlm = await startMockOpenAiServer((req, res) => {
+      let body = ''
+      req.setEncoding('utf8')
+      req.on('data', (c) => { body += c })
+      req.on('end', () => {
+        const parsed = JSON.parse(body || '{}')
+        const sys = parsed.messages?.[0]?.content || ''
+        capturedSystems.push(sys)
+        if (sys.includes('合参判官')) judgeCalls += 1
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({
+          choices: [{ message: { content: '测试候选回复内容' }, finish_reason: 'stop' }],
+        }))
+      })
+    })
+
+    const handle = openXuanshuDb({ dbPath })
+    saveProvider(handle.db, dataDir, {
+      name: 'Mock OpenAI',
+      protocol: 'OpenAI 兼容',
+      baseUrl: mockLlm.url,
+      model: 'mock-model',
+      apiKey: 'sk-test-no-judge',
+      isDefault: true,
+      enabled: true,
+    })
+    handle.close()
+
+    const started = await runCli(['consult', 'start', '--title', '判官开关测试', '--home', home], { env: offlineEnv(home) })
+    const sessionId = started.json.data.sessionId
+
+    const res = await runCli(
+      [
+        'consult', 'hecan',
+        '--session', sessionId,
+        '--question', '测一下禁用判官与指定档案',
+        '--profile', 'friend',
+        '--with-judge=false',
+        '--home', home,
+      ],
+      { env: offlineEnv(home) },
+    )
+    expect(res.exitCode).toBe(0)
+    expectSingleEnvelope(res)
+    expect(judgeCalls).toBe(0)
+    expect(res.json.data.bestOf.judgeMode).toBe('skipped')
+    expect(res.json.data.convergence.judgeMode).toBe('skipped')
+    expect(capturedSystems.some((s) => s.includes('好友阿明'))).toBe(true)
+    expect(readFileSync(indexPath, 'utf8')).toBe(indexBefore)
+    expect(readFileSync(snapshotPath, 'utf8')).toBe(snapshotBefore)
+  })
 })

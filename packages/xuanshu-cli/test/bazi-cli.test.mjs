@@ -554,4 +554,139 @@ describe('xuanshu-cli · bazi 命令（主视角、冷启动建档、两段式�
     // 显式回收测试底座
     await stopManagedHorosa({ dataDir, port })
   }, 25_000)
+
+  it('bazi cast 支持负数经纬度（--lat -33.86 --lon -118.24）与别名参数，且底座离线/澄清闸不消耗确认凭证', async () => {
+    const home = makeTempHome('xs-cli-bazi-neg-token-')
+    const dataDir = trackDataDir(home)
+    const port = await getFreePort()
+    const env = stubEnv()
+
+    const initial = await runCli(
+      [
+        'bazi', 'cast',
+        '--date', '1994-05-18',
+        '--time', '09:40',
+        '--gender', '男',
+        '--latitude', '-33.86',
+        '--longitude', '-118.24',
+        '--timezone', '-08:00',
+        '--clarification-notes', '南半球西经测试',
+        '--home', home,
+        '--port', String(port),
+      ],
+      { env },
+    )
+    expect(initial.exitCode).toBe(0)
+    expectSingleEnvelope(initial)
+    expect(initial.json.data.snapshot.birth.latitude).toBe(-33.86)
+    expect(initial.json.data.snapshot.birth.longitude).toBe(-118.24)
+    expect(initial.json.data.snapshot.birth.zone).toBe('-08:00')
+
+    // 停掉 stub 底座，进入更新流程拿确认凭证
+    await stopManagedHorosa({ dataDir, port })
+
+    const preview = await runCli(
+      [
+        'bazi', 'cast',
+        '--date', '1994-05-19',
+        '--time', '10:00',
+        '--gender', '男',
+        '--lat', '-33.86',
+        '--lon', '-118.24',
+        '--zone', '-08:00',
+        '--home', home,
+        '--port', String(port),
+      ],
+      { env: offlineEnv(home) },
+    )
+    expect(preview.exitCode).toBe(0)
+    const token = preview.json.confirmation?.token
+    expect(token).toBeTruthy()
+
+    // 1. 底座离线：请求失败，但确认凭证不得被消耗
+    const offlineAttempt = await runCli(
+      [
+        'bazi', 'cast',
+        '--date', '1994-05-19',
+        '--time', '10:00',
+        '--gender', '男',
+        '--lat', '-33.86',
+        '--lon', '-118.24',
+        '--zone', '-08:00',
+        '--confirm', token,
+        '--home', home,
+        '--port', String(port),
+      ],
+      { env: offlineEnv(home) },
+    )
+    expect(offlineAttempt.exitCode).not.toBe(0)
+
+    // 2. 底座恢复正常后，同一张 token 仍可成功完成更新！
+    const okAttempt = await runCli(
+      [
+        'bazi', 'cast',
+        '--date', '1994-05-19',
+        '--time', '10:00',
+        '--gender', '男',
+        '--lat', '-33.86',
+        '--lon', '-118.24',
+        '--zone', '-08:00',
+        '--confirm', token,
+        '--home', home,
+        '--port', String(port),
+      ],
+      { env },
+    )
+    expect(okAttempt.exitCode).toBe(0)
+    expect(okAttempt.json.data.applied).toBe(true)
+    expect(okAttempt.json.data.snapshot.birth.date).toBe('1994-05-19')
+
+    // 3. 底座命中澄清闸：请求被拒，但确认凭证仍未被消耗（consumed_at === null）
+    const gatePreview = await runCli(
+      [
+        'bazi', 'cast',
+        '--date', '1994-05-20',
+        '--time', '10:00',
+        '--gender', '男',
+        '--lat', '-33.86',
+        '--lon', '-118.24',
+        '--zone', '-08:00',
+        '--note', 'TRIGGER_GATE',
+        '--home', home,
+        '--port', String(port),
+      ],
+      { env: offlineEnv(home) },
+    )
+    const gateToken = gatePreview.json.confirmation?.token
+    expect(gateToken).toBeTruthy()
+    const gateAttempt = await runCli(
+      [
+        'bazi', 'cast',
+        '--date', '1994-05-20',
+        '--time', '10:00',
+        '--gender', '男',
+        '--lat', '-33.86',
+        '--lon', '-118.24',
+        '--zone', '-08:00',
+        '--note', 'TRIGGER_GATE',
+        '--confirm', gateToken,
+        '--home', home,
+        '--port', String(port),
+      ],
+      { env },
+    )
+    expect(gateAttempt.exitCode).toBe(2)
+    expect(gateAttempt.json.error.code).toBe('HOROSA_CLARIFICATION_REQUIRED')
+
+    const { openXuanshuDb } = await import('@xuanshu/core')
+    const h = openXuanshuDb({ dbPath: join(dataDir, 'xuanshu.db') })
+    try {
+      const row = h.db.prepare('SELECT consumed_at FROM agent_confirm_tokens WHERE token = ?').get(gateToken)
+      expect(row?.consumed_at).toBeNull()
+    } finally {
+      h.close()
+    }
+
+    await stopManagedHorosa({ dataDir, port })
+  }, 25_000)
 })

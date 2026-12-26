@@ -6,10 +6,12 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  HOROSA_LEASE_OWNER,
   HOROSA_LEASE_SCHEMA,
   ensureManagedHorosa,
   getHorosaLeaseStatus,
   resolveHorosaLeasePath,
+  sanitizeHorosaChildEnv,
   stopManagedHorosa,
 } from '../src/index.mjs'
 
@@ -454,5 +456,96 @@ describe('horosa-lease · Slice 3 托管拉起、复用、空闲 TTL 自动回�
     expect(rel2.stopped).toBe(false)
     expect(isPidAlive(base.pid)).toBe(true)
     expect((await getHorosaLeaseStatus({ dataDir: dataDir2, port: port2 })).endpoint.verdict).toBe('horosa-ready')
+  })
+
+  it('单源导出 HOROSA_LEASE_OWNER、剥离无关密钥环境变量，并拒绝误杀不匹配 leaseId 的存活 PID', async () => {
+    expect(HOROSA_LEASE_OWNER).toBe('xuanshu-cli')
+
+    const keeperSrc = readFileSync(join(HERE, '..', 'src', 'horosa-keeper.mjs'), 'utf8')
+    expect(keeperSrc).toContain("from './horosa-lease.mjs'")
+    expect(keeperSrc).not.toMatch(/const LEASE_SCHEMA\s*=/)
+    expect(keeperSrc).not.toMatch(/const LEASE_OWNER\s*=/)
+
+    const cleaned = sanitizeHorosaChildEnv(
+      {
+        PATH: '/usr/bin',
+        HOME: '/tmp/home',
+        USERPROFILE: 'C:\\Users\\demo',
+        OPENAI_API_KEY: 'sk-openai',
+        DEEPSEEK_API_KEY: 'sk-deepseek',
+        ANTHROPIC_API_KEY: 'sk-anthropic',
+        AZURE_OPENAI_API_KEY: 'sk-azure',
+        GEMINI_API_KEY: 'sk-gemini',
+        GOOGLE_API_KEY: 'sk-google',
+        OPENROUTER_API_KEY: 'sk-or',
+        DASHSCOPE_API_KEY: 'sk-dash',
+        OPENCODE_API_KEY: 'sk-opencode',
+        CUSTOM_VENDOR_SECRET: 'sec-123',
+        GITHUB_TOKEN: 'ghp-123',
+        XUANSHU_HOROSA_TOKEN: 'keep-this-horosa-token',
+        HOROSA_CUSTOM_FLAG: '1',
+        XUANSHU_KEEPER_LEASE_ID: 'strip-keeper',
+        XUANSHU_HOROSA_LAUNCHER: '[]',
+        STUB_HOROSA_LOG_FILE: 'stub.log',
+      },
+      {
+        horosaDataDir: '/tmp/h',
+        host: '127.0.0.1',
+        port: 18765,
+        token: 'tok-abc',
+        runtimeRoot: '/tmp/rt',
+      },
+    )
+    expect(cleaned.PATH).toBe('/usr/bin')
+    expect(cleaned.HOME).toBe('/tmp/home')
+    expect(cleaned.USERPROFILE).toBe('C:\\Users\\demo')
+    expect(cleaned.XUANSHU_HOROSA_TOKEN).toBe('keep-this-horosa-token')
+    expect(cleaned.HOROSA_CUSTOM_FLAG).toBe('1')
+    expect(cleaned.HOROSA_MCP_TOKEN).toBe('tok-abc')
+    expect(cleaned.HOROSA_RUNTIME_ROOT).toBe('/tmp/rt')
+    expect(cleaned.STUB_HOROSA_LOG_FILE).toBe('stub.log')
+    for (const leaked of [
+      'OPENAI_API_KEY',
+      'DEEPSEEK_API_KEY',
+      'ANTHROPIC_API_KEY',
+      'AZURE_OPENAI_API_KEY',
+      'GEMINI_API_KEY',
+      'GOOGLE_API_KEY',
+      'OPENROUTER_API_KEY',
+      'DASHSCOPE_API_KEY',
+      'OPENCODE_API_KEY',
+      'CUSTOM_VENDOR_SECRET',
+      'GITHUB_TOKEN',
+      'XUANSHU_KEEPER_LEASE_ID',
+      'XUANSHU_HOROSA_LAUNCHER',
+    ]) {
+      expect(cleaned[leaked]).toBeUndefined()
+    }
+
+    // PID 复用安全：伪造指向一个存活但无关 node 子进程的租约，stopManagedHorosa 不得杀掉它
+    const { spawn } = await import('node:child_process')
+    const decoy = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], { stdio: 'ignore' })
+    const dataDir = makeDataDir('xs-lease-pid-reuse-')
+    const port = await getFreePort()
+    try {
+      mkdirSync(join(dataDir, 'runtime'), { recursive: true })
+      writeFileSync(resolveHorosaLeasePath(dataDir), JSON.stringify({
+        schema: HOROSA_LEASE_SCHEMA,
+        owner: HOROSA_LEASE_OWNER,
+        leaseId: 'unrelated-lease-9999',
+        pid: decoy.pid,
+        horosaPid: null,
+        port,
+        managedByKeeper: true,
+        startedAt: new Date().toISOString(),
+        lastUsedAt: new Date().toISOString(),
+        idleTtlMs: 600_000,
+      }))
+      const stopped = await stopManagedHorosa({ dataDir, port, waitTimeoutMs: 400 })
+      expect(stopped.ok).toBe(true)
+      expect(isPidAlive(decoy.pid)).toBe(true)
+    } finally {
+      try { decoy.kill('SIGKILL') } catch { /* ignore */ }
+    }
   })
 })

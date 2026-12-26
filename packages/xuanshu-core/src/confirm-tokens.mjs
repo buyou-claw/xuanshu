@@ -51,6 +51,22 @@ function normalizeForCanonicalJson(value) {
   if (value === null || value === undefined) return null
   if (typeof value === 'bigint') return value.toString()
   if (value instanceof Date) return value.toISOString()
+  if (value instanceof RegExp) {
+    return { $type: 'RegExp', source: value.source, flags: value.flags }
+  }
+  if (value instanceof Set) {
+    const items = [...value].map((entry) => normalizeForCanonicalJson(entry))
+    items.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+    return { $type: 'Set', values: items }
+  }
+  if (value instanceof Map) {
+    const entries = [...value.entries()].map(([k, v]) => [
+      normalizeForCanonicalJson(k),
+      normalizeForCanonicalJson(v),
+    ])
+    entries.sort((a, b) => JSON.stringify(a[0]).localeCompare(JSON.stringify(b[0])))
+    return { $type: 'Map', entries }
+  }
   if (Array.isArray(value)) return value.map((item) => normalizeForCanonicalJson(item))
   if (typeof value === 'object') {
     if (typeof value.toJSON === 'function') {
@@ -119,6 +135,67 @@ export function issueConfirmToken(
   }
 }
 
+function assertConfirmRowValid(row, { cleanAction, cleanTargetId, payloadHash, nowIso }) {
+  if (!row) {
+    throw new ConfirmTokenError({
+      code: 'CONFIRM_INVALID',
+      message: '确认凭证无效或不存在，请重新发起操作获取新凭证。',
+    })
+  }
+  if (row.consumed_at !== null) {
+    throw new ConfirmTokenError({
+      code: 'CONFIRM_REPLAYED',
+      message: '确认凭证已被使用，请重新发起操作获取新凭证。',
+    })
+  }
+  if (String(row.expires_at) <= nowIso) {
+    throw new ConfirmTokenError({
+      code: 'CONFIRM_EXPIRED',
+      message: '确认凭证已过期，请重新发起操作获取新凭证。',
+    })
+  }
+  if (row.action !== cleanAction || row.target_id !== cleanTargetId || row.payload_hash !== payloadHash) {
+    throw new ConfirmTokenError({
+      code: 'CONFIRM_MISMATCH',
+      message: '确认凭证与当前操作或参数不一致，已拒绝执行，请重新预览并确认。',
+      details: {
+        expectedAction: row.action,
+        expectedTargetId: row.target_id,
+      },
+    })
+  }
+}
+
+/**
+ * 只读预检确认凭证（不标记 `consumed_at`），用于执行前置外部步骤前避免无效凭证唤醒底座、或底座离线时误烧凭证。
+ */
+export function peekConfirmToken(
+  db,
+  { token, action, targetId, payload = null, now = new Date() } = {},
+) {
+  const cleanToken = typeof token === 'string' ? token.trim() : ''
+  if (!cleanToken) {
+    throw new ConfirmTokenError({
+      code: 'CONFIRM_REQUIRED',
+      message: '此操作属于两段式确认档，请先获取预览并传入 --confirm <token>。',
+    })
+  }
+
+  const cleanAction = String(action ?? '').trim()
+  const cleanTargetId = String(targetId ?? '').trim()
+  const nowIso = toIsoTimestamp(now)
+  const payloadHash = computePayloadHash(payload)
+  const row = db.prepare('SELECT * FROM agent_confirm_tokens WHERE token = ?').get(cleanToken)
+  assertConfirmRowValid(row, { cleanAction, cleanTargetId, payloadHash, nowIso })
+  return {
+    ok: true,
+    token: cleanToken,
+    action: cleanAction,
+    targetId: cleanTargetId,
+    payloadHash,
+  }
+}
+
 /**
  * 原子校验并一次性消费确认凭证（在独立 `BEGIN IMMEDIATE` 事务内执行）。
  */
@@ -166,35 +243,7 @@ export function consumeConfirmToken(
 
     const row = db.prepare('SELECT * FROM agent_confirm_tokens WHERE token = ?').get(cleanToken)
     db.exec('ROLLBACK;')
-
-    if (!row) {
-      throw new ConfirmTokenError({
-        code: 'CONFIRM_INVALID',
-        message: '确认凭证无效或不存在，请重新发起操作获取新凭证。',
-      })
-    }
-    if (row.consumed_at !== null) {
-      throw new ConfirmTokenError({
-        code: 'CONFIRM_REPLAYED',
-        message: '确认凭证已被使用，请重新发起操作获取新凭证。',
-      })
-    }
-    if (String(row.expires_at) <= nowIso) {
-      throw new ConfirmTokenError({
-        code: 'CONFIRM_EXPIRED',
-        message: '确认凭证已过期，请重新发起操作获取新凭证。',
-      })
-    }
-    if (row.action !== cleanAction || row.target_id !== cleanTargetId || row.payload_hash !== payloadHash) {
-      throw new ConfirmTokenError({
-        code: 'CONFIRM_MISMATCH',
-        message: '确认凭证与当前操作或参数不一致，已拒绝执行，请重新预览并确认。',
-        details: {
-          expectedAction: row.action,
-          expectedTargetId: row.target_id,
-        },
-      })
-    }
+    assertConfirmRowValid(row, { cleanAction, cleanTargetId, payloadHash, nowIso })
     throw new ConfirmTokenError({
       code: 'CONFIRM_INVALID',
       message: '确认凭证无法通过校验，已拒绝执行。',

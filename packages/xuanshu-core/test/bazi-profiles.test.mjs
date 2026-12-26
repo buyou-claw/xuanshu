@@ -187,4 +187,52 @@ describe('multi-person bazi profiles', () => {
     })
     expect(args.clarification_notes).toBe('用户已口头确认使用真太阳时')
   })
+
+  it('promoteFallback: false 删除当前激活的非 self 档案时，若 self 仍存在则恢复 activeId=self 并同步 snapshot/_base', async () => {
+    const dataDir = makeDataDir()
+    await castOrSaveBazi(
+      dataDir,
+      {
+        profileId: 'self',
+        label: '本人',
+        relation: '本人',
+        date: '1994-05-18',
+        time: '09:40',
+        gender: '男',
+        place: '浙江 · 杭州',
+        longitude: 120.1551,
+        latitude: 30.2741,
+        zone: 'Asia/Shanghai',
+        timeAlg: 0,
+        setActive: true,
+      },
+      { horosaPort: 59997, autoStart: false },
+    )
+    await castOrSaveBazi(
+      dataDir,
+      {
+        profileId: 'partner',
+        label: '伴侣',
+        relation: '伴侣',
+        date: '1996-08-12',
+        time: '14:20',
+        gender: '女',
+        place: '上海',
+        longitude: 121.4737,
+        latitude: 31.2304,
+        zone: 'Asia/Shanghai',
+        timeAlg: 0,
+        setActive: true,
+      },
+      { horosaPort: 59997, autoStart: false },
+    )
+    expect(readBaziProfilesMeta(dataDir).activeId).toBe('partner')
+
+    const afterDelPartner = deleteBaziProfile(dataDir, 'partner', { promoteFallback: false })
+    expect(afterDelPartner.activeId).toBe('self')
+    expect(readBaziProfilesMeta(dataDir).activeId).toBe('self')
+    expect(readBaziSnapshot(dataDir).snapshot.profile.id).toBe('self')
+    expect(readBaziSnapshot(dataDir).snapshot.birth.date).toBe('1994-05-18')
+    expect(readFileSync(join(dataDir, 'pus', '_base', 'manifest.md'), 'utf8')).toContain('1994-05-18')
+  })
 })

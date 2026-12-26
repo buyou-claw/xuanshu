@@ -3,6 +3,7 @@
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import {
   AgentPolicyError,
   ConfirmTokenError,
@@ -11,6 +12,7 @@ import {
   consumeConfirmToken,
   issueConfirmToken,
   openXuanshuDb,
+  peekConfirmToken,
   resolveDataDir,
   resolveXuanshuHome,
 } from '@xuanshu/core'
@@ -94,6 +96,26 @@ export function issueConfirmation({ dbPath, action, targetId, payload, preview }
     return issueConfirmToken(handle.db, { action, targetId, payload, preview })
   } finally {
     handle.close()
+  }
+}
+
+export function peekConfirmation({ dbPath, token, action, targetId, payload }) {
+  if (!existsSync(dbPath)) {
+    throw new CliError({
+      code: 'CONFIRM_INVALID',
+      message: '确认凭证无效或不存在，请先不带 --confirm 重新执行以获取预览凭证。',
+      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
+    })
+  }
+  let db
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 5000;')
+    return peekConfirmToken(db, { token, action, targetId, payload })
+  } catch (error) {
+    rethrowAsCliError(error)
+  } finally {
+    try { db?.close() } catch { /* ignore */ }
   }
 }
 

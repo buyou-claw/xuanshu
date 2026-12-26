@@ -282,6 +282,17 @@ export function deleteBaziProfile(dataDir, profileId, { promoteFallback = true }
         }
         writeBaziSnapshot(dataDir, nextSnapshot)
       }
+    } else if (id !== 'self' && remaining.some((p) => p.id === 'self')) {
+      nextActiveId = 'self'
+      const selfMeta = remaining.find((p) => p.id === 'self')
+      const snap = loadProfileSnapshot(dataDir, 'self')
+      if (snap) {
+        nextSnapshot = {
+          ...snap,
+          profile: { id: 'self', label: selfMeta?.label || '本人', relation: selfMeta?.relation || '本人' },
+        }
+        writeBaziSnapshot(dataDir, nextSnapshot)
+      }
     } else {
       nextActiveId = null
       const snapFile = baziSnapshotFile(dataDir)
@@ -810,7 +821,7 @@ function persistProfileAndMaybeActivate(dataDir, snapshot, input) {
  *   - 底座就绪时严格按 horosa_cn_bazi_birth 真实契约出盘并解析 fourColumns.{year,month,day,time}.ganzi；
  *   - 命中澄清闸时绝不落盘；底座确实不可用时诚实只存出生信息（pillars: null）。
  */
-export async function castOrSaveBazi(dataDir, input, { horosaPort, autoStart = false } = {}) {
+export async function castOrSaveBazi(dataDir, input, { horosaPort, autoStart = false, beforePersist } = {}) {
   const date = String(input?.date || '').trim()
   const time = String(input?.time || '').trim()
   const gender = input?.gender === '女' ? '女' : '男'
@@ -875,6 +886,7 @@ export async function castOrSaveBazi(dataDir, input, { horosaPort, autoStart = f
           },
           horosa: { ready: true, version: parsed.version },
         }
+        if (typeof beforePersist === 'function') beforePersist()
         const savedSnapshot = persistProfileAndMaybeActivate(dataDir, snapshot, input)
         return { ok: true, horosaUsed: true, snapshot: savedSnapshot, ...listBaziProfiles(dataDir) }
       }
@@ -896,6 +908,7 @@ export async function castOrSaveBazi(dataDir, input, { horosaPort, autoStart = f
     },
     horosa: { ready: false, note: failureNote },
   }
+  if (typeof beforePersist === 'function') beforePersist()
   const savedSnapshot = persistProfileAndMaybeActivate(dataDir, snapshot, input)
   return {
     ok: true,

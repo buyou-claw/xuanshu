@@ -225,4 +225,45 @@ describe('touch & huangli v0.57.0', () => {
     expect(shijiFact?.hint).toContain('XuanShu')
     expect(entry.skeleton.reminder).toMatch(/沉淀/)
   })
+
+  it('touch_ledger upsert 在事务内执行：INSERT 失败时不会丢失旧行', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'xs-touch-tx-'))
+    const handle = openXuanshuDb({ dbPath: join(dataDir, 'xuanshu.db') })
+    cleanups.push(() => handle.close())
+    cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
+
+    const targetDate = '2026-12-24'
+    const first = await generateTouchEntry({
+      db: handle.db,
+      dataDir,
+      kind: 'wansheng',
+      targetDate,
+      aiEnabled: false,
+      sendNotify: false,
+    })
+    expect(first.reused).toBe(false)
+
+    // 注入触发器使下次 INSERT 失败，模拟写中断
+    handle.db.exec(`
+      CREATE TRIGGER fail_touch_insert BEFORE INSERT ON touch_ledger
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated insert failure');
+      END;
+    `)
+
+    await expect(
+      generateTouchEntry({
+        db: handle.db,
+        dataDir,
+        kind: 'wansheng',
+        targetDate,
+        aiEnabled: false,
+        sendNotify: false,
+        force: true,
+      }),
+    ).rejects.toThrow(/simulated insert failure/)
+
+    const stillThere = handle.db.prepare('SELECT id FROM touch_ledger WHERE id = ?').get(first.id)
+    expect(stillThere?.id).toBe(first.id)
+  })
 })

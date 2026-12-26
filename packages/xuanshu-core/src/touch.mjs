@@ -388,31 +388,38 @@ export async function generateTouchEntry({ db, dataDir, horosaPort, kind, target
     }
   }
 
-  db.prepare('DELETE FROM touch_ledger WHERE kind = ? AND target_date = ?').run(kind, targetDate)
-  db.prepare(`
-    INSERT INTO touch_ledger
-      (id, kind, target_date, title, skeleton_json, ai_note, ai_status, is_catchup, delivery_status, delivery_error, unread, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-  `).run(
-    id,
-    kind,
-    targetDate,
-    title,
-    JSON.stringify(skeleton),
-    aiNote,
-    aiStatus,
-    effectiveCatchup ? 1 : 0,
-    deliveryStatus,
-    deliveryError,
-    now,
-  )
+  db.exec('BEGIN IMMEDIATE;')
+  try {
+    db.prepare('DELETE FROM touch_ledger WHERE kind = ? AND target_date = ?').run(kind, targetDate)
+    db.prepare(`
+      INSERT INTO touch_ledger
+        (id, kind, target_date, title, skeleton_json, ai_note, ai_status, is_catchup, delivery_status, delivery_error, unread, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+    `).run(
+      id,
+      kind,
+      targetDate,
+      title,
+      JSON.stringify(skeleton),
+      aiNote,
+      aiStatus,
+      effectiveCatchup ? 1 : 0,
+      deliveryStatus,
+      deliveryError,
+      now,
+    )
 
-  db.prepare('UPDATE schedules SET last_run_at = ?, last_status = ?, updated_at = ? WHERE kind = ?').run(
-    now,
-    aiStatus === 'failed' ? 'error' : (effectiveCatchup ? 'catchup' : 'ok'),
-    now,
-    kind,
-  )
+    db.prepare('UPDATE schedules SET last_run_at = ?, last_status = ?, updated_at = ? WHERE kind = ?').run(
+      now,
+      aiStatus === 'failed' ? 'error' : (effectiveCatchup ? 'catchup' : 'ok'),
+      now,
+      kind,
+    )
+    db.exec('COMMIT;')
+  } catch (error) {
+    try { db.exec('ROLLBACK;') } catch { /* already rolled back */ }
+    throw error
+  }
 
   const schTimes = new Map(
     db.prepare('SELECT kind, time_hhmm FROM schedules').all().map((r) => [r.kind, r.time_hhmm]),

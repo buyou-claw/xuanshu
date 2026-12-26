@@ -77,12 +77,27 @@ export function ArchivePage() {
   const [suijiEntries, setSuijiEntries] = useState<SuijiEntry[]>([])
   const [suijiLoading, setSuijiLoading] = useState(true)
   const [suijiError, setSuijiError] = useState<string | null>(null)
+  const [suijiFrom, setSuijiFrom] = useState('')
+  const [suijiTo, setSuijiTo] = useState('')
+  const [suijiQuery, setSuijiQuery] = useState('')
+  const [suijiDebouncedQuery, setSuijiDebouncedQuery] = useState('')
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSuijiDebouncedQuery(suijiQuery.trim()), 200)
+    return () => window.clearTimeout(timer)
+  }, [suijiQuery])
 
   const loadSuiji = useCallback(async (signal?: AbortSignal) => {
     setSuijiLoading(true)
     setSuijiError(null)
     try {
-      const res = await api.fetchSuiji({ profileId: 'self', limit: 20 })
+      const res = await api.fetchSuiji({
+        profileId: 'self',
+        from: suijiFrom || undefined,
+        to: suijiTo || undefined,
+        q: suijiDebouncedQuery || undefined,
+        limit: 50,
+      })
       if (signal?.aborted) return
       setSuijiEntries(res.entries)
     } catch (err) {
@@ -91,13 +106,15 @@ export function ArchivePage() {
     } finally {
       if (!signal?.aborted) setSuijiLoading(false)
     }
-  }, [])
+  }, [suijiFrom, suijiTo, suijiDebouncedQuery])
 
   useEffect(() => {
     const ctrl = new AbortController()
     void loadSuiji(ctrl.signal)
     return () => ctrl.abort()
   }, [loadSuiji])
+
+  const hasSuijiFilters = Boolean(suijiFrom || suijiTo || suijiQuery.trim())
   const openEditBirthWizard = () =>
     setOverlays((p) => ({ ...p, baziWizardOpen: true, baziWizardPrefill: true, baziWizardIsNew: false }))
   const openAddBirthWizard = () =>
@@ -651,6 +668,49 @@ export function ArchivePage() {
             </Button>
           </div>
 
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[180px] max-w-[260px]">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[var(--xs-text-muted)]" />
+              <Input
+                type="search"
+                aria-label="搜索随记关键词"
+                value={suijiQuery}
+                onChange={(e) => setSuijiQuery(e.target.value)}
+                placeholder="搜索随记关键词…"
+                className="pl-8 text-[13px]"
+              />
+            </div>
+            <Input
+              type="date"
+              aria-label="随记起始日期"
+              value={suijiFrom}
+              onChange={(e) => setSuijiFrom(e.target.value)}
+              className="w-[148px] text-[12.5px] tabular-nums"
+            />
+            <span className="text-[12px] text-[var(--xs-text-tertiary)]">至</span>
+            <Input
+              type="date"
+              aria-label="随记结束日期"
+              value={suijiTo}
+              onChange={(e) => setSuijiTo(e.target.value)}
+              className="w-[148px] text-[12.5px] tabular-nums"
+            />
+            {hasSuijiFilters && (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => {
+                  setSuijiFrom('')
+                  setSuijiTo('')
+                  setSuijiQuery('')
+                  setSuijiDebouncedQuery('')
+                }}
+              >
+                清空筛选
+              </Button>
+            )}
+          </div>
+
           {suijiError ? (
             <Banner tone="warning" title="未能读取随记">
               {suijiError}
@@ -660,7 +720,9 @@ export function ArchivePage() {
           ) : suijiEntries.length === 0 ? (
             <Card className="px-4 py-3.5 bg-[var(--xs-bg-readonly)] border-[var(--xs-border-subtle)]">
               <p className="text-[13px] text-[var(--xs-text-tertiary)]">
-                暂无随记。通过无头 CLI 追加的日常记录会同步显示在这里，且不会混入底稿、谱或事记。
+                {hasSuijiFilters
+                  ? '没有符合当前日期或关键词筛选条件的随记。'
+                  : '暂无随记。通过无头 CLI 追加的日常记录会同步显示在这里，且不会混入底稿、谱或事记。'}
               </p>
             </Card>
           ) : (

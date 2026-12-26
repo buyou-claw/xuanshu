@@ -57,7 +57,7 @@ node scripts/setup-v2.mjs --verify-only --home .xuanshu-dev
 ```
 
 > [!WARNING]
-> **Windows 未签名提示**：`pnpm package:win` 生成的 `release/XuanShu-v2.1.0-win32-x64.zip` 与 `release/win-unpacked/XuanShu.exe` **未做 Windows 代码签名**，首次运行可能触发 SmartScreen「未知发布者」或杀软误报。产物随包附带 `Node v24.19.0`（`resources/runtime/node/node.exe`）并使用干净的 `resources/app/` 结构（`asar: false`，便于随包 `node.exe` 启动服务）；`release/` 已加入 `.gitignore`，不入库。
+> **Windows 未签名提示**：`pnpm package:win` 生成的 `release/XuanShu-v1.0.0-win32-x64.zip` 与 `release/win-unpacked/XuanShu.exe` **未做 Windows 代码签名**，首次运行可能触发 SmartScreen「未知发布者」或杀软误报。产物随包附带 `Node v24.19.0`（`resources/runtime/node/node.exe`）并使用干净的 `resources/app/` 结构（`asar: false`，便于随包 `node.exe` 启动服务）；`release/` 已加入 `.gitignore`，不入库。
 
 ## 核心能力
 

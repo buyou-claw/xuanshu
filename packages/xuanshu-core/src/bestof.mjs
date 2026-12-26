@@ -23,6 +23,8 @@ export async function runBestOfRound({
   laneCount = 2,
   checkedPus = [],
   mountedIds = [],
+  profileId,
+  withJudge = true,
   signal,
 }) {
   const count = Math.min(4, Math.max(2, Number(laneCount) || 2))
@@ -72,6 +74,7 @@ export async function runBestOfRound({
     mountedIds,
     includeMounts: true,
     synastry: sessionSynastry,
+    profileId,
   })
 
   const asstMsgId = appendMessage(db, {
@@ -145,11 +148,17 @@ export async function runBestOfRound({
   }
   const valid = settled.filter((c) => c.status === 'done' && c.content)
 
-  let judgeMode = 'fallback'
-  let judgeReason = '判官未携带临时挂载数据。'
+  let judgeMode = withJudge ? 'fallback' : 'skipped'
+  let judgeReason = withJudge
+    ? '判官未携带临时挂载数据。'
+    : '已按参数禁用判官 LLM（withJudge=false），判官未调用，已默认标出完成顺序第一份。'
   let recommendedId = valid[0]?.id
 
-  if (valid.length >= 2) {
+  if (!withJudge) {
+    if (valid.length === 0) {
+      judgeReason = '本轮全部候选均未成功返回，请检查模型配置或网络。'
+    }
+  } else if (valid.length >= 2) {
     const judgeProvider = getDefaultProviderWithSecret(db, dataDir)
     const judgePrompt = valid
       .map((c, i) => `【候选 ${i + 1} id=${c.id}】\n${c.content.slice(0, 1200)}`)

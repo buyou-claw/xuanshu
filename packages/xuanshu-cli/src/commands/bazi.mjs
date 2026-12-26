@@ -23,6 +23,7 @@ import {
   consumeConfirmation,
   guardCommandMountFlag,
   issueConfirmation,
+  peekConfirmation,
   readConfirmFlag,
   resolveContextPaths,
 } from './guards.mjs'
@@ -539,11 +540,11 @@ export function createBaziCommands() {
         { name: 'time', type: 'string', description: '出生时间（HH:mm 或 HH:mm:ss）。' },
         { name: 'gender', type: 'string', description: '性别（男/女）。' },
         { name: 'city', type: 'string', description: '内置城市名（与 --lat/--lon 配合时作为地点名）。' },
-        { name: 'lat', type: 'string', description: '纬度（-90～90，别名 --latitude）。' },
-        { name: 'lon', type: 'string', description: '经度（-180～180，别名 --longitude）。' },
-        { name: 'zone', type: 'string', description: '时区（如 Asia/Shanghai 或 +08:00，别名 --timezone）。' },
+        { name: 'lat', aliases: ['latitude'], type: 'string', description: '纬度（-90～90，别名 --latitude）。' },
+        { name: 'lon', aliases: ['longitude'], type: 'string', description: '经度（-180～180，别名 --longitude）。' },
+        { name: 'zone', aliases: ['timezone'], type: 'string', description: '时区（如 Asia/Shanghai 或 +08:00，别名 --timezone）。' },
         { name: 'time-alg', type: 'string', description: '0=真太阳时（默认），1=钟表时。' },
-        { name: 'note', type: 'string', description: '澄清备注（别名 --clarification-notes）。' },
+        { name: 'note', aliases: ['clarification-notes'], type: 'string', description: '澄清备注（别名 --clarification-notes）。' },
         { name: 'confirm', type: 'string', description: '覆盖已有档案时所需的一次性确认凭证。' },
         { name: 'port', type: 'string', description: `horosa-skill 回环端口（默认 ${HOROSA_PORT}）。` },
       ],
@@ -556,6 +557,7 @@ export function createBaziCommands() {
         const existingExists = existing.state === 'ready' || existing.state === 'error'
         const payload = resolveCastInput(ctx.flags, profileId, existing.snapshot)
 
+        let pendingConsume = null
         if (existingExists) {
           const preview = {
             op: 'update',
@@ -598,7 +600,14 @@ export function createBaziCommands() {
             })
           }
 
-          consumeConfirmation({
+          peekConfirmation({
+            dbPath,
+            token: confirmToken,
+            action: 'bazi.update',
+            targetId: profileId,
+            payload,
+          })
+          pendingConsume = () => consumeConfirmation({
             dbPath,
             token: confirmToken,
             action: 'bazi.update',
@@ -614,7 +623,11 @@ export function createBaziCommands() {
               ...payload,
               setActive: profileId === 'self',
             },
-            { horosaPort: lease.port, autoStart: false },
+            {
+              horosaPort: lease.port,
+              autoStart: false,
+              ...(pendingConsume ? { beforePersist: pendingConsume } : {}),
+            },
           )
         ))
 

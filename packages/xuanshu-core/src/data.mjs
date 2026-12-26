@@ -2,7 +2,7 @@
  * T12 · 8 品类本地数据统计与一键备份（不跟随符号链接，硬排除 credentials/，附带逐文件 SHA256SUMS.txt）。
  */
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { writeFileAtomic } from './atomic.mjs'
@@ -116,23 +116,46 @@ export function backupDataDir({ dataDir, targetDir }) {
   const backupRoot = join(absTarget, `xuanshu-backup-${stamp}`)
   mkdirSync(backupRoot, { recursive: true })
 
-  const walked = walkSafe(dataDir, 5000, new Set(['credentials', 'horosa']))
+  const walked = walkSafe(dataDir, 5000, new Set(['credentials', 'horosa', 'runtime']))
   const manifestLines = []
   let copiedCount = 0
   let copiedBytes = 0
 
   for (const file of walked.files) {
     const rel = relative(dataDir, file.path)
+    const relNorm = rel.replace(/\\/g, '/')
     const topSeg = rel.split(/[\\/]/)[0]
-    // 二次硬守：排除顶层 credentials / horosa 目录及任意文件名含 credential 的文件
-    if (topSeg === 'credentials' || topSeg === 'horosa' || /credential/i.test(rel)) continue
+    // 二次硬守：排除顶层 credentials / horosa / runtime 目录及任意文件名含 credential 的文件
+    if (topSeg === 'credentials' || topSeg === 'horosa' || topSeg === 'runtime' || /credential/i.test(rel)) continue
+    // SQLite 数据库及其 WAL/SHM 旁路文件由下方 VACUUM INTO 生成一致快照
+    if (relNorm === 'xuanshu.db' || relNorm === 'xuanshu.db-wal' || relNorm === 'xuanshu.db-shm') continue
     const dest = join(backupRoot, rel)
     mkdirSync(join(dest, '..'), { recursive: true })
     copyFileSync(file.path, dest)
     const hash = createHash('sha256').update(readFileSync(dest)).digest('hex')
-    manifestLines.push(`${hash}  ${rel.replace(/\\/g, '/')}`)
+    manifestLines.push(`${hash}  ${relNorm}`)
     copiedCount += 1
     copiedBytes += file.size
+  }
+
+  const sourceDbPath = join(dataDir, 'xuanshu.db')
+  if (existsSync(sourceDbPath)) {
+    const destDbPath = join(backupRoot, 'xuanshu.db')
+    let db
+    try {
+      db = new DatabaseSync(sourceDbPath)
+      db.exec('PRAGMA busy_timeout = 5000;')
+      const escapedDest = destDbPath.replace(/'/g, "''")
+      db.exec(`VACUUM INTO '${escapedDest}';`)
+    } finally {
+      try { db?.close() } catch { /* ignore */ }
+    }
+    rmSync(`${destDbPath}-wal`, { force: true })
+    rmSync(`${destDbPath}-shm`, { force: true })
+    const hash = createHash('sha256').update(readFileSync(destDbPath)).digest('hex')
+    manifestLines.push(`${hash}  xuanshu.db`)
+    copiedCount += 1
+    copiedBytes += lstatSync(destDbPath).size
   }
 
   const shaFile = join(backupRoot, 'SHA256SUMS.txt')

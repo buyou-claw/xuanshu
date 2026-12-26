@@ -1037,7 +1037,9 @@ export function createConsultCommands() {
             exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
           })
         }
-        parseBooleanFlag(ctx.flags?.['with-judge'], 'with-judge')
+        const withJudge = ctx.flags?.['with-judge'] === undefined
+          ? true
+          : parseBooleanFlag(ctx.flags['with-judge'], 'with-judge')
         const profileId = parseProfileId(ctx.flags?.profile)
 
         if (!existsSync(dbPath)) {
@@ -1123,6 +1125,8 @@ export function createConsultCommands() {
             laneCount,
             checkedPus,
             mountedIds,
+            profileId,
+            withJudge,
           })
 
           const token = readLoopbackTokenForScrub(dataDir)

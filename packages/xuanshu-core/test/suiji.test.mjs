@@ -4,6 +4,9 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openXuanshuDb } from '../src/db.mjs'
+import { buildTurnContext } from '../src/consult.mjs'
+import { createCangStore } from '../src/cang.mjs'
+import { createRecipeStore } from '../src/recipes.mjs'
 import { backupDataDir, getDataOverview } from '../src/data.mjs'
 import { createPuStore } from '../src/pu.mjs'
 import { listShiji, refreshDigao } from '../src/shiji-digao.mjs'
@@ -179,6 +182,35 @@ describe('xuanshu-core · 随记（suiji）增删查、主视角隔离与备份�
       )
     } finally {
       restored.close()
+    }
+  })
+
+  it('buildTurnContext 显式传入 suijiBudgetChars=0 时严格保留 0 且不注入任何随记', () => {
+    const root = makeTempDir()
+    const dataDir = join(root, 'xuanshu')
+    const handle = openXuanshuDb({ dbPath: join(dataDir, 'xuanshu.db') })
+    try {
+      const e = addSuijiEntry(handle.db, {
+        content: '预算为零时绝不能出现的随记',
+        entryDate: '2026-12-26',
+        profileId: 'self',
+      })
+      const built = buildTurnContext({
+        db: handle.db,
+        dataDir,
+        puStore: createPuStore(dataDir),
+        recipeStore: createRecipeStore(dataDir),
+        cangStore: createCangStore(dataDir),
+        suijiEntries: [e],
+        suijiBudgetChars: 0,
+      })
+      expect(built.suiji.budgetChars).toBe(0)
+      expect(built.suiji.included).toBe(false)
+      expect(built.suiji.count).toBe(0)
+      expect(built.suiji.truncated).toBe(true)
+      expect(built.systemPrompt).not.toContain('预算为零时绝不能出现的随记')
+    } finally {
+      handle.close()
     }
   })
 })

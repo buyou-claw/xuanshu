@@ -259,11 +259,17 @@ export function createTouchCommands() {
         const timezone = readScheduleTimezoneReadOnly(dbPath, 'rikke')
         const targetDate = parseTargetDate(ctx.flags, timezone)
 
-        // 幂等优先：未传 --force 且同日记录已存在时，直接复用且绝不唤醒 horosa-skill
+        // 幂等优先：未传 --force 且同日记录已存在时，直接复用且绝不唤醒 horosa-skill；
+        // 但若显式传 --with-ai 且既有同日行 aiStatus === 'off'，则继续走 AI 补全刷新。
+        let shouldRegenerate = force
         if (!force) {
           const existing = findExistingTouchReadOnly(dbPath, 'rikke', targetDate)
           if (existing) {
-            return buildRikkeEnvelope({ entry: existing, reused: true, withAi })
+            if (withAi && existing.aiStatus === 'off') {
+              shouldRegenerate = true
+            } else {
+              return buildRikkeEnvelope({ entry: existing, reused: true, withAi })
+            }
           }
         }
 
@@ -278,10 +284,10 @@ export function createTouchCommands() {
               kind: 'rikke',
               targetDate,
               isCatchup: false,
-              preserveCatchup: force,
+              preserveCatchup: shouldRegenerate,
               aiEnabled: withAi,
               sendNotify: false,
-              force,
+              force: shouldRegenerate,
             })
           } finally {
             handle.close()
