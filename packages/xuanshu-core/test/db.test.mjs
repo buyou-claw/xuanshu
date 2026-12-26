@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -87,5 +88,64 @@ describe('xuanshu-core · 嵌入式 SQLite 初始化与幂等迁移', () => {
     expect(afterDelete.length).toBe(0)
 
     handle.close()
+  })
+
+  it('开启 PRAGMA busy_timeout=5000，跨进程持写锁时并发读写等待完成而不立即报 SQLITE_BUSY', async () => {
+    const dbPath = join(makeTempDir(), 'xuanshu-busy.db')
+    const handle = openXuanshuDb({ dbPath })
+    try {
+      const busyTimeout = handle.db.prepare('PRAGMA busy_timeout').get()
+      expect(Number(busyTimeout?.timeout ?? busyTimeout?.busy_timeout ?? Object.values(busyTimeout ?? {})[0])).toBe(5000)
+
+      const lockScript = `
+        import { DatabaseSync } from 'node:sqlite'
+        const db = new DatabaseSync(process.argv[1])
+        db.exec('PRAGMA busy_timeout = 5000;')
+        db.exec('BEGIN IMMEDIATE;')
+        const now = new Date().toISOString()
+        db.prepare('INSERT INTO sessions (id, kind, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+          .run('s-lock', 'consult', 'lock holder', now, now)
+        process.stdout.write('LOCKED\\n')
+        setTimeout(() => {
+          db.exec('COMMIT;')
+          db.close()
+        }, 350)
+      `
+      const locker = spawn(process.execPath, ['--input-type=module', '-e', lockScript, dbPath], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+
+      await new Promise((resolve, reject) => {
+        let stdout = ''
+        let stderr = ''
+        locker.stdout.setEncoding('utf8')
+        locker.stderr.setEncoding('utf8')
+        locker.stdout.on('data', (chunk) => {
+          stdout += chunk
+          if (stdout.includes('LOCKED')) resolve()
+        })
+        locker.stderr.on('data', (chunk) => { stderr += chunk })
+        locker.once('error', reject)
+        locker.once('exit', (code) => {
+          if (!stdout.includes('LOCKED')) reject(new Error(`lock holder exited early (${code}): ${stderr}`))
+        })
+      })
+
+      const now = new Date().toISOString()
+      handle.db
+        .prepare('INSERT INTO sessions (id, kind, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+        .run('s-waiter', 'consult', 'concurrent waiter', now, now)
+
+      const exitCode = await new Promise((resolve) => locker.once('exit', resolve))
+      expect(exitCode).toBe(0)
+
+      const ids = handle.db
+        .prepare('SELECT id FROM sessions ORDER BY id')
+        .all()
+        .map((row) => row.id)
+      expect(ids).toEqual(['s-lock', 's-waiter'])
+    } finally {
+      handle.close()
+    }
   })
 })
