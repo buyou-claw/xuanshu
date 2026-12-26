@@ -44,13 +44,18 @@ function assertSafePuSlug(root, rawSlug, { allowBase = false } = {}) {
   return slug
 }
 
-function formatManifest({ title, level, source, description, updatedAt }) {
+function normalizeTags(tags) {
+  if (!Array.isArray(tags)) return []
+  return [...new Set(tags.map((t) => String(t ?? '').trim()).filter(Boolean))].slice(0, 30)
+}
+
+function formatManifest({ title, level, source, description, tags = [], updatedAt }) {
   return [
     '---',
     'spec: pu/1',
     `name: ${JSON.stringify(title.trim())}`,
     `level: ${level}`,
-    'tags: []',
+    `tags: ${JSON.stringify(normalizeTags(tags))}`,
     `source: ${source}`,
     `updated_at: ${JSON.stringify(updatedAt)}`,
     '---',
@@ -106,12 +111,22 @@ export function createPuStore(dataDir) {
     const title = String(meta.name || slug)
     const level = meta.level === 'base' ? 'base' : 'optional'
     const source = meta.source === 'sediment' ? '问事沉淀' : '用户维护'
+    let tags = []
+    if (typeof meta.tags === 'string' && meta.tags.trim().startsWith('[')) {
+      try {
+        const parsed = JSON.parse(meta.tags)
+        tags = normalizeTags(parsed)
+      } catch {
+        tags = []
+      }
+    }
     return {
       slug,
       title,
       level,
       source,
       rawSource: meta.source || 'manual',
+      tags,
       description,
       summary: summary || description.slice(0, 120),
       body,
@@ -162,8 +177,13 @@ export function createPuStore(dataDir) {
     const replacing = existsSync(dest)
     const existing = replacing ? readBySlug(slug) : null
     const effectiveSource = source || existing?.rawSource || 'manual'
+    const effectiveTags = Array.isArray(input?.tags) ? normalizeTags(input.tags) : existing?.tags ?? []
     try {
-      writeFileSync(join(staging, 'manifest.md'), formatManifest({ title, level, source: effectiveSource, description, updatedAt }), 'utf8')
+      writeFileSync(
+        join(staging, 'manifest.md'),
+        formatManifest({ title, level, source: effectiveSource, description, tags: effectiveTags, updatedAt }),
+        'utf8',
+      )
       writeFileSync(join(staging, 'content.md'), `${body}\n`, 'utf8')
       writeFileSync(join(staging, 'summary.md'), `${summary}\n`, 'utf8')
       if (replacing) renameSync(dest, backup)

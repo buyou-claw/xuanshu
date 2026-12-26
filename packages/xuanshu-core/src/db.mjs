@@ -8,7 +8,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 
 const MIGRATIONS = [
   {
@@ -202,6 +202,25 @@ const MIGRATIONS = [
     sql: `
       ALTER TABLE sessions ADD COLUMN synastry_json TEXT;
       ALTER TABLE context_snapshots ADD COLUMN synastry_json TEXT;
+    `,
+  },
+  {
+    version: 4,
+    name: 'v1.1-agent-confirm-tokens',
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_confirm_tokens (
+        token TEXT PRIMARY KEY,
+        action TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        payload_hash TEXT NOT NULL,
+        preview_json TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        consumed_at TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_agent_confirm_tokens_expires_at
+        ON agent_confirm_tokens(expires_at);
     `,
   },
 ]

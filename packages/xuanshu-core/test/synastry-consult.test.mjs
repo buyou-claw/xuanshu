@@ -159,8 +159,11 @@ describe('xuanshu-core · SQLite v2→v3 迁移与合盘会话自足持久化', 
     raw.close()
 
     const migrated = openXuanshuDb({ dbPath })
-    expect(SCHEMA_VERSION).toBe(3)
-    expect(migrated.schemaVersion).toBe(3)
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(3)
+    expect(migrated.schemaVersion).toBe(SCHEMA_VERSION)
+    expect(
+      migrated.db.prepare('SELECT COUNT(*) AS count FROM schema_migrations WHERE version = 3').get().count,
+    ).toBe(1)
     expect(migrated.db.prepare('SELECT title FROM sessions WHERE id = ?').get('sess-old').title).toBe('旧会话')
     expect(migrated.db.prepare('SELECT content FROM messages WHERE id = ?').get('msg-old').content).toBe('旧消息内容')
     expect(migrated.db.prepare('SELECT value FROM kv_settings WHERE key = ?').get('exclude_rules').value).toBe('*.log')
