@@ -1,0 +1,424 @@
+/*
+ * 玄枢 v2.2 双风格皮肤层（skins.css）
+ * ---------------------------------------------------------------------------
+ * - data-style="astral"（默认 · 星穹五行）：动漫器物光影风，浅色「晨玉晴岚」/ 深色「星穹夜仪」
+ *   融合水墨山影、朱砂落章、微切角玉金角纹、互动五行灵脉星图与轻量光尘粒子。
+ * - data-style="paper"（素雅笺纸）：保留 tokens.css 宣纸浅色 / 墨玉深色，零常驻粒子、零发光特效。
+ *
+ * 纪律：
+ * - 静动分区：问事正文、谱/底稿/事记、藏库台账、设置表单保持安静高对比；
+ * - 全部文字与背景对比度满足 WCAG AA (>= 4.5:1)；
+ * - prefers-reduced-motion: reduce 下全部常驻动画与粒子彻底静止。
+ */
+
+/* ===================== 星穹五行 · 浅色（晨玉晴岚） ===================== */
+:root[data-style='astral'][data-theme='light'],
+:root[data-style='astral']:not([data-theme='dark']) {
+  color-scheme: light;
+
+  --xs-bg-app: #f1f4f9;
+  --xs-bg-sidebar: #e7ecf5;
+  --xs-bg-surface: #fcfdff;
+  --xs-bg-subtle: #edf1f8;
+  --xs-bg-inset: #e3e9f3;
+  --xs-bg-overlay: #ffffff;
+  --xs-bg-mask: rgba(14, 22, 40, 0.46);
+  --xs-bg-hover: rgba(26, 45, 86, 0.055);
+  --xs-bg-active: rgba(34, 59, 114, 0.10);
+  --xs-bg-readonly: #eef2f8;
+  --xs-bg-locked: #e5eaf1;
+  --xs-bg-skeleton: rgba(30, 53, 107, 0.08);
+
+  --xs-border: rgba(28, 46, 82, 0.13);
+  --xs-border-strong: rgba(28, 46, 82, 0.25);
+  --xs-border-subtle: rgba(28, 46, 82, 0.075);
+  --xs-focus-ring: #1e356b;
+
+  --xs-text-primary: #141d30;
+  --xs-text-secondary: #3d4963;
+  --xs-text-tertiary: #4e5b75;
+  --xs-text-muted: #56637d;
+  --xs-text-on-brand: #ffffff;
+  --xs-text-code: #1c3566;
+
+  --xs-brand: #1e356b;
+  --xs-brand-hover: #152752;
+  --xs-brand-soft: #e6edf9;
+  --xs-brand-border: #aec0e0;
+
+  --xs-gilt: #8e6214;
+  --xs-gilt-bright: #b88628;
+  --xs-gilt-border: rgba(156, 112, 34, 0.44);
+  --xs-gilt-soft: #f8f0df;
+
+  --xs-baseplate-fg: #7a480b;
+  --xs-baseplate-bg: #f6efe0;
+  --xs-baseplate-border: #d9c090;
+
+  --xs-digao-fg: #1d4b7a;
+  --xs-digao-bg: #e8f1fa;
+  --xs-digao-border: #b5cce6;
+
+  --xs-nonpu-fg: #19566b;
+  --xs-nonpu-bg: #e6f2f6;
+  --xs-nonpu-border: #b0d0dc;
+
+  --xs-noai-fg: #2d3848;
+  --xs-noai-bg: #e6ebf0;
+  --xs-noai-border: #b3bfce;
+
+  --xs-seal-fg: #992620;
+  --xs-seal-bg: #faebe9;
+  --xs-seal-border: #dea8a2;
+
+  --xs-success-fg: #156343;
+  --xs-success-bg: #e4f5ed;
+  --xs-success-border: #a5d8c0;
+
+  --xs-warning-fg: #824b0a;
+  --xs-warning-bg: #faf0dc;
+  --xs-warning-border: #dfc08a;
+
+  --xs-danger-fg: #9d2822;
+  --xs-danger-bg: #fbeae9;
+  --xs-danger-border: #e2aeaa;
+
+  --xs-wx-wood: #14664d;
+  --xs-wx-wood-bg: #dff4eb;
+  --xs-wx-wood-glow: rgba(34, 166, 122, 0.38);
+  --xs-wx-fire: #a42824;
+  --xs-wx-fire-bg: #fceae8;
+  --xs-wx-fire-glow: rgba(212, 72, 62, 0.40);
+  --xs-wx-earth: #7d510f;
+  --xs-wx-earth-bg: #f8efdc;
+  --xs-wx-earth-glow: rgba(190, 134, 34, 0.38);
+  --xs-wx-metal: #3e4d6b;
+  --xs-wx-metal-bg: #eaf0f8;
+  --xs-wx-metal-glow: rgba(94, 118, 162, 0.36);
+  --xs-wx-water: #164f8a;
+  --xs-wx-water-bg: #e3f0fc;
+  --xs-wx-water-glow: rgba(38, 122, 206, 0.38);
+
+  --xs-stage-bg: linear-gradient(128deg, #d7e9fb 0%, #eff6fd 52%, #fbf0da 100%);
+  --xs-stage-card: linear-gradient(160deg, rgba(255, 255, 255, 0.96) 0%, rgba(238, 244, 252, 0.92) 100%);
+  --xs-shadow-xs: 0 1px 3px rgba(20, 29, 48, 0.05);
+  --xs-shadow-sm: 0 4px 16px rgba(20, 29, 48, 0.07), 0 1px 2px rgba(20, 29, 48, 0.04);
+  --xs-shadow-lg: 0 20px 52px rgba(14, 22, 40, 0.16), 0 4px 14px rgba(14, 22, 40, 0.08);
+}
+
+/* ===================== 星穹五行 · 深色（星穹夜仪） ===================== */
+:root[data-style='astral'][data-theme='dark'] {
+  color-scheme: dark;
+
+  --xs-bg-app: #0b101d;
+  --xs-bg-sidebar: #090d18;
+  --xs-bg-surface: #121a2d;
+  --xs-bg-subtle: #162038;
+  --xs-bg-inset: #0e1526;
+  --xs-bg-overlay: #18233c;
+  --xs-bg-mask: rgba(3, 6, 14, 0.68);
+  --xs-bg-hover: rgba(186, 206, 245, 0.075);
+  --xs-bg-active: rgba(228, 192, 118, 0.13);
+  --xs-bg-readonly: #111829;
+  --xs-bg-locked: #0e1421;
+  --xs-bg-skeleton: rgba(186, 206, 245, 0.08);
+
+  --xs-border: rgba(176, 198, 240, 0.14);
+  --xs-border-strong: rgba(228, 192, 118, 0.34);
+  --xs-border-subtle: rgba(176, 198, 240, 0.08);
+  --xs-focus-ring: #e4c076;
+
+  --xs-text-primary: #eef2fa;
+  --xs-text-secondary: #bcc7dc;
+  --xs-text-tertiary: #9aa8c4;
+  --xs-text-muted: #8a98b5;
+  --xs-text-on-brand: #0c1222;
+  --xs-text-code: #a6cbff;
+
+  --xs-brand: #e4c076;
+  --xs-brand-hover: #f0d08c;
+  --xs-brand-soft: rgba(228, 192, 118, 0.14);
+  --xs-brand-border: rgba(228, 192, 118, 0.38);
+
+  --xs-gilt: #e4c076;
+  --xs-gilt-bright: #f4d996;
+  --xs-gilt-border: rgba(228, 192, 118, 0.42);
+  --xs-gilt-soft: rgba(228, 192, 118, 0.12);
+
+  --xs-baseplate-fg: #f0cb84;
+  --xs-baseplate-bg: rgba(188, 134, 48, 0.15);
+  --xs-baseplate-border: rgba(228, 192, 118, 0.36);
+
+  --xs-digao-fg: #9cc6ff;
+  --xs-digao-bg: rgba(66, 128, 212, 0.16);
+  --xs-digao-border: rgba(116, 168, 240, 0.34);
+
+  --xs-nonpu-fg: #8fd4e6;
+  --xs-nonpu-bg: rgba(48, 140, 164, 0.16);
+  --xs-nonpu-border: rgba(94, 184, 208, 0.32);
+
+  --xs-noai-fg: #bcc8d8;
+  --xs-noai-bg: rgba(96, 114, 138, 0.18);
+  --xs-noai-border: rgba(142, 160, 184, 0.32);
+
+  --xs-seal-fg: #f59b94;
+  --xs-seal-bg: rgba(196, 68, 58, 0.18);
+  --xs-seal-border: rgba(235, 118, 108, 0.42);
+
+  --xs-success-fg: #7de0b6;
+  --xs-success-bg: rgba(34, 140, 96, 0.18);
+  --xs-success-border: rgba(82, 196, 148, 0.36);
+
+  --xs-warning-fg: #f2cb7a;
+  --xs-warning-bg: rgba(186, 128, 34, 0.17);
+  --xs-warning-border: rgba(228, 178, 82, 0.36);
+
+  --xs-danger-fg: #f6a09a;
+  --xs-danger-bg: rgba(192, 62, 54, 0.18);
+  --xs-danger-border: rgba(232, 112, 104, 0.38);
+
+  --xs-wx-wood: #5edba9;
+  --xs-wx-wood-bg: rgba(42, 176, 124, 0.18);
+  --xs-wx-wood-glow: rgba(94, 219, 169, 0.46);
+  --xs-wx-fire: #f68882;
+  --xs-wx-fire-bg: rgba(220, 78, 72, 0.18);
+  --xs-wx-fire-glow: rgba(246, 136, 130, 0.48);
+  --xs-wx-earth: #ecc06a;
+  --xs-wx-earth-bg: rgba(206, 152, 52, 0.18);
+  --xs-wx-earth-glow: rgba(236, 192, 106, 0.46);
+  --xs-wx-metal: #ccd8ee;
+  --xs-wx-metal-bg: rgba(164, 184, 220, 0.16);
+  --xs-wx-metal-glow: rgba(204, 216, 238, 0.42);
+  --xs-wx-water: #74bffa;
+  --xs-wx-water-bg: rgba(52, 138, 220, 0.18);
+  --xs-wx-water-glow: rgba(116, 191, 250, 0.46);
+
+  --xs-stage-bg: linear-gradient(128deg, #0b142c 0%, #16264b 54%, #251e34 100%);
+  --xs-stage-card: linear-gradient(160deg, rgba(20, 30, 52, 0.94) 0%, rgba(12, 18, 34, 0.94) 100%);
+  --xs-shadow-xs: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --xs-shadow-sm: 0 6px 20px rgba(2, 6, 18, 0.42), 0 0 0 1px rgba(228, 192, 118, 0.06);
+  --xs-shadow-lg: 0 24px 64px rgba(2, 6, 18, 0.68), 0 0 0 1px rgba(228, 192, 118, 0.12);
+}
+
+/* ===================== 动效关键帧 ===================== */
+@keyframes xs-orbit-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes xs-orbit-spin-rev {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes xs-dash-flow {
+  from { stroke-dashoffset: 36; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes xs-shimmer-sweep {
+  0% { transform: translateX(-120%) skewX(-18deg); opacity: 0; }
+  25% { opacity: 0.65; }
+  65% { opacity: 0.45; }
+  100% { transform: translateX(220%) skewX(-18deg); opacity: 0; }
+}
+
+@keyframes xs-meter-sheen {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(220%); }
+}
+
+@keyframes xs-stamp-drop {
+  0% { transform: scale(1.45) rotate(-6deg); opacity: 0.2; }
+  60% { transform: scale(0.95) rotate(-1deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+
+@keyframes xs-aura-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 0.95; }
+}
+
+/* ===================== 星穹器物工具类 ===================== */
+:root[data-style='astral'] .xs-corner-frame {
+  position: relative;
+}
+
+:root[data-style='astral'] .xs-corner-frame::before,
+:root[data-style='astral'] .xs-corner-frame::after {
+  content: '';
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
+  border-color: var(--xs-gilt-border);
+  border-style: solid;
+  border-width: 0;
+  z-index: 2;
+}
+
+:root[data-style='astral'] .xs-corner-frame::before {
+  top: 4px;
+  left: 4px;
+  border-top-width: 1.5px;
+  border-left-width: 1.5px;
+}
+
+:root[data-style='astral'] .xs-corner-frame::after {
+  right: 4px;
+  bottom: 4px;
+  border-right-width: 1.5px;
+  border-bottom-width: 1.5px;
+}
+
+:root[data-style='astral'] .xs-pillar-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--xs-stage-card);
+  border-color: var(--xs-border);
+  transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+:root[data-style='astral'] .xs-pillar-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(90deg, transparent, rgba(255, 248, 224, 0.2), transparent);
+  transform: translateX(-140%) skewX(-18deg);
+  pointer-events: none;
+}
+
+:root[data-style='astral'] .xs-pillar-card:hover::after,
+:root[data-style='astral'] .xs-pillar-card[data-wx-lit='true']::after {
+  animation: xs-shimmer-sweep 1.2s ease-out forwards;
+}
+
+:root[data-style='astral'] .xs-pillar-card[data-day-master='true'] {
+  border-color: var(--xs-gilt-border);
+  box-shadow: 0 0 0 1px var(--xs-gilt-border), 0 8px 24px -10px var(--xs-wx-earth-glow);
+}
+
+:root[data-style='astral'] .xs-pillar-card[data-wx-lit='true'] {
+  border-color: var(--xs-lit-color, var(--xs-gilt));
+  box-shadow: 0 0 0 1px var(--xs-lit-color, var(--xs-gilt)), 0 10px 26px -10px var(--xs-lit-glow, var(--xs-wx-earth-glow));
+  transform: translateY(-2px);
+}
+
+:root[data-style='astral'] .xs-pillar-card[data-wx-dim='true'] {
+  opacity: 0.62;
+}
+
+:root[data-style='astral'] .xs-orbit-slow {
+  animation: xs-orbit-spin 52s linear infinite;
+  transform-origin: center;
+}
+
+:root[data-style='astral'] .xs-orbit-rev {
+  animation: xs-orbit-spin-rev 38s linear infinite;
+  transform-origin: center;
+}
+
+:root[data-style='astral'] .xs-dash-animate {
+  stroke-dasharray: 6 6;
+  animation: xs-dash-flow 2.1s linear infinite;
+}
+
+:root[data-style='astral'] .xs-dash-animate-fast {
+  stroke-dasharray: 5 5;
+  animation: xs-dash-flow 1.15s linear infinite;
+}
+
+:root[data-style='astral'] .xs-el-meter-track {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--xs-border-subtle);
+}
+
+:root[data-style='astral'] .xs-el-meter-fill {
+  position: relative;
+  overflow: hidden;
+}
+
+:root[data-style='astral'] .xs-el-meter-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.36), transparent);
+  animation: xs-meter-sheen 3.2s ease-in-out infinite;
+}
+
+:root[data-style='astral'] .xs-el-meter-weak {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 4px,
+    rgba(255, 255, 255, 0.22) 4px,
+    rgba(255, 255, 255, 0.22) 7px
+  );
+}
+
+:root[data-style='astral'] .xs-aura-pulse {
+  animation: xs-aura-pulse 3.6s ease-in-out infinite;
+}
+
+:root[data-style='astral'] .xs-stamp-seal {
+  animation: xs-stamp-drop 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+:root[data-style='astral'] .xs-l2-card {
+  position: relative;
+  overflow: hidden;
+}
+
+:root[data-style='astral'] .xs-l2-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1.5px;
+  background: linear-gradient(90deg, transparent 0%, var(--xs-gilt-border) 50%, transparent 100%);
+  pointer-events: none;
+}
+
+:root[data-style='astral'] .xs-cang-sidebar {
+  background: var(--xs-noai-bg);
+  border: 1px dashed var(--xs-noai-border);
+  border-radius: 10px;
+}
+
+:root[data-style='astral'] .xs-today-stage {
+  background: var(--xs-stage-bg);
+  border: 1px solid var(--xs-gilt-border);
+  box-shadow: var(--xs-shadow-sm);
+}
+
+:root[data-style='astral'] .xs-cang-barrier {
+  position: relative;
+  overflow: hidden;
+  border: 1px dashed var(--xs-noai-border);
+  background:
+    repeating-linear-gradient(
+      -35deg,
+      transparent,
+      transparent 14px,
+      rgba(142, 160, 184, 0.06) 14px,
+      rgba(142, 160, 184, 0.06) 28px
+    ),
+    var(--xs-noai-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-style='astral'] .xs-orbit-slow,
+  :root[data-style='astral'] .xs-orbit-rev,
+  :root[data-style='astral'] .xs-dash-animate,
+  :root[data-style='astral'] .xs-dash-animate-fast,
+  :root[data-style='astral'] .xs-el-meter-fill::after,
+  :root[data-style='astral'] .xs-pillar-card::after,
+  :root[data-style='astral'] .xs-aura-pulse,
+  :root[data-style='astral'] .xs-stamp-seal {
+    animation: none !important;
+  }
+}

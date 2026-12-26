@@ -15,6 +15,7 @@ import type {
   SynastrySnapshot,
 } from '../types/domain'
 import { Badge, Banner, Button, Card, cn } from './ui/primitives'
+import { SynastryResonanceStage } from './vfx/StageDecor'
 
 function formatBirthBasisSummary(p: SynastrySnapshot['participants'][number]) {
   const alg = p.birth.timeAlg === 1 ? '钟表时' : '真太阳时'
@@ -71,6 +72,18 @@ export function SynastrySnapshotView({
             </Banner>
           ))}
         </div>
+      )}
+
+      {/* 星穹五行：双人命格共鸣弧（驱动自真实 synastry.dayMasterRelations） */}
+      {!compact && synastry.participants.length === 2 && synastry.dayMasterRelations.length > 0 && (
+        <SynastryResonanceStage
+          leftLabel={`${synastry.participants[0].label} · ${synastry.participants[0].relation}`}
+          leftStem={synastry.dayMasterRelations[0].fromDayMaster}
+          rightLabel={`${synastry.participants[1].label} · ${synastry.participants[1].relation}`}
+          rightStem={synastry.dayMasterRelations[0].toDayMaster}
+          relation={synastry.dayMasterRelations[0].relation}
+          summary={synastry.dayMasterRelations[0].summary}
+        />
       )}
 
       {/* 并排对照表 */}

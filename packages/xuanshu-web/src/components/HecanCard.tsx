@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { api } from '../lib/api'
 import { Badge, Banner, Button, Input, Modal, Textarea, cn } from './ui/primitives'
+import { CompassOrbBadge } from './vfx/StageDecor'
 import type { BaziProfileSummary, HecanLane, HecanResult } from '../types/domain'
 
 function laneStatusBadge(lane: HecanLane): { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' } {
@@ -140,6 +141,7 @@ export function HecanCard({ hecan }: { hecan: HecanResult }) {
       <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-[var(--xs-border)]">
         <div className="space-y-1 min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
+            <CompassOrbBadge />
             <Badge tone="baseplate">
               <Compass className="h-3 w-3" />
               {hecan.layerLabel || '底座 · 证据层'}

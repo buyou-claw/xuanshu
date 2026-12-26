@@ -80,6 +80,13 @@
   --xs-diff-del-bg: rgba(161, 53, 43, 0.09);
   --xs-diff-del-fg: #8c2c23;
 
+  /* 五行令牌（供素雅笺纸浅色模式共用，随 data-theme 切换） */
+  --xs-wx-wood: #23684a;
+  --xs-wx-fire: #a1352b;
+  --xs-wx-earth: #8a500c;
+  --xs-wx-metal: #525969;
+  --xs-wx-water: #285d86;
+
   /* 阴影（克制，宣纸层级） */
   --xs-shadow-xs: 0 1px 2px rgba(26, 29, 36, 0.04);
   --xs-shadow-sm: 0 2px 8px rgba(26, 29, 36, 0.055), 0 1px 2px rgba(26, 29, 36, 0.035);
@@ -156,6 +163,13 @@
   --xs-diff-add-fg: #8fd4b2;
   --xs-diff-del-bg: rgba(232, 132, 121, 0.14);
   --xs-diff-del-fg: #f0a49b;
+
+  /* 五行令牌（供素雅笺纸深色模式共用） */
+  --xs-wx-wood: #6cc99b;
+  --xs-wx-fire: #f09084;
+  --xs-wx-earth: #e2b870;
+  --xs-wx-metal: #cdd4e2;
+  --xs-wx-water: #7eb8e8;
 
   --xs-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
   --xs-shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.32);
