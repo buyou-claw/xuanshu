@@ -33,6 +33,12 @@ importers:
         specifier: ^4.1.8
         version: 4.1.11(@types/node@22.20.5)(vite@6.4.4(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))
 
+  packages/xuanshu-cli:
+    dependencies:
+      '@xuanshu/core':
+        specifier: workspace:*
+        version: link:../xuanshu-core
+
   packages/xuanshu-core: {}
 
   packages/xuanshu-desktop: {}
