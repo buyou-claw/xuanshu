@@ -18,7 +18,7 @@ import { getDesktopBridge, type XuanshuDesktopAutoStart } from '../desktop-bridg
 import { formatLocalTime } from '../lib/format'
 import { useAppStore } from '../store/app-store'
 import { useRouter } from '../router'
-import { useTheme, type ThemePreference } from '../theme'
+import { useTheme, type ThemePreference, type VisualStyle } from '../theme'
 import { useToast } from '../components/ui/ToastProvider'
 import type { HorosaToolsInfo, ModelProvider, SettingsTab } from '../types/domain'
 import {
@@ -566,7 +566,7 @@ function ProviderCard({
  */
 export function SettingsPage({ dataDir }: { dataDir?: string }) {
   const { pathname, navigate } = useRouter()
-  const { preference, setPreference } = useTheme()
+  const { preference, resolved, setPreference, visualStyle, setVisualStyle } = useTheme()
   const { pushToast } = useToast()
   const {
     providers,
@@ -1082,21 +1082,75 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
               <header>
                 <h1 className="font-serif-xs text-[24px] font-semibold">外观</h1>
                 <p className="mt-1 text-[13px] text-[var(--xs-text-secondary)]">
-                  克制留白的宣纸浅色与墨玉深色，支持跟随系统切换。
+                  双视觉风格并存（星穹五行 / 素雅笺纸），均支持浅色、深色与跟随系统。
                 </p>
               </header>
+
+              <Card className="p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[14px] font-semibold">视觉风格</div>
+                  <Badge tone="brand">
+                    当前：{visualStyle === 'astral' ? (resolved === 'dark' ? '星穹五行 · 星穹夜仪' : '星穹五行 · 晨玉晴岚') : (resolved === 'dark' ? '素雅笺纸 · 墨玉深色' : '素雅笺纸 · 宣纸浅色')}
+                  </Badge>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {([
+                    {
+                      id: 'astral',
+                      label: '星穹五行（动漫器物光影）',
+                      desc: '微切角玉金边饰、交互式五行灵脉星图、灵签命柱、流光能量槽、昼夜舞台与轻量光尘粒子。',
+                    },
+                    {
+                      id: 'paper',
+                      label: '素雅笺纸（现代东方编辑）',
+                      desc: '宣纸浅色与松烟墨深色、1px 精密结构、零常驻粒子与零发光特效，极致安静耐看。',
+                    },
+                  ] as Array<{ id: VisualStyle; label: string; desc: string }>).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={visualStyle === opt.id}
+                      onClick={() => setVisualStyle(opt.id)}
+                      className={cn(
+                        'rounded-[12px] border p-4 text-left transition-all cursor-pointer',
+                        visualStyle === opt.id
+                          ? 'border-[var(--xs-brand)] bg-[var(--xs-brand-soft)]/60'
+                          : 'border-[var(--xs-border)] bg-[var(--xs-bg-surface)] hover:bg-[var(--xs-bg-hover)]',
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[14px] font-semibold">{opt.label}</span>
+                        {visualStyle === opt.id && <Check className="h-4 w-4 shrink-0 text-[var(--xs-brand)]" />}
+                      </div>
+                      <div className="mt-1.5 text-[12px] leading-relaxed text-[var(--xs-text-tertiary)]">{opt.desc}</div>
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11.5px] text-[var(--xs-text-tertiary)]">
+                  问事正文、谱与底稿始终保持安静高对比阅读面；开启系统「减少动态效果」时，全部轨道动画与粒子自动静止为优雅静帧。
+                </p>
+              </Card>
 
               <Card className="p-5 space-y-4">
                 <div className="text-[14px] font-semibold">主题模式</div>
                 <div className="grid grid-cols-3 gap-3">
                   {([
-                    { id: 'light', label: '宣纸浅色', desc: '暖白底面，玄青主色' },
-                    { id: 'dark', label: '墨玉深色', desc: '低对比炭黑，浅靛主色' },
+                    {
+                      id: 'light',
+                      label: visualStyle === 'astral' ? '晨玉晴岚（浅）' : '宣纸浅色',
+                      desc: visualStyle === 'astral' ? '清透晴岚底面，玄靛与鎏金' : '暖白底面，玄青主色',
+                    },
+                    {
+                      id: 'dark',
+                      label: visualStyle === 'astral' ? '星穹夜仪（深）' : '墨玉深色',
+                      desc: visualStyle === 'astral' ? '暮蓝星夜底面，鎏金主色' : '低对比炭黑，浅靛主色',
+                    },
                     { id: 'system', label: '跟随系统', desc: '自动匹配操作系统偏好' },
                   ] as Array<{ id: ThemePreference; label: string; desc: string }>).map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
+                      aria-pressed={preference === opt.id}
                       onClick={() => setPreference(opt.id)}
                       className={cn(
                         'rounded-[12px] border p-4 text-left transition-all cursor-pointer',

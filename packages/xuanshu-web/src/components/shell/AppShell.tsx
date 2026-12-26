@@ -113,9 +113,12 @@ export function AppShell({
                 onClick={() => navigate(item.path)}
                 className={cn(
                   'group flex w-full items-center justify-between gap-2.5 rounded-[10px] px-3 py-2 text-[14px] transition-all cursor-pointer',
+                  item.id === 'cang' && 'xs-cang-sidebar mt-2',
                   active
                     ? 'bg-[var(--xs-bg-surface)] text-[var(--xs-text-primary)] font-medium shadow-[var(--xs-shadow-xs)] border border-[var(--xs-border)]'
-                    : 'text-[var(--xs-text-secondary)] hover:bg-[var(--xs-bg-hover)] hover:text-[var(--xs-text-primary)] border border-transparent',
+                    : item.id === 'cang'
+                      ? 'text-[var(--xs-noai-fg)] hover:bg-[var(--xs-bg-hover)] hover:text-[var(--xs-text-primary)] border border-transparent'
+                      : 'text-[var(--xs-text-secondary)] hover:bg-[var(--xs-bg-hover)] hover:text-[var(--xs-text-primary)] border border-transparent',
                 )}
               >
                 <span className="flex items-center gap-2.5 min-w-0">

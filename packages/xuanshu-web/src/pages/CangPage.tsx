@@ -14,6 +14,8 @@ import { api } from '../lib/api'
 import { formatLocalTime } from '../lib/format'
 import { useAppStore } from '../store/app-store'
 import { useToast } from '../components/ui/ToastProvider'
+import { useTheme } from '../theme'
+import { CangBarrierBanner } from '../components/vfx/StageDecor'
 import {
   Badge,
   Banner,
@@ -33,6 +35,7 @@ import {
 export function CangPage() {
   const { mode, cang, removeCang, setOverlays } = useAppStore()
   const { pushToast } = useToast()
+  const { visualStyle } = useTheme()
 
   const ALL_TAG_KEY = '__xs_all_tags__'
   const [query, setQuery] = useState('')
@@ -92,9 +95,13 @@ export function CangPage() {
           </Button>
         </header>
 
-        <Banner tone="noai" title="藏库永不进入 AI 上下文">
-          这里只记录路径、签与跳转入口。玄枢不读取文件内容、不建立内容索引、也不向任何模型发送这里的数据。
-        </Banner>
+        {visualStyle === 'astral' ? (
+          <CangBarrierBanner count={cang.length} />
+        ) : (
+          <Banner tone="noai" title="藏库永不进入 AI 上下文">
+            这里只记录路径、签与跳转入口。玄枢不读取文件内容、不建立内容索引、也不向任何模型发送这里的数据。
+          </Banner>
+        )}
 
         {/* 工具条 */}
         <div className="space-y-3">
@@ -177,7 +184,7 @@ export function CangPage() {
                         <h3 className="text-[14.5px] font-semibold leading-snug text-[var(--xs-text-primary)] line-clamp-2 break-words" title={item.name}>
                           {item.name}
                         </h3>
-                        <div className="mt-0.5 font-mono text-[11.5px] text-[var(--xs-text-tertiary)] truncate" title={item.path}>
+                        <div className="mt-0.5 font-mono text-[11.5px] text-[var(--xs-text-tertiary)] break-words [overflow-wrap:anywhere] line-clamp-2" title={item.path}>
                           {item.path}
                         </div>
                       </div>
@@ -192,7 +199,7 @@ export function CangPage() {
                   )}
 
                   {item.note && (
-                    <p className="text-[12.5px] text-[var(--xs-text-secondary)]">{item.note}</p>
+                    <p className="text-[12.5px] text-[var(--xs-text-secondary)] [text-wrap:pretty]">{item.note}</p>
                   )}
 
                   <div className="flex flex-wrap items-center gap-1.5">

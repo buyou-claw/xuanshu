@@ -12,6 +12,7 @@ import { useAppStore } from '../store/app-store'
 import { useRouter } from '../router'
 import { useToast } from '../components/ui/ToastProvider'
 import { BaziProfileBar, MingpanBoard } from '../components/MingpanBoard'
+import { TodaySkyStage } from '../components/vfx/StageDecor'
 import { Badge, Banner, Button, Card, EmptyState, Skeleton, Textarea, cn } from '../components/ui/primitives'
 
 /**
@@ -66,24 +67,33 @@ export function TodayPage() {
     navigate('/consult')
   }
 
+  const dayPillarObj = bazi.pillars.find((p) => p.label === '日柱')
+  const dayMasterRingText = dayPillarObj ? `${dayPillarObj.stem}${dayPillarObj.branch}` : (bazi.dayMaster || '').slice(0, 2)
+
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="mx-auto max-w-[920px] px-6 py-6 lg:px-10 space-y-5">
-        {/* 页头：日期与问候 */}
-        <header className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <div className="text-[12.5px] font-medium tracking-wide text-[var(--xs-text-tertiary)]">
-              {todayDateHeader}
+        {/* 页头：星穹五行显示昼夜天空舞台与强化粒子，素雅笺纸保持纯文本页头 */}
+        <TodaySkyStage
+          dateHeader={todayDateHeader}
+          ganzhiBadge={liuriRaw && !/^\d{4}-\d{2}-\d{2}$/.test(liuriRaw) && liuriRaw.length <= 20 ? liuriRaw : undefined}
+          dayMasterText={bazi.established && bazi.pillarsReady !== false ? (dayMasterRingText || undefined) : undefined}
+        >
+          <header className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <div className="text-[12.5px] font-medium tracking-wide text-[var(--xs-text-tertiary)]">
+                {todayDateHeader}
+              </div>
+              <h1 className="mt-1.5 font-serif-xs text-[30px] font-semibold leading-tight tracking-tight text-[var(--xs-text-primary)]">
+                今日
+              </h1>
             </div>
-            <h1 className="mt-1.5 font-serif-xs text-[30px] font-semibold leading-tight tracking-tight text-[var(--xs-text-primary)]">
-              今日
-            </h1>
-          </div>
-          <div className="flex items-center gap-2 text-[12.5px] text-[var(--xs-text-tertiary)]">
-            <Compass className="h-4 w-4 text-[var(--xs-brand)]" />
-            <span>先看定数，再定今日取舍</span>
-          </div>
-        </header>
+            <div className="flex items-center gap-2 text-[12.5px] text-[var(--xs-text-tertiary)]">
+              <Compass className="h-4 w-4 text-[var(--xs-brand)]" />
+              <span>先看定数，再定今日取舍</span>
+            </div>
+          </header>
+        </TodaySkyStage>
 
         {/* 错误态 / 未配模型提示条 */}
         {mode === 'error' && (

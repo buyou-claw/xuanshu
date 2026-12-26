@@ -235,7 +235,7 @@ function BestOfBlock({
         <div className="space-y-2.5">
           <div
             className={cn(
-              'rounded-[12px] border p-4 space-y-2.5 bg-[var(--xs-bg-surface)]',
+              'xs-l2-card rounded-[12px] border p-4 space-y-2.5 bg-[var(--xs-bg-surface)]',
               round.rejected ? 'border-[var(--xs-border)]' : 'border-[var(--xs-success-border)]',
             )}
           >
@@ -244,9 +244,9 @@ function BestOfBlock({
                 {round.rejected ? (
                   <Badge tone="neutral">已否决本轮</Badge>
                 ) : round.mergedContent ? (
-                  <Badge tone="success"><Check className="h-3 w-3" />采用合并稿</Badge>
+                  <Badge tone="success" className="xs-stamp-seal"><Check className="h-3 w-3" />采用合并稿</Badge>
                 ) : (
-                  <Badge tone="success"><Check className="h-3 w-3" />已采用稿</Badge>
+                  <Badge tone="success" className="xs-stamp-seal"><Check className="h-3 w-3" />已采用稿</Badge>
                 )}
                 {!round.rejected && !round.mergedContent && adopted?.laneLabel && (
                   <span className="text-[12.5px] font-medium text-[var(--xs-text-primary)] truncate">

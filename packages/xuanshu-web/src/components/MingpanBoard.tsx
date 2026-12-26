@@ -2,6 +2,10 @@ import { useMemo, useState } from 'react'
 import { ChevronRight, Compass, Pencil, Plus, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import type { BaziDayunStep, BaziDayunYear, BaziPillar, BaziProfileSummary, BaziSnapshot } from '../types/domain'
 import { Badge, Button, Card, ConfirmDialog, cn } from './ui/primitives'
+import { useTheme } from '../theme'
+import { SpiritParticles } from './vfx/SpiritParticles'
+import { WuXingStarMap, WUXING_STYLE_META, type WuXingElement } from './vfx/WuXingStarMap'
+import { DayunEnergyArc } from './vfx/StageDecor'
 
 const STEM_ELEMENT: Record<string, string> = {
   甲: '木', 乙: '木', 丙: '火', 丁: '火', 戊: '土', 己: '土', 庚: '金', 辛: '金', 壬: '水', 癸: '水',
@@ -10,18 +14,18 @@ const BRANCH_ELEMENT: Record<string, string> = {
   子: '水', 丑: '土', 寅: '木', 卯: '木', 辰: '土', 巳: '火', 午: '火', 未: '土', 申: '金', 酉: '金', 戌: '土', 亥: '水',
 }
 const ELEMENT_TEXT_CLASS: Record<string, string> = {
-  木: 'text-[#2b7a57] dark:text-[#66c294]',
-  火: 'text-[#be4b3d] dark:text-[#f08374]',
-  土: 'text-[#9d6f2b] dark:text-[#dfb16a]',
-  金: 'text-[#6a6258] dark:text-[#d5cdc2]',
-  水: 'text-[#2c638c] dark:text-[#74b2e0]',
+  木: 'text-[var(--xs-wx-wood,#2b7a57)]',
+  火: 'text-[var(--xs-wx-fire,#be4b3d)]',
+  土: 'text-[var(--xs-wx-earth,#9d6f2b)]',
+  金: 'text-[var(--xs-wx-metal,#525b6e)]',
+  水: 'text-[var(--xs-wx-water,#2c638c)]',
 }
 const ELEMENT_BAR_CLASS: Record<string, string> = {
-  木: 'bg-[#3d8d68] dark:bg-[#58b487]',
-  火: 'bg-[#c65b4c] dark:bg-[#df7868]',
-  土: 'bg-[#b58940] dark:bg-[#cfa259]',
-  金: 'bg-[#8d8478] dark:bg-[#b5aca0]',
-  水: 'bg-[#3d79a3] dark:bg-[#5f9cc7]',
+  木: 'bg-[var(--xs-wx-wood,#3d8d68)]',
+  火: 'bg-[var(--xs-wx-fire,#c65b4c)]',
+  土: 'bg-[var(--xs-wx-earth,#b58940)]',
+  金: 'bg-[var(--xs-wx-metal,#748096)]',
+  水: 'bg-[var(--xs-wx-water,#3d79a3)]',
 }
 
 const SHENSHA_HINTS: Record<string, string> = {
@@ -170,6 +174,8 @@ export function MingpanBoard({
   onAddProfile?: () => void
   onDeleteProfile?: (id: string) => void
 }) {
+  const { visualStyle } = useTheme()
+  const isAstral = visualStyle === 'astral'
   const currentYear = new Date().getFullYear()
   const detail = bazi.detail
   const steps = detail?.dayun?.steps ?? []
@@ -179,6 +185,12 @@ export function MingpanBoard({
     return found >= 0 ? found : 0
   }, [steps, currentYear])
 
+  const defaultElement = useMemo<WuXingElement>(() => {
+    const ch = (bazi.dayMaster || '').charAt(0)
+    const el = STEM_ELEMENT[ch]
+    return (el === '木' || el === '火' || el === '土' || el === '金' || el === '水') ? el : '木'
+  }, [bazi.dayMaster])
+
   const [selectedStepIdx, setSelectedStepIdx] = useState<number>(defaultStepIdx)
   const [hoveredStepIdx, setHoveredStepIdx] = useState<number | null>(null)
   const [selectedYear, setSelectedYear] = useState<number>(currentYear)
@@ -186,6 +198,21 @@ export function MingpanBoard({
   const [hoveredPillarKey, setHoveredPillarKey] = useState<string | null>(null)
   const [hoveredShensha, setHoveredShensha] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<DetailTab>('dayun')
+  const [selectedWx, setSelectedWx] = useState<WuXingElement | null>(null)
+  const activeWx = selectedWx ?? defaultElement
+  const wxActive = isAstral && selectedWx !== null
+
+  const pillarMatchesElement = (stem?: string, branch?: string, hiddenStems?: string) => {
+    if (!selectedWx) return false
+    if (stem && STEM_ELEMENT[stem] === selectedWx) return true
+    if (branch && BRANCH_ELEMENT[branch] === selectedWx) return true
+    if (hiddenStems) {
+      for (const ch of hiddenStems) {
+        if (STEM_ELEMENT[ch] === selectedWx) return true
+      }
+    }
+    return false
+  }
 
   const effectiveStepIdx = hoveredStepIdx ?? (steps[selectedStepIdx] ? selectedStepIdx : defaultStepIdx)
   const activeStep: BaziDayunStep | undefined = steps[effectiveStepIdx]
@@ -220,8 +247,24 @@ export function MingpanBoard({
     )
   }, [hoveredPillar, detail])
 
+  const dayPillarGz = bazi.pillars.find((p) => PILLAR_KEY_BY_LABEL[p.label] === 'day')
+  const dayMasterGz = dayPillarGz ? `${dayPillarGz.stem}${dayPillarGz.branch}` : bazi.dayMaster
+
   return (
-    <Card className={cn('border-[var(--xs-baseplate-border)] bg-[var(--xs-bg-surface)] shadow-[var(--xs-shadow-sm)]', compact ? 'p-4 lg:p-5 space-y-4' : 'p-5 lg:p-6 space-y-5')}>
+    <Card
+      className={cn(
+        'relative overflow-hidden border-[var(--xs-baseplate-border)] bg-[var(--xs-bg-surface)] shadow-[var(--xs-shadow-sm)]',
+        isAstral && 'xs-corner-frame',
+        compact ? 'p-4 lg:p-5 space-y-4' : 'p-5 lg:p-6 space-y-5',
+      )}
+    >
+      {/* 星穹五行：命盘舞台背景强化光尘粒子（42 粒，仅 astral 风格渲染） */}
+      {isAstral && !compact && (
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-[460px] opacity-85" aria-hidden="true">
+          <SpiritParticles preset="mingpan" />
+        </div>
+      )}
+      <div className={cn('relative z-10', compact ? 'space-y-4' : 'space-y-5')}>
       {/* 0. 多人命盘档案切换栏 */}
       <BaziProfileBar
         profiles={profiles}
@@ -292,25 +335,43 @@ export function MingpanBoard({
         </div>
       </div>
 
-      {/* 2. 原局四柱 + 动态「大运」「流年」六柱并排推演区 */}
+      {/* 2. 原局四柱 + 动态「大运」「流年」六柱灵签推演区 */}
       <div className="space-y-2.5">
+        <DayunEnergyArc
+          dayunGz={activeStep?.gz}
+          liunianGz={effectiveYearObj?.gz}
+          dayMasterGz={dayMasterGz}
+        />
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
           {bazi.pillars.map((pillar) => {
             const key = PILLAR_KEY_BY_LABEL[pillar.label]
             const isDay = key === 'day'
             const isHovered = hoveredPillarKey === key
+            const lit = wxActive && pillarMatchesElement(pillar.stem, pillar.branch, pillar.hiddenStems)
+            const dim = wxActive && !lit
+            const wxMeta = selectedWx ? WUXING_STYLE_META[selectedWx] : null
             return (
               <div
                 key={pillar.label}
+                data-day-master={isDay ? 'true' : undefined}
+                data-wx-lit={lit ? 'true' : undefined}
+                data-wx-dim={dim ? 'true' : undefined}
+                style={
+                  lit && wxMeta
+                    ? ({ '--xs-lit-color': wxMeta.colorVar, '--xs-lit-glow': wxMeta.glowVar } as React.CSSProperties)
+                    : undefined
+                }
                 onMouseEnter={() => setHoveredPillarKey(key)}
                 onMouseLeave={() => setHoveredPillarKey(null)}
                 className={cn(
                   'rounded-[12px] border px-2.5 py-3 text-center transition-all cursor-default select-none',
-                  isHovered
+                  isAstral && 'xs-pillar-card xs-corner-frame',
+                  !isAstral && (isHovered
                     ? 'border-[var(--xs-brand)] bg-[var(--xs-brand-soft)]/55 shadow-[var(--xs-shadow-sm)] -translate-y-0.5'
                     : isDay
                       ? 'border-[var(--xs-brand-border)] bg-[var(--xs-baseplate-bg)]/80'
-                      : 'border-[var(--xs-baseplate-border)] bg-[var(--xs-baseplate-bg)]/45',
+                      : 'border-[var(--xs-baseplate-border)] bg-[var(--xs-baseplate-bg)]/45'),
+                  isAstral && isHovered && '-translate-y-0.5',
                 )}
               >
                 <div className="flex items-center justify-center gap-1 text-[11px] font-medium text-[var(--xs-text-tertiary)]">
@@ -331,10 +392,10 @@ export function MingpanBoard({
                   <div className="mt-0.5 text-[10.5px] text-[var(--xs-text-muted)]">{pillar.nayin}</div>
                 )}
                 {(pillar.xingyun || pillar.kongwang) && (
-                  <div className="mt-1.5 pt-1 border-t border-[var(--xs-border)]/70 flex items-center justify-center gap-1.5 text-[10px] text-[var(--xs-text-tertiary)]">
-                    {pillar.xingyun && <span>运:{pillar.xingyun}</span>}
-                    {pillar.zizuo && <span>坐:{pillar.zizuo}</span>}
-                    {pillar.kongwang && <span>空:{pillar.kongwang}</span>}
+                  <div className="mt-1.5 pt-1 border-t border-[var(--xs-border)]/70 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-[9.5px] leading-tight text-[var(--xs-text-tertiary)]">
+                    {pillar.xingyun && <span className="whitespace-nowrap">运:{pillar.xingyun}</span>}
+                    {pillar.zizuo && <span className="whitespace-nowrap">坐:{pillar.zizuo}</span>}
+                    {pillar.kongwang && <span className="whitespace-nowrap">空:{pillar.kongwang}</span>}
                   </div>
                 )}
               </div>
@@ -342,8 +403,24 @@ export function MingpanBoard({
           })}
 
           {/* 动态大运列 */}
-          {activeStep && (
-            <div className="rounded-[12px] border border-dashed border-[var(--xs-brand-border)] bg-[var(--xs-bg-subtle)]/80 px-2.5 py-3 text-center transition-all">
+          {activeStep && (() => {
+            const lit = wxActive && pillarMatchesElement(activeStep.gz[0], activeStep.gz[1])
+            const dim = wxActive && !lit
+            const wxMeta = selectedWx ? WUXING_STYLE_META[selectedWx] : null
+            return (
+            <div
+              data-wx-lit={lit ? 'true' : undefined}
+              data-wx-dim={dim ? 'true' : undefined}
+              style={
+                lit && wxMeta
+                  ? ({ '--xs-lit-color': wxMeta.colorVar, '--xs-lit-glow': wxMeta.glowVar } as React.CSSProperties)
+                  : undefined
+              }
+              className={cn(
+                'rounded-[12px] border px-2.5 py-3 text-center transition-all',
+                isAstral ? 'xs-pillar-card xs-corner-frame border-[var(--xs-gilt-border)]' : 'border-dashed border-[var(--xs-brand-border)] bg-[var(--xs-bg-subtle)]/80',
+              )}
+            >
               <div className="text-[11px] font-medium text-[var(--xs-brand)]">
                 大运 · {hoveredStepIdx !== null ? '预览' : '当前'}
               </div>
@@ -359,11 +436,28 @@ export function MingpanBoard({
                 {activeStep.startAge} 岁起
               </div>
             </div>
-          )}
+            )
+          })()}
 
           {/* 动态流年列 */}
-          {effectiveYearObj && (
-            <div className="rounded-[12px] border border-dashed border-[var(--xs-digao-border)] bg-[var(--xs-digao-bg)]/45 px-2.5 py-3 text-center transition-all">
+          {effectiveYearObj && (() => {
+            const lit = wxActive && pillarMatchesElement(effectiveYearObj.gz[0], effectiveYearObj.gz[1])
+            const dim = wxActive && !lit
+            const wxMeta = selectedWx ? WUXING_STYLE_META[selectedWx] : null
+            return (
+            <div
+              data-wx-lit={lit ? 'true' : undefined}
+              data-wx-dim={dim ? 'true' : undefined}
+              style={
+                lit && wxMeta
+                  ? ({ '--xs-lit-color': wxMeta.colorVar, '--xs-lit-glow': wxMeta.glowVar } as React.CSSProperties)
+                  : undefined
+              }
+              className={cn(
+                'rounded-[12px] border px-2.5 py-3 text-center transition-all',
+                isAstral ? 'xs-pillar-card xs-corner-frame border-[var(--xs-seal-border)]' : 'border-dashed border-[var(--xs-digao-border)] bg-[var(--xs-digao-bg)]/45',
+              )}
+            >
               <div className="text-[11px] font-medium text-[var(--xs-digao-fg)]">
                 流年 · {hoveredYearObj ? '预览' : (effectiveYearObj.year === currentYear ? '今年' : '所选')}
               </div>
@@ -383,7 +477,8 @@ export function MingpanBoard({
                 </div>
               )}
             </div>
-          )}
+            )
+          })()}
         </div>
 
         {/* 悬浮详卡：鼠标移过四柱时动态展开 */}
@@ -428,44 +523,110 @@ export function MingpanBoard({
         </div>
       </div>
 
-      {/* 3. 五行力量分布条 + 身强身弱 */}
+      {/* 3. 五行力量分布条 + 交互式五行灵脉星图（仅 astral 非紧凑模式展开星图） */}
       {detail?.elements?.items?.length ? (
-        <div className="space-y-2 rounded-[12px] border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)]/65 p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
-            <div className="font-medium text-[var(--xs-text-primary)]">{detail.elements.strengthLine || bazi.dayMasterDesc}</div>
-            <div className="text-[12px] text-[var(--xs-text-secondary)] flex items-center gap-2">
-              {detail.elements.strongest && <span>最旺：<strong className="text-[var(--xs-text-primary)]">{detail.elements.strongest}</strong></span>}
-              {detail.elements.weakest && <span>最弱：<strong className="text-[var(--xs-text-primary)]">{detail.elements.weakest}</strong></span>}
+        <div
+          className={cn(
+            'rounded-[12px] border border-[var(--xs-border)] bg-[var(--xs-bg-subtle)]/65 p-4',
+            isAstral && !compact ? 'grid grid-cols-1 lg:grid-cols-[276px_1fr] gap-4 items-center' : 'space-y-2',
+          )}
+        >
+          {isAstral && !compact && (
+            <WuXingStarMap
+              selected={activeWx}
+              onSelectElement={(el) => setSelectedWx((prev) => (prev === el ? null : el))}
+            />
+          )}
+          <div className="space-y-3 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+              <div className="font-medium text-[var(--xs-text-primary)] [text-wrap:pretty]">
+                {detail.elements.strengthLine || bazi.dayMasterDesc}
+              </div>
+              <div className="text-[12px] text-[var(--xs-text-secondary)] flex items-center gap-2 shrink-0">
+                {detail.elements.strongest && <span>最旺：<strong className="text-[var(--xs-text-primary)]">{detail.elements.strongest}</strong></span>}
+                {detail.elements.weakest && <span>最弱：<strong className="text-[var(--xs-text-primary)]">{detail.elements.weakest}</strong></span>}
+                {isAstral && selectedWx && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedWx(null)}
+                    className="rounded border border-[var(--xs-gilt-border)] px-1.5 py-0.5 text-[11px] text-[var(--xs-gilt)] hover:bg-[var(--xs-gilt-soft)] cursor-pointer"
+                  >
+                    清除联动
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--xs-bg-hover)] flex">
-            {detail.elements.items.map((item) => (
-              <div
-                key={item.element}
-                style={{ width: `${item.pct}%` }}
-                title={`${item.element} ${item.label}`}
-                className={cn('h-full transition-all', ELEMENT_BAR_CLASS[item.element])}
-              />
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] tabular-nums">
-            <div className="flex flex-wrap items-center gap-3">
-              {detail.elements.items.map((item) => (
-                <span key={item.element} className="inline-flex items-center gap-1">
-                  <span className={cn('h-2 w-2 rounded-full', ELEMENT_BAR_CLASS[item.element])} />
-                  <span className="font-medium">{item.element}</span>
-                  <span className="text-[var(--xs-text-tertiary)]">{item.label}</span>
-                </span>
-              ))}
-            </div>
-            {detail.elements.threeDimLine && (
-              <span
-                className="text-[var(--xs-text-tertiary)] cursor-help border-b border-dotted border-[var(--xs-border-strong)]"
-                title={detail.elements.threeDimDetails.join('\n')}
-              >
-                {detail.elements.threeDimLine}
-              </span>
+
+            {isAstral && !compact ? (
+              <div className="space-y-2">
+                {detail.elements.items.map((item) => {
+                  const isElSelected = activeWx === item.element
+                  const isWeak = detail.elements.weakest === item.element || item.pct <= 14
+                  return (
+                    <button
+                      key={item.element}
+                      type="button"
+                      onClick={() => setSelectedWx((prev) => (prev === item.element ? null : item.element as WuXingElement))}
+                      className="flex w-full items-center gap-2.5 text-left text-[12px] tabular-nums cursor-pointer group"
+                    >
+                      <span
+                        className={cn(
+                          'w-[74px] shrink-0 font-medium transition-colors',
+                          ELEMENT_TEXT_CLASS[item.element],
+                          isElSelected && 'underline underline-offset-4',
+                        )}
+                      >
+                        {item.element} · {item.element === detail.elements.strongest ? '最旺' : item.element === detail.elements.weakest ? '最弱' : item.pct >= 22 ? '偏旺' : '平和'}
+                      </span>
+                      <div className="xs-el-meter-track h-2.5 flex-1 rounded-full bg-[var(--xs-bg-inset)]">
+                        <div
+                          style={{ width: `${Math.max(4, item.pct)}%` }}
+                          className={cn(
+                            'xs-el-meter-fill h-full rounded-full transition-all',
+                            ELEMENT_BAR_CLASS[item.element],
+                            isWeak && 'xs-el-meter-weak opacity-75',
+                          )}
+                        />
+                      </div>
+                      <span className="w-[54px] shrink-0 text-right text-[var(--xs-text-secondary)]">
+                        {item.pct}%
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--xs-bg-hover)] flex">
+                {detail.elements.items.map((item) => (
+                  <div
+                    key={item.element}
+                    style={{ width: `${item.pct}%` }}
+                    title={`${item.element} ${item.label}`}
+                    className={cn('h-full transition-all', ELEMENT_BAR_CLASS[item.element])}
+                  />
+                ))}
+              </div>
             )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] tabular-nums">
+              <div className="flex flex-wrap items-center gap-3">
+                {detail.elements.items.map((item) => (
+                  <span key={item.element} className="inline-flex items-center gap-1">
+                    <span className={cn('h-2 w-2 rounded-full', ELEMENT_BAR_CLASS[item.element])} />
+                    <span className="font-medium">{item.element}</span>
+                    <span className="text-[var(--xs-text-tertiary)]">{item.label}</span>
+                  </span>
+                ))}
+              </div>
+              {detail.elements.threeDimLine && (
+                <span
+                  className="text-[var(--xs-text-tertiary)] cursor-help border-b border-dotted border-[var(--xs-border-strong)]"
+                  title={detail.elements.threeDimDetails.join('\n')}
+                >
+                  {detail.elements.threeDimLine}
+                </span>
+              )}
+            </div>
           </div>
         </div>
       ) : (
@@ -724,6 +885,7 @@ export function MingpanBoard({
           )}
         </div>
       )}
+      </div>
     </Card>
   )
 }
