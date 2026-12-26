@@ -18,7 +18,15 @@ export const DEFAULT_PERSPECTIVE = Object.freeze({
 
 export class CliError extends Error {
   /**
-   * @param {{ code: string, message: string, exitCode?: number, details?: unknown, recoveryHint?: string | null }} options
+   * @param {{
+   *   code: string,
+   *   message: string,
+   *   exitCode?: number,
+   *   details?: unknown,
+   *   recoveryHint?: string | null,
+   *   clarification?: unknown,
+   *   perspective?: { id?: string, autoReset?: boolean, targetId?: string } | null,
+   * }} options
    */
   constructor({
     code,
@@ -26,6 +34,8 @@ export class CliError extends Error {
     exitCode = EXIT_CODES.VALIDATION_OR_POLICY,
     details = null,
     recoveryHint = null,
+    clarification = null,
+    perspective = null,
   }) {
     super(message)
     this.name = 'CliError'
@@ -33,6 +43,8 @@ export class CliError extends Error {
     this.exitCode = exitCode
     this.details = details
     this.recoveryHint = recoveryHint
+    this.clarification = clarification
+    this.perspective = perspective
   }
 }
 
