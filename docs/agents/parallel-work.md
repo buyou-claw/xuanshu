@@ -12,6 +12,7 @@ node scripts/worktree-create.mjs <name> --base main
 
 - 自动完成：建树（`.scratch/worktrees/<name>`）+ 建分支（默认 `fix/<name>`）+ 只链依赖（根 `node_modules` 与已存在的 `packages/*/node_modules`）。
 - `--dry-run` 仅打印计划；`--branch <name>` 覆盖分支名。
+- **当前现状（2026-12-27）**：主检出在 `fix/retro-all`，相对 `main`（`9db1539`）领先 9 笔待并回 main（`git rev-list --left-right --count main...HEAD` = `0 / 9`）；新 worktree 仍以 `--base main` 为准，合并前先确认这 9 笔已合入。
 
 ## 2. junction 跟穿（禁令）
 

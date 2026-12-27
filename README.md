@@ -1,4 +1,4 @@
-# 玄枢 XuanShu v1.0.0
+# 玄枢 XuanShu v1.1.0
 
 **玄枢 · 个人的 AI 化入口** —— 玄学为地基，谱为血肉，你为中枢。
 
@@ -29,7 +29,9 @@ scripts/
   package-win.mjs      零联网打包 Windows 产物（Electron 38 缓存 + 随包 Node 24 + 安全扫描）
   verify-package-win.mjs  干净隔离环境安装/启动/无底座降级/退出/卸载自检
   worktree-create.mjs  安全创建 worktree（依赖链接）
+  check-contracts.mjs  仓库契约与单真源一致性检查（verify:all 第 1 步：命令注册表、版本对齐、常量真源、文档链接）
   cleanup-worktrees.mjs  安全摘除 junction 后清理 worktree
+  lib/cleanup-junctions.mjs  清理 worktree 时的 junction/symlink 安全摘除库（禁跟穿删除）
   setup/horosa-v2-pin.json  唯一版本与 SHA256 钉版清单
 docs/
   adr/                 现行架构决策记录（0003–0008、0013–0014、0016–0019）
@@ -44,7 +46,7 @@ docs/
 ```bash
 pnpm install --frozen-lockfile              # 安装工作区依赖（5 个项目）
 pnpm dev                                    # 启动隔离实例（http://127.0.0.1:4318，数据在 .xuanshu-dev）
-pnpm verify:all                             # 执行 typecheck:v2 && test:v2 && build:v2
+pnpm verify:all                             # 执行 check:contracts && typecheck:v2 && test:v2 && build:v2
 pnpm test:v2                                # 运行全部 v2 单测与端到端集成测试
 pnpm cli -- help                            # 无头 Agent CLI（输出单行 JSON 信封，共 40 条命令）
 pnpm verify:agent-cli                       # 无桌面端纯 CLI 端到端 BOT 验收（离线 stub MCP）
@@ -86,11 +88,11 @@ node scripts/setup-v2.mjs --verify-only --home .xuanshu-dev
 
 - **`pnpm --config.verify-deps-before-run=false verify:all`（真实工具输出）**：
   - `typecheck:v2`：`tsc --noEmit -p tsconfig.json` 通过（0 错）
-  - `test:v2`：**Test Files 40 passed (40) · Tests 188 passed (188)**（91.69s）
-  - `build:v2`：`23` 个 JS 分片 + `1` 个 CSS（`dist/assets/index-cSw1TISk.js 67.57 kB │ gzip: 20.13 kB`、`dist/assets/index-DuGdDlQB.css 67.34 kB │ gzip: 13.31 kB`、`dist/assets/react-vendor-WWpmTZo5.js 142.92 kB │ gzip: 45.78 kB`、`dist/assets/markdown-vendor-CVu9NXAS.js 167.96 kB │ gzip: 50.98 kB`，5.83s）
-- **`node scripts/verify-agent-cli.mjs`（离线 stub MCP，真实工具输出）**：**11/11 PASS**（`commands=40`、`invocations=81`、`total=6, blocked=2`、`basis=horosa-relative`、`replayRejected=CONFIRM_REPLAYED`、`schemaVersion=5`、`portReleased=true`、`tempHomeRemoved=true`）—— 报告：`ux-reports/verify-agent-cli-2026-12-26T04-13-40-282Z/report.json`
-- **`node scripts/verify-agent-cli.mjs --with-real-horosa`（真实 `horosa-skill v0.57.0` MCP，真实工具输出）**：**11/11 PASS**（`commands=40`、`invocations=81`、`total=133, blocked=9`、`basis=horosa-relative`、`rikkeReused=true`、`schemaVersion=5`、`portReleased=true`、`tempHomeRemoved=true`）—— 报告：`ux-reports/verify-agent-cli-2026-12-26T04-15-52-169Z/report.json`
-- **真实系统 Edge 全旅程回归（`run-v2-journeys.mjs`，`schema=v5` + 离线 mock LLM，真实工具输出）**：**17/17 PASS**（`loadedJs=21/23`、`0 unexpected console errors`、`0 page errors`、`portReleased=true`、`mockMcpPortReleased=true`、`tempHomeRemoved=true`）—— 报告：`ux-reports/verify-xuanshu-v2-2026-12-26T04-19-11-365Z/report.json`
+  - `test:v2`：**Test Files 42 passed (42) · Tests 206 passed (206)**（68.26s，2026-12-27 复跑）
+  - `build:v2`：`23` 个 JS 分片 + `1` 个 CSS（`packages/xuanshu-web/dist/assets/index-CiNNTpws.js` 67,574 B、`index-DgWprQDJ.css` 67,400 B、`dist/assets/react-vendor-WWpmTZo5.js 142.92 kB │ gzip: 45.78 kB`、`dist/assets/markdown-vendor-CVu9NXAS.js 167.96 kB │ gzip: 50.98 kB`，5.83s）
+- **`node scripts/verify-agent-cli.mjs`（离线 stub MCP，真实工具输出）**：**11/11 PASS**（`commands=40`、`invocations=81`、`total=6, blocked=2`、`basis=horosa-relative`、`replayRejected=CONFIRM_REPLAYED`、`schemaVersion=5`、`portReleased=true`、`tempHomeRemoved=true`）—— 报告：`ux-reports/verify-agent-cli-2026-12-26T08-40-28-078Z/report.json`
+- **`node scripts/verify-agent-cli.mjs --with-real-horosa`（真实 `horosa-skill v0.57.0` MCP，真实工具输出）**：**11/11 PASS**（`commands=40`、`invocations=81`、`total=133, blocked=9`、`basis=horosa-relative`、`rikkeReused=true`、`schemaVersion=5`、`portReleased=true`、`tempHomeRemoved=true`）—— 报告：`ux-reports/verify-agent-cli-2026-12-26T04-48-27-818Z/report.json`
+- **真实系统 Edge 全旅程回归（`run-v2-journeys.mjs`，`schema=v5` + 离线 mock LLM，真实工具输出）**：**17/17 PASS**（`loadedJs=21/23`、`0 unexpected console errors`、`0 page errors`、`portReleased=true`、`mockMcpPortReleased=true`、`tempHomeRemoved=true`）—— 报告：`ux-reports/verify-xuanshu-v2-2026-12-26T08-45-58-619Z/report.json`
 
 ### 上一基线（2026-12-26 · v1.0.0 打包与真底座 Edge 实测）
 - **`pnpm package:win --skip-web-build`（真实工具输出）**：
@@ -106,3 +108,20 @@ node scripts/setup-v2.mjs --verify-only --home .xuanshu-dev
 ## 许可
 
 AGPL-3.0-only（与上游 `horosa-skill` 同许可）。玄学计算能力不自造——全部来自上游 `horosa-skill`。
+
+<!-- recent:begin -->
+## 最近更新
+
+> 本块由 `home\tools\repo-front\repo_front.py` 生成：每次合并/推送前重跑一次，**别手改**（手改会被下次生成覆盖）。
+
+| 日期 | 提交 | 变化 |
+|---|---|---|
+| 2026-12-26 | `cbb3a8f` | test(cli,server): 复用 touch keeper 与进程内写入以消除 30s 超时波动 |
+| 2026-12-26 | `1cf3c55` | merge: 合入 retro-cli-common CLI 公共辅助抽取与进程内测试提速 |
+| 2026-12-26 | `162df34` | merge: 合入 retro-flaky 禁用端口回避与合盘回读竞态修复 |
+| 2026-12-26 | `77a577c` | merge: 合入 retro-ci-contracts 契约门禁、CI 清理与 v1.1.0 对齐 |
+| 2026-12-26 | `e48c2ea` | merge: 合入 retro-docs 协作文档与实测坑点 |
+| 2026-12-26 | `ad44005` | refactor(cli,test): 抽取命令公共辅助并迁移纯逻辑测试为进程内调用 |
+| 2026-12-26 | `b0614ad` | fix(net,verify): 统一回避浏览器禁用端口并消除合盘重启回读等待竞态 |
+| 2026-12-26 | `e5bb1b3` | chore(ci,contracts): 新增 check-contracts 门禁、清理 CI 旧分支、接入 verify:agent-cli 并对齐 v1.1.0 |
+<!-- recent:end -->
