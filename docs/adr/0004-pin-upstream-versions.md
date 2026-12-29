@@ -20,3 +20,5 @@
 1. **horosa**：读新 release 的 `LESSONS.md` 新增条目 → 换钉死 wheel URL → 重装**同版本** runtime（禁止新树 + 旧 runtime 混跑）→ 重跑集成自检（八字出盘 + envelope + technique_card）；
 2. **DSH**：换 tag 重跑 profile 装配 → 验证补丁行 id 未漂移 → 重新验证首页槽位遮蔽与 priority；
 3. **星阙桌面端**：仅重新提取受影响的交互规格，代码不搬。
+
+> **现行口径（2026-12-27 注）**：本表数值已被独立版取代——horosa 现由 `scripts/setup/horosa-v2-pin.json` 钉 **v0.57.0**（交互参考 `Horosa-Windows v3.17.0`，见 `horosa-skill-v057/XUANSHU_REVISION.md`）；DSH 外壳与 `.upstream/` 克隆已按 ADR-0018 退役。此表保留为历史决策记录。

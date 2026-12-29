@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createCangStore, createPuStore, openXuanshuDb, refreshDigao } from '@xuanshu/core'
-import { runCli } from './helpers/run-cli.mjs'
+import { runCli, runCliInProcess } from './helpers/run-cli.mjs'
 
 const tempDirs = []
 function makeTempDir(prefix = 'xuanshu-cli-ds-') {
@@ -44,11 +44,11 @@ describe('xuanshu-cli · digao 与 shiji 命令', () => {
     writeFileSync(cangFile, 'secret', 'utf8')
     createCangStore(dataDir).register({ path: cangFile, name: '私密', tags: [] })
 
-    const blockedMount = await runCli(['digao', 'get', '--mount', 'cang-abc', '--home', home], { env })
+    const blockedMount = await runCliInProcess(['digao', 'get', '--mount', 'cang-abc', '--home', home], { env })
     expect(blockedMount.exitCode).toBe(2)
     expect(blockedMount.json.error.code).toBe('POLICY_BLOCKED')
 
-    const blockedPathMount = await runCli(['digao', 'get', '--mount', cangFile, '--home', home], { env })
+    const blockedPathMount = await runCliInProcess(['digao', 'get', '--mount', cangFile, '--home', home], { env })
     expect(blockedPathMount.exitCode).toBe(2)
     expect(blockedPathMount.json.error.code).toBe('POLICY_BLOCKED')
 
@@ -59,7 +59,7 @@ describe('xuanshu-cli · digao 与 shiji 命令', () => {
     await refreshDigao({ db: handle.db, dataDir, puStore, useAi: false })
     handle.close()
 
-    const got = await runCli(['digao', 'get', '--home', home], { env })
+    const got = await runCliInProcess(['digao', 'get', '--home', home], { env })
     expect(got.exitCode).toBe(0)
     expect(got.json.data.updatedAt).toBeTruthy()
     expect(got.json.data.rawMarkdown).toContain('方向')
@@ -92,7 +92,7 @@ describe('xuanshu-cli · digao 与 shiji 命令', () => {
     `).run(now, now, now, now)
     handle.close()
 
-    const listAll = await runCli(['shiji', 'list', '--home', home], { env })
+    const listAll = await runCliInProcess(['shiji', 'list', '--home', home], { env })
     expect(listAll.exitCode).toBe(0)
     expect(listAll.json.data.items.map((e) => e.id).sort()).toEqual(['sj-active', 'sj-frozen'])
     const frozenItem = listAll.json.data.items.find((e) => e.id === 'sj-frozen')
@@ -100,12 +100,12 @@ describe('xuanshu-cli · digao 与 shiji 命令', () => {
     expect(frozenItem.deleted).toBe(false)
 
     // 删除不存在的 id
-    const missing = await runCli(['shiji', 'delete', '--id', 'sj-nope', '--home', home], { env })
+    const missing = await runCliInProcess(['shiji', 'delete', '--id', 'sj-nope', '--home', home], { env })
     expect(missing.exitCode).toBe(2)
     expect(missing.json.error.code).toBe('NOT_FOUND')
 
     // 两段式删除预览：零修改
-    const delPreview = await runCli(['shiji', 'delete', '--id', 'sj-active', '--home', home], { env })
+    const delPreview = await runCliInProcess(['shiji', 'delete', '--id', 'sj-active', '--home', home], { env })
     expect(delPreview.exitCode).toBe(0)
     expect(delPreview.json.data.applied).toBe(false)
     expect(delPreview.json.confirmation.required).toBe(true)
@@ -115,7 +115,7 @@ describe('xuanshu-cli · digao 与 shiji 命令', () => {
     const token = delPreview.json.confirmation.token
 
     // 参数/目标不匹配拒绝
-    const mismatch = await runCli(
+    const mismatch = await runCliInProcess(
       ['shiji', 'delete', '--id', 'sj-frozen', '--confirm', token, '--home', home],
       { env },
     )
@@ -123,11 +123,11 @@ describe('xuanshu-cli · digao 与 shiji 命令', () => {
     expect(mismatch.json.error.code).toBe('CONFIRM_MISMATCH')
 
     // 预览后依然活跃
-    const stillActive = await runCli(['shiji', 'list', '--home', home], { env })
+    const stillActive = await runCliInProcess(['shiji', 'list', '--home', home], { env })
     expect(stillActive.json.data.items.map((e) => e.id)).toContain('sj-active')
 
     // 携带匹配凭证执行软删（写入墓碑）
-    const deleted = await runCli(
+    const deleted = await runCliInProcess(
       ['shiji', 'delete', '--id', 'sj-active', '--confirm', token, '--home', home],
       { env },
     )
@@ -138,7 +138,7 @@ describe('xuanshu-cli · digao 与 shiji 命令', () => {
     expect(deleted.json.data.entry.frozen).toBe(false)
 
     // 重放拒绝
-    const replay = await runCli(
+    const replay = await runCliInProcess(
       ['shiji', 'delete', '--id', 'sj-active', '--confirm', token, '--home', home],
       { env },
     )
@@ -146,23 +146,23 @@ describe('xuanshu-cli · digao 与 shiji 命令', () => {
     expect(['ALREADY_DELETED', 'CONFIRM_REPLAYED']).toContain(replay.json.error.code)
 
     // 默认 list 隐藏已删墓碑；--include-deleted 显示
-    const withoutDeleted = await runCli(['shiji', 'list', '--home', home], { env })
+    const withoutDeleted = await runCliInProcess(['shiji', 'list', '--home', home], { env })
     expect(withoutDeleted.json.data.items.map((e) => e.id)).toEqual(['sj-frozen'])
 
-    const withDeleted = await runCli(['shiji', 'list', '--include-deleted', '--home', home], { env })
+    const withDeleted = await runCliInProcess(['shiji', 'list', '--include-deleted', '--home', home], { env })
     expect(withDeleted.json.data.items.map((e) => e.id).sort()).toEqual(['sj-active', 'sj-frozen'])
 
     // 显式 restore 清除墓碑
-    const restored = await runCli(['shiji', 'restore', '--id', 'sj-active', '--home', home], { env })
+    const restored = await runCliInProcess(['shiji', 'restore', '--id', 'sj-active', '--home', home], { env })
     expect(restored.exitCode).toBe(0)
     expect(restored.json.data.restored).toBe(true)
     expect(restored.json.data.entry.deleted).toBe(false)
 
-    const afterRestore = await runCli(['shiji', 'list', '--home', home], { env })
+    const afterRestore = await runCliInProcess(['shiji', 'list', '--home', home], { env })
     expect(afterRestore.json.data.items.map((e) => e.id).sort()).toEqual(['sj-active', 'sj-frozen'])
 
     // 恢复后再次重放已消费的旧 delete token，必须严格返回 CONFIRM_REPLAYED
-    const replayAfterRestore = await runCli(
+    const replayAfterRestore = await runCliInProcess(
       ['shiji', 'delete', '--id', 'sj-active', '--confirm', token, '--home', home],
       { env },
     )

@@ -10,7 +10,7 @@ import {
   stopManagedHorosa,
 } from '@xuanshu/core'
 import { withHorosaLease } from '../src/index.mjs'
-import { WORKTREE_ROOT, runCli } from './helpers/run-cli.mjs'
+import { WORKTREE_ROOT, runCli, runCliInProcess } from './helpers/run-cli.mjs'
 
 const STUB_SERVER = join(WORKTREE_ROOT, 'packages', 'xuanshu-core', 'test', 'fixtures', 'stub-horosa-mcp.mjs')
 const STUB_LAUNCHER_JSON = JSON.stringify([process.execPath, STUB_SERVER])
@@ -91,7 +91,7 @@ afterEach(async () => {
 
 describe('xuanshu-cli · horosa status / start / stop 与 withHorosaLease', () => {
   it('help 列出 horosa status / start / stop，且纯本地命令与 horosa status 不产生租约或状态文件', async () => {
-    const help = await runCli(['help'])
+    const help = await runCliInProcess(['help'])
     expect(help.exitCode).toBe(0)
     expectSingleEnvelope(help)
     const names = help.json.data.commands.map((c) => c.name)
@@ -107,7 +107,7 @@ describe('xuanshu-cli · horosa status / start / stop 与 withHorosaLease', () =
       [HOROSA_LAUNCHER_ENV]: undefined,
     }
 
-    const doc = await runCli(['doctor', '--home', home], { env })
+    const doc = await runCliInProcess(['doctor', '--home', home], { env })
     expect(doc.exitCode).toBe(0)
     expectSingleEnvelope(doc)
     expect(readdirSync(home)).toEqual([])
@@ -126,7 +126,7 @@ describe('xuanshu-cli · horosa status / start / stop 与 withHorosaLease', () =
 
   it('horosa start --ephemeral 明确拒绝并返回退出码 2', async () => {
     const home = makeTempHome('xs-cli-horosa-eph-arg-')
-    const res = await runCli(['horosa', 'start', '--home', home, '--ephemeral'])
+    const res = await runCliInProcess(['horosa', 'start', '--home', home, '--ephemeral'])
     expect(res.exitCode).toBe(2)
     expectSingleEnvelope(res)
     expect(res.json.ok).toBe(false)
@@ -147,7 +147,7 @@ describe('xuanshu-cli · horosa status / start / stop 与 withHorosaLease', () =
       res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { serverInfo: { version: '0.57.0' } } }))
     })
 
-    const start = await runCli(['horosa', 'start', '--home', home, '--port', String(ext.port)])
+    const start = await runCliInProcess(['horosa', 'start', '--home', home, '--port', String(ext.port)])
     expect(start.exitCode).toBe(0)
     expectSingleEnvelope(start)
     expect(start.json.ok).toBe(true)
@@ -157,14 +157,14 @@ describe('xuanshu-cli · horosa status / start / stop 与 withHorosaLease', () =
     expect(start.json.data.verdict).toBe('horosa-ready')
     expect(existsSync(resolveHorosaLeasePath(join(home, 'xuanshu')))).toBe(false)
 
-    const stop = await runCli(['horosa', 'stop', '--home', home, '--port', String(ext.port)])
+    const stop = await runCliInProcess(['horosa', 'stop', '--home', home, '--port', String(ext.port)])
     expect(stop.exitCode).toBe(0)
     expectSingleEnvelope(stop)
     expect(stop.json.ok).toBe(true)
     expect(stop.json.data.stopped).toBe(false)
     expect(stop.json.data.verdict).toBe('horosa-ready')
 
-    const status = await runCli(['horosa', 'status', '--home', home, '--port', String(ext.port)])
+    const status = await runCliInProcess(['horosa', 'status', '--home', home, '--port', String(ext.port)])
     expect(status.exitCode).toBe(0)
     expect(status.json.data.endpoint.verdict).toBe('horosa-ready')
   })
@@ -176,7 +176,7 @@ describe('xuanshu-cli · horosa status / start / stop 与 withHorosaLease', () =
       res.end('foreign')
     })
 
-    const occ = await runCli(['horosa', 'start', '--home', home, '--port', String(foreign.port)], {
+    const occ = await runCliInProcess(['horosa', 'start', '--home', home, '--port', String(foreign.port)], {
       env: {
         HOROSA_RUNTIME_ROOT: join(home, 'no-runtime'),
         XUANSHU_CACHE_DIR: join(home, 'no-cache'),
@@ -191,7 +191,7 @@ describe('xuanshu-cli · horosa status / start / stop 与 withHorosaLease', () =
     expect(readdirSync(home)).toEqual([])
 
     const freePort = await getFreePort()
-    const miss = await runCli(['horosa', 'start', '--home', home, '--port', String(freePort)], {
+    const miss = await runCliInProcess(['horosa', 'start', '--home', home, '--port', String(freePort)], {
       env: {
         HOROSA_RUNTIME_ROOT: join(home, 'no-runtime'),
         XUANSHU_CACHE_DIR: join(home, 'no-cache'),
@@ -226,7 +226,7 @@ describe('xuanshu-cli · horosa status / start / stop 与 withHorosaLease', () =
     const token = readFileSync(tokenPath, 'utf8').trim()
     expect(s1.stdout).not.toContain(token)
 
-    const s2 = await runCli(['horosa', 'start', '--home', home1, '--port', String(port1)], { env })
+    const s2 = await runCliInProcess(['horosa', 'start', '--home', home1, '--port', String(port1)], { env })
     expect(s2.exitCode).toBe(0)
     expectSingleEnvelope(s2)
     expect(s2.json.data.started).toBe(false)
@@ -235,7 +235,7 @@ describe('xuanshu-cli · horosa status / start / stop 与 withHorosaLease', () =
     expect(s2.json.data.pid).toBe(s1.json.data.pid)
     expect(s2.stdout).not.toContain(token)
 
-    const st = await runCli(['horosa', 'status', '--home', home1, '--port', String(port1)], { env })
+    const st = await runCliInProcess(['horosa', 'status', '--home', home1, '--port', String(port1)], { env })
     expect(st.exitCode).toBe(0)
     expect(st.json.data.managed).toBe(true)
     expect(st.json.data.alive).toBe(true)
@@ -255,7 +255,7 @@ describe('xuanshu-cli · horosa status / start / stop 与 withHorosaLease', () =
     const home2 = makeTempHome('xs-cli-horosa-ttl-')
     const dataDir2 = trackDataDir(home2)
     const port2 = await getFreePort()
-    const s3 = await runCli(['horosa', 'start', '--home', home2, '--port', String(port2), '--idle-ttl-ms', '450'], { env })
+    const s3 = await runCliInProcess(['horosa', 'start', '--home', home2, '--port', String(port2), '--idle-ttl-ms', '450'], { env })
     expect(s3.exitCode).toBe(0)
     expect(s3.json.data.started).toBe(true)
     const gone = await waitFor(
@@ -311,7 +311,7 @@ describe('xuanshu-cli · horosa status / start / stop 与 withHorosaLease', () =
       },
     )
 
-    const afterExt = await runCli(['horosa', 'status', '--home', home, '--port', String(ext.port)])
+    const afterExt = await runCliInProcess(['horosa', 'status', '--home', home, '--port', String(ext.port)])
     expect(afterExt.exitCode).toBe(0)
     expect(afterExt.json.data.endpoint.verdict).toBe('horosa-ready')
   })

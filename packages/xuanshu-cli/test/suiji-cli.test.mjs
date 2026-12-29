@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openXuanshuDb } from '@xuanshu/core'
-import { runCli } from './helpers/run-cli.mjs'
+import { runCli, runCliInProcess } from './helpers/run-cli.mjs'
 
 const tempDirs = []
 function makeTempDir(prefix = 'xuanshu-cli-suiji-') {
@@ -40,13 +40,13 @@ describe('xuanshu-cli · suiji 命令集', () => {
     expect(emptyList.json.data.items).toEqual([])
     expect(existsSync(dbPath)).toBe(false)
 
-    const emptySearch = await runCli(['suiji', 'search', '--query', '睡眠', '--home', home], { env })
+    const emptySearch = await runCliInProcess(['suiji', 'search', '--query', '睡眠', '--home', home], { env })
     expect(emptySearch.exitCode).toBe(0)
     expect(emptySearch.json.data.items).toEqual([])
     expect(existsSync(dbPath)).toBe(false)
 
     // 藏库 --mount 拦截
-    const blocked = await runCli(['suiji', 'list', '--mount', 'cang-private', '--home', home], { env })
+    const blocked = await runCliInProcess(['suiji', 'list', '--mount', 'cang-private', '--home', home], { env })
     expect(blocked.exitCode).toBe(2)
     expect(blocked.json.error.code).toBe('POLICY_BLOCKED')
 
@@ -69,7 +69,7 @@ describe('xuanshu-cli · suiji 命令集', () => {
     expect(existsSync(join(dataDir, 'horosa-lease.json'))).toBe(false)
 
     // 显式记到 partner，当次结束后无状态自动回到 self
-    const addPartner = await runCli(
+    const addPartner = await runCliInProcess(
       ['suiji', 'add', '--content', '伴侣今天去复诊一切顺利', '--date', '2026-12-20', '--tags', '复盘', '--profile', 'partner', '--home', home],
       { env },
     )
@@ -79,29 +79,29 @@ describe('xuanshu-cli · suiji 命令集', () => {
     const partnerId = addPartner.json.data.entry.id
 
     // 默认 list 与 search 均只返回 self，绝不泄漏 partner
-    const listSelf = await runCli(['suiji', 'list', '--home', home], { env })
+    const listSelf = await runCliInProcess(['suiji', 'list', '--home', home], { env })
     expect(listSelf.exitCode).toBe(0)
     expect(listSelf.json.perspective).toEqual({ id: 'self', autoReset: true, targetId: 'self' })
     expect(listSelf.json.data.items.map((x) => x.id)).toEqual([selfId])
 
-    const searchSelf = await runCli(
+    const searchSelf = await runCliInProcess(
       ['suiji', 'search', '--query', '复', '--from', '2026-12-19', '--to', '2026-12-21', '--tag', '复盘', '--home', home],
       { env },
     )
     expect(searchSelf.exitCode).toBe(0)
     expect(searchSelf.json.data.items.map((x) => x.id)).toEqual([selfId])
 
-    const listPartner = await runCli(['suiji', 'list', '--profile', 'partner', '--home', home], { env })
+    const listPartner = await runCliInProcess(['suiji', 'list', '--profile', 'partner', '--home', home], { env })
     expect(listPartner.exitCode).toBe(0)
     expect(listPartner.json.perspective).toEqual({ id: 'self', autoReset: true, targetId: 'partner' })
     expect(listPartner.json.data.items.map((x) => x.id)).toEqual([partnerId])
 
     // 参数校验
-    const badDate = await runCli(['suiji', 'add', '--content', 'bad', '--date', '2026-02-30', '--home', home], { env })
+    const badDate = await runCliInProcess(['suiji', 'add', '--content', 'bad', '--date', '2026-02-30', '--home', home], { env })
     expect(badDate.exitCode).toBe(2)
-    const badProfile = await runCli(['suiji', 'add', '--content', 'bad', '--profile', '../escape', '--home', home], { env })
+    const badProfile = await runCliInProcess(['suiji', 'add', '--content', 'bad', '--profile', '../escape', '--home', home], { env })
     expect(badProfile.exitCode).toBe(2)
-    const missingQuery = await runCli(['suiji', 'search', '--home', home], { env })
+    const missingQuery = await runCliInProcess(['suiji', 'search', '--home', home], { env })
     expect(missingQuery.exitCode).toBe(2)
     expect(missingQuery.json.error.code).toBe('INVALID_ARGS')
   })
@@ -111,17 +111,17 @@ describe('xuanshu-cli · suiji 命令集', () => {
     const dbPath = join(home, 'xuanshu', 'xuanshu.db')
     const env = envFor(home)
 
-    const a = await runCli(['suiji', 'add', '--content', '待删随记 A', '--date', '2026-12-22', '--home', home], { env })
-    const b = await runCli(['suiji', 'add', '--content', '保留随记 B', '--date', '2026-12-23', '--home', home], { env })
+    const a = await runCliInProcess(['suiji', 'add', '--content', '待删随记 A', '--date', '2026-12-22', '--home', home], { env })
+    const b = await runCliInProcess(['suiji', 'add', '--content', '保留随记 B', '--date', '2026-12-23', '--home', home], { env })
     const idA = a.json.data.entry.id
     const idB = b.json.data.entry.id
 
-    const missing = await runCli(['suiji', 'delete', '--id', 'suiji-nope', '--home', home], { env })
+    const missing = await runCliInProcess(['suiji', 'delete', '--id', 'suiji-nope', '--home', home], { env })
     expect(missing.exitCode).toBe(2)
     expect(missing.json.error.code).toBe('NOT_FOUND')
 
     // 预览阶段零写入
-    const preview = await runCli(['suiji', 'delete', '--id', idA, '--home', home], { env })
+    const preview = await runCliInProcess(['suiji', 'delete', '--id', idA, '--home', home], { env })
     expect(preview.exitCode).toBe(0)
     expect(preview.json.data.applied).toBe(false)
     expect(preview.json.confirmation.required).toBe(true)
@@ -129,43 +129,43 @@ describe('xuanshu-cli · suiji 命令集', () => {
     expect(preview.json.confirmation.targetId).toBe(idA)
     const token = preview.json.confirmation.token
 
-    const stillThere = await runCli(['suiji', 'list', '--home', home], { env })
+    const stillThere = await runCliInProcess(['suiji', 'list', '--home', home], { env })
     expect(stillThere.json.data.items.map((x) => x.id).sort()).toEqual([idA, idB].sort())
 
     // 目标不匹配拒绝
-    const mismatch = await runCli(['suiji', 'delete', '--id', idB, '--confirm', token, '--home', home], { env })
+    const mismatch = await runCliInProcess(['suiji', 'delete', '--id', idB, '--confirm', token, '--home', home], { env })
     expect(mismatch.exitCode).toBe(2)
     expect(mismatch.json.error.code).toBe('CONFIRM_MISMATCH')
 
     // 过期凭证拒绝
-    const expiredPreview = await runCli(['suiji', 'delete', '--id', idB, '--home', home], { env })
+    const expiredPreview = await runCliInProcess(['suiji', 'delete', '--id', idB, '--home', home], { env })
     const expiredToken = expiredPreview.json.confirmation.token
     const handle = openXuanshuDb({ dbPath })
     handle.db.prepare('UPDATE agent_confirm_tokens SET expires_at = ? WHERE token = ?')
       .run('2020-01-01T00:00:00.000Z', expiredToken)
     handle.close()
 
-    const expiredRes = await runCli(['suiji', 'delete', '--id', idB, '--confirm', expiredToken, '--home', home], { env })
+    const expiredRes = await runCliInProcess(['suiji', 'delete', '--id', idB, '--confirm', expiredToken, '--home', home], { env })
     expect(expiredRes.exitCode).toBe(2)
     expect(expiredRes.json.error.code).toBe('CONFIRM_EXPIRED')
 
     // 有效凭证软删
-    const deleted = await runCli(['suiji', 'delete', '--id', idA, '--confirm', token, '--home', home], { env })
+    const deleted = await runCliInProcess(['suiji', 'delete', '--id', idA, '--confirm', token, '--home', home], { env })
     expect(deleted.exitCode).toBe(0)
     expect(deleted.json.data.applied).toBe(true)
     expect(deleted.json.data.deleted).toBe(true)
     expect(deleted.json.data.entry.deleted).toBe(true)
 
     // 重放拒绝（必须返回 CONFIRM_REPLAYED）
-    const replay = await runCli(['suiji', 'delete', '--id', idA, '--confirm', token, '--home', home], { env })
+    const replay = await runCliInProcess(['suiji', 'delete', '--id', idA, '--confirm', token, '--home', home], { env })
     expect(replay.exitCode).toBe(2)
     expect(replay.json.error.code).toBe('CONFIRM_REPLAYED')
 
     // 默认 list 隐藏已删；--include-deleted 可见
-    const activeOnly = await runCli(['suiji', 'list', '--home', home], { env })
+    const activeOnly = await runCliInProcess(['suiji', 'list', '--home', home], { env })
     expect(activeOnly.json.data.items.map((x) => x.id)).toEqual([idB])
 
-    const withDeleted = await runCli(['suiji', 'list', '--include-deleted', '--home', home], { env })
+    const withDeleted = await runCliInProcess(['suiji', 'list', '--include-deleted', '--home', home], { env })
     expect(withDeleted.json.data.items.map((x) => x.id).sort()).toEqual([idA, idB].sort())
   })
 })

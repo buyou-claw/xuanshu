@@ -19,6 +19,7 @@ import {
   searchCities,
 } from '@xuanshu/core'
 import { CliError, EXIT_CODES, createOkEnvelope } from '../envelope.mjs'
+import { parseIntRangeFlag } from './common.mjs'
 import {
   consumeConfirmation,
   guardCommandMountFlag,
@@ -28,27 +29,6 @@ import {
   resolveContextPaths,
 } from './guards.mjs'
 import { withHorosaLease } from './horosa.mjs'
-
-function parseLimitFlag(raw, fallback = 20) {
-  if (raw === undefined || raw === null) return fallback
-  const s = String(raw).trim()
-  if (!/^\d+$/.test(s)) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `非法参数 --limit：${String(raw)}（应为 1～50 整数）。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  const n = Number(s)
-  if (!Number.isInteger(n) || n < 1 || n > 50) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `参数 --limit 超出范围：${n}（应为 1～50）。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  return n
-}
 
 function buildChartFactsAndEvidence(snapshot) {
   const profileId = snapshot?.profile?.id || 'self'
@@ -389,7 +369,7 @@ export function createBaziCommands() {
         const { dataDir } = resolveContextPaths(ctx)
         guardCommandMountFlag(ctx.flags, { dataDir, env: ctx.env })
         const query = typeof ctx.flags.query === 'string' ? ctx.flags.query.trim() : ''
-        const limit = parseLimitFlag(ctx.flags.limit, 20)
+        const limit = parseIntRangeFlag(ctx.flags, 'limit', { min: 1, max: 50, defaultValue: 20 })
         const cities = searchCities(query, limit)
         return createOkEnvelope({
           command: 'bazi.cities',

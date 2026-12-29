@@ -3,7 +3,7 @@
  */
 export const APP_ID = 'xuanshu'
 export const APP_NAME = '玄枢'
-export const APP_VERSION = '1.0.0'
+export const APP_VERSION = '1.1.0'
 
 /** 默认仅绑定回环地址，绝不暴露至局域网。 */
 export const DEFAULT_HOST = '127.0.0.1'

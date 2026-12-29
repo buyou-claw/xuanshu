@@ -6,7 +6,6 @@
  *   - read：标记触达记录已读（共享 SQLite `touch_ledger`）
  */
 import { existsSync } from 'node:fs'
-import { DatabaseSync } from 'node:sqlite'
 import {
   HOROSA_PORT,
   SuijiError,
@@ -19,28 +18,19 @@ import {
   openXuanshuDb,
 } from '@xuanshu/core'
 import { CliError, EXIT_CODES, createOkEnvelope } from '../envelope.mjs'
+import {
+  openDbReadOnlyIfExists,
+  parseIntRangeFlag,
+  parseStrictBooleanFlag,
+  requireIdFlag,
+  tableExists,
+} from './common.mjs'
 import { guardCommandMountFlag, resolveContextPaths } from './guards.mjs'
 import { withHorosaLease } from './horosa.mjs'
 
+export { parseStrictBooleanFlag }
+
 const VALID_TOUCH_KINDS = new Set(['rikke', 'wansheng'])
-
-export function parseStrictBooleanFlag(flags, name, defaultValue = false) {
-  const raw = flags?.[name]
-  if (raw === undefined) return defaultValue
-  if (typeof raw === 'boolean') return raw
-  if (raw === 'true') return true
-  if (raw === 'false') return false
-  throw new CliError({
-    code: 'INVALID_ARGS',
-    message: `布尔参数 --${name} 仅接受 true/false 或不带值。`,
-    exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-  })
-}
-
-function parseOptionalBooleanFlag(flags, name) {
-  if (flags?.[name] === undefined) return undefined
-  return parseStrictBooleanFlag(flags, name)
-}
 
 function parseTargetDate(flags, timezone) {
   const raw = flags?.date
@@ -79,41 +69,12 @@ function parseKindFilter(flags) {
 }
 
 function parseTouchLimit(flags) {
-  if (flags?.limit === undefined) return 30
-  const s = String(flags.limit).trim()
-  if (!/^\d+$/.test(s)) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: '参数 --limit 必须是 1～200 的整数。',
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  const n = Number(s)
-  if (!Number.isInteger(n) || n < 1 || n > 200) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: '参数 --limit 必须是 1～200 的整数。',
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  return n
-}
-
-function requireIdFlag(flags) {
-  if (typeof flags?.id !== 'string' || !flags.id.trim()) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: '缺少有效参数 --id。',
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  return flags.id.trim()
-}
-
-function tableExists(db, name) {
-  return Boolean(
-    db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(name),
-  )
+  return parseIntRangeFlag(flags, 'limit', {
+    min: 1,
+    max: 200,
+    defaultValue: 30,
+    message: '参数 --limit 必须是 1～200 的整数。',
+  })
 }
 
 function readScheduleTimesMap(db) {
@@ -124,43 +85,34 @@ function readScheduleTimesMap(db) {
 }
 
 function readScheduleTimezoneReadOnly(dbPath, kind) {
-  if (!existsSync(dbPath)) return 'Asia/Shanghai'
-  let db
+  const db = openDbReadOnlyIfExists(dbPath, { requiredTables: ['schedules'] })
+  if (!db) return 'Asia/Shanghai'
   try {
-    db = new DatabaseSync(dbPath, { readOnly: true })
-    db.exec('PRAGMA busy_timeout = 5000;')
-    if (!tableExists(db, 'schedules')) return 'Asia/Shanghai'
     const row = db.prepare('SELECT timezone FROM schedules WHERE kind = ?').get(kind)
     return row?.timezone || 'Asia/Shanghai'
   } finally {
-    try { db?.close() } catch { /* ignore */ }
+    try { db.close() } catch { /* ignore */ }
   }
 }
 
 function findExistingTouchReadOnly(dbPath, kind, targetDate) {
-  if (!existsSync(dbPath)) return null
-  let db
+  const db = openDbReadOnlyIfExists(dbPath, { requiredTables: ['touch_ledger'] })
+  if (!db) return null
   try {
-    db = new DatabaseSync(dbPath, { readOnly: true })
-    db.exec('PRAGMA busy_timeout = 5000;')
-    if (!tableExists(db, 'touch_ledger')) return null
     const row = db
       .prepare('SELECT * FROM touch_ledger WHERE kind = ? AND target_date = ? ORDER BY created_at DESC LIMIT 1')
       .get(kind, targetDate)
     if (!row) return null
     return mapTouchRow(row, readScheduleTimesMap(db))
   } finally {
-    try { db?.close() } catch { /* ignore */ }
+    try { db.close() } catch { /* ignore */ }
   }
 }
 
 function readTouchListReadOnly(dbPath, { kind, unreadOnly, limit }) {
-  if (!existsSync(dbPath)) return { initialized: false, items: [] }
-  let db
+  const db = openDbReadOnlyIfExists(dbPath, { requiredTables: ['touch_ledger'] })
+  if (!db) return { initialized: false, items: [] }
   try {
-    db = new DatabaseSync(dbPath, { readOnly: true })
-    db.exec('PRAGMA busy_timeout = 5000;')
-    if (!tableExists(db, 'touch_ledger')) return { initialized: false, items: [] }
     const clauses = []
     const params = []
     if (kind) {
@@ -372,7 +324,7 @@ export function createTouchCommands() {
         const { dataDir, dbPath } = resolveContextPaths(ctx)
         guardCommandMountFlag(ctx.flags, { dataDir, env: ctx.env })
         const kind = parseKindFilter(ctx.flags)
-        const unreadOnly = Boolean(parseOptionalBooleanFlag(ctx.flags, 'unread'))
+        const unreadOnly = parseStrictBooleanFlag(ctx.flags, 'unread', false)
         const limit = parseTouchLimit(ctx.flags)
         const { initialized, items } = readTouchListReadOnly(dbPath, { kind, unreadOnly, limit })
 

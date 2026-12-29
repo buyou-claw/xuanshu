@@ -90,7 +90,10 @@ export function readConfirmFlag(flags) {
   return flags.confirm.trim()
 }
 
-export function issueConfirmation({ dbPath, action, targetId, payload, preview }) {
+export function issueConfirmation({ db, dbPath, action, targetId, payload, preview }) {
+  if (db) {
+    return issueConfirmToken(db, { action, targetId, payload, preview })
+  }
   const handle = openXuanshuDb({ dbPath })
   try {
     return issueConfirmToken(handle.db, { action, targetId, payload, preview })
@@ -119,7 +122,14 @@ export function peekConfirmation({ dbPath, token, action, targetId, payload }) {
   }
 }
 
-export function consumeConfirmation({ dbPath, token, action, targetId, payload }) {
+export function consumeConfirmation({ db, dbPath, token, action, targetId, payload }) {
+  if (db) {
+    try {
+      return consumeConfirmToken(db, { token, action, targetId, payload })
+    } catch (error) {
+      rethrowAsCliError(error)
+    }
+  }
   if (!existsSync(dbPath)) {
     throw new CliError({
       code: 'CONFIRM_INVALID',

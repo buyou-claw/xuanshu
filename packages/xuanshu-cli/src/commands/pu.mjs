@@ -6,28 +6,16 @@
  *   - 严守 `_base` 只读保护与路径越界拦截；
  *   - `--content-file` 与 `--mount` 统一经 `assertAgentSafePath` / `assertAgentSafeMountId` 守卫。
  */
-import { existsSync, readFileSync, statSync } from 'node:fs'
 import { createPuStore, puSlug } from '@xuanshu/core'
 import { CliError, EXIT_CODES, createOkEnvelope } from '../envelope.mjs'
+import { readGuardedTextFile, requireStringFlag } from './common.mjs'
 import {
   consumeConfirmation,
   guardCommandMountFlag,
-  guardSafePath,
   issueConfirmation,
   readConfirmFlag,
   resolveContextPaths,
 } from './guards.mjs'
-
-function requireNonBlankString(value, flagName) {
-  if (typeof value !== 'string' || !value.trim()) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `缺少有效参数 --${flagName}。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  return value.trim()
-}
 
 function assertNotBaseToken(value, message) {
   if (String(value ?? '').trim().toLowerCase() === '_base') {
@@ -86,24 +74,13 @@ function resolveBodyFromFlags(flags, { dataDir, env }) {
     return flags.content.trim()
   }
   if (hasFile) {
-    const fileFlag = requireNonBlankString(flags['content-file'], 'content-file')
-    const safePath = guardSafePath(fileFlag, { dataDir, env })
-    if (!existsSync(safePath)) {
-      throw new CliError({
-        code: 'NOT_FOUND',
-        message: `找不到内容文件：${fileFlag}`,
-        exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-      })
-    }
-    const st = statSync(safePath)
-    if (!st.isFile()) {
-      throw new CliError({
-        code: 'INVALID_ARGS',
-        message: '参数 --content-file 必须指向普通文件。',
-        exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-      })
-    }
-    return readFileSync(safePath, 'utf8').trim()
+    const fileFlag = requireStringFlag(flags, 'content-file')
+    return readGuardedTextFile(fileFlag, {
+      dataDir,
+      env,
+      flagName: 'content-file',
+      notFoundMessage: `找不到内容文件：${fileFlag}`,
+    })
   }
   return undefined
 }
@@ -199,7 +176,7 @@ export function createPuCommands() {
       run(ctx) {
         const { dataDir } = resolveContextPaths(ctx)
         guardCommandMountFlag(ctx.flags, { dataDir, env: ctx.env })
-        const slug = requireNonBlankString(ctx.flags.slug, 'slug')
+        const slug = requireStringFlag(ctx.flags, 'slug')
         const pu = readPuSafe(createPuStore(dataDir), slug)
         if (!pu) {
           throw new CliError({
@@ -237,7 +214,7 @@ export function createPuCommands() {
       run(ctx) {
         const { dataDir, dbPath } = resolveContextPaths(ctx)
         guardCommandMountFlag(ctx.flags, { dataDir, env: ctx.env })
-        const name = requireNonBlankString(ctx.flags.name, 'name')
+        const name = requireStringFlag(ctx.flags, 'name')
         const slug = deriveSlugFromName(name)
         const level = parseLevelFlag(ctx.flags.level, 'optional')
         const tags = parseTagsFlag(ctx.flags.tags) ?? []
@@ -330,7 +307,7 @@ export function createPuCommands() {
       run(ctx) {
         const { dataDir, dbPath } = resolveContextPaths(ctx)
         guardCommandMountFlag(ctx.flags, { dataDir, env: ctx.env })
-        const slug = requireNonBlankString(ctx.flags.slug, 'slug')
+        const slug = requireStringFlag(ctx.flags, 'slug')
         assertNotBaseToken(slug)
 
         const puStore = createPuStore(dataDir)
@@ -344,7 +321,7 @@ export function createPuCommands() {
         }
 
         const nextBody = resolveBodyFromFlags(ctx.flags, { dataDir, env: ctx.env })
-        const nextTitle = ctx.flags.name !== undefined ? requireNonBlankString(ctx.flags.name, 'name') : existing.title
+        const nextTitle = ctx.flags.name !== undefined ? requireStringFlag(ctx.flags, 'name') : existing.title
         const nextLevel = parseLevelFlag(ctx.flags.level, existing.level)
         const parsedTags = parseTagsFlag(ctx.flags.tags)
         const nextTags = parsedTags !== undefined ? parsedTags : (existing.tags ?? [])
@@ -445,7 +422,7 @@ export function createPuCommands() {
       run(ctx) {
         const { dataDir, dbPath } = resolveContextPaths(ctx)
         guardCommandMountFlag(ctx.flags, { dataDir, env: ctx.env })
-        const slug = requireNonBlankString(ctx.flags.slug, 'slug')
+        const slug = requireStringFlag(ctx.flags, 'slug')
         assertNotBaseToken(slug)
 
         const puStore = createPuStore(dataDir)

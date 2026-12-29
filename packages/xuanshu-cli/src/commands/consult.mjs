@@ -7,8 +7,7 @@
  *   - 随记严格按目标 `profileId` 隔离并受预算上限约束；
  *   - 所有挂载项硬拒藏库（cang-* / 藏库路径）、凭据、~/.dsh 与未登记挂载项。
  */
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { DatabaseSync } from 'node:sqlite'
+import { existsSync } from 'node:fs'
 import {
   DEFAULT_SUIJI_BUDGET,
   PROFILE_ID_RE,
@@ -18,7 +17,6 @@ import {
   buildTurnContext,
   commitSediment,
   computePayloadHash,
-  consumeConfirmToken,
   createCangStore,
   createPuStore,
   createRecipeStore,
@@ -28,7 +26,6 @@ import {
   getDefaultProviderWithSecret,
   getSessionDetail,
   isProviderReady,
-  issueConfirmToken,
   listAvailableMounts,
   listProviders,
   listSessions,
@@ -41,7 +38,22 @@ import {
   updateSessionSelections,
 } from '@xuanshu/core'
 import { CliError, EXIT_CODES, createOkEnvelope } from '../envelope.mjs'
-import { guardCommandMountFlag, guardSafePath, readConfirmFlag, resolveContextPaths, rethrowAsCliError } from './guards.mjs'
+import {
+  openDbReadOnlyIfExists,
+  parseIntRangeFlag,
+  parseStrictBooleanFlag,
+  readGuardedTextFile,
+  requireStringFlag,
+} from './common.mjs'
+import {
+  consumeConfirmation,
+  guardCommandMountFlag,
+  guardSafePath,
+  issueConfirmation,
+  readConfirmFlag,
+  resolveContextPaths,
+  rethrowAsCliError,
+} from './guards.mjs'
 import { readLoopbackTokenForScrub, scrubTokenDeep, withHorosaLease } from './horosa.mjs'
 
 const DEFAULT_SUIJI_DAYS = 7
@@ -68,17 +80,6 @@ function parseCsvFlag(raw, flagName) {
   return items
 }
 
-function parseBooleanFlag(raw, flagName) {
-  if (raw === undefined) return false
-  if (raw === true || raw === 'true') return true
-  if (raw === false || raw === 'false') return false
-  throw new CliError({
-    code: 'INVALID_ARGS',
-    message: `布尔参数 --${flagName} 仅支持 true/false 或不带值。`,
-    exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-  })
-}
-
 function parseProfileId(raw) {
   if (raw === undefined) return 'self'
   if (typeof raw !== 'string' || !raw.trim()) {
@@ -101,25 +102,9 @@ function parseProfileId(raw) {
 
 function parseSuijiDays(flags) {
   const hasDays = flags?.['suiji-days'] !== undefined
-  const includeSuiji = parseBooleanFlag(flags?.['include-suiji'], 'include-suiji')
+  const includeSuiji = parseStrictBooleanFlag(flags, 'include-suiji', false)
   if (!hasDays) return includeSuiji ? DEFAULT_SUIJI_DAYS : null
-  const s = String(flags['suiji-days']).trim()
-  if (!/^\d+$/.test(s)) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `非法参数 --suiji-days：${String(flags['suiji-days'])}（应为 1～${MAX_SUIJI_DAYS} 整数）。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  const days = Number(s)
-  if (!Number.isInteger(days) || days < 1 || days > MAX_SUIJI_DAYS) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `参数 --suiji-days 超出范围：${days}（应为 1～${MAX_SUIJI_DAYS}）。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  return days
+  return parseIntRangeFlag(flags, 'suiji-days', { min: 1, max: MAX_SUIJI_DAYS })
 }
 
 function computeFromDate(days) {
@@ -202,51 +187,6 @@ function validateCheckedPus(puSlugs, puStore) {
   return checked
 }
 
-function requireNonBlankFlag(flags, name) {
-  if (typeof flags?.[name] !== 'string' || !flags[name].trim()) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `缺少有效参数 --${name}。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  return flags[name].trim()
-}
-
-function parsePositiveIntFlag(raw, flagName, { fallback, max }) {
-  if (raw === undefined || raw === null) return fallback
-  const s = String(raw).trim()
-  if (!/^\d+$/.test(s)) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `非法参数 --${flagName}：${String(raw)}（应为 1～${max} 整数）。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  const n = Number(s)
-  if (!Number.isInteger(n) || n < 1 || n > max) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `参数 --${flagName} 超出范围：${n}（应为 1～${max}）。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  return n
-}
-
-function parseNonNegativeIntFlag(raw, flagName) {
-  if (raw === undefined || raw === null) return null
-  const s = String(raw).trim()
-  if (!/^\d+$/.test(s)) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `非法参数 --${flagName}：${String(raw)}（应为非负整数）。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  return Number(s)
-}
-
 function parseToolCallsFlag(raw) {
   if (raw === undefined) return null
   if (typeof raw !== 'string' || !raw.trim()) {
@@ -276,26 +216,6 @@ function parseToolCallsFlag(raw) {
   return parsed
 }
 
-function openConsultReadOnly(dbPath) {
-  if (!existsSync(dbPath)) return null
-  let db
-  try {
-    db = new DatabaseSync(dbPath, { readOnly: true })
-    db.exec('PRAGMA busy_timeout = 5000;')
-    const hasTable = Boolean(
-      db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sessions'").get(),
-    )
-    if (!hasTable) {
-      db.close()
-      return null
-    }
-    return db
-  } catch (error) {
-    try { db?.close() } catch { /* ignore */ }
-    throw error
-  }
-}
-
 function resolveSedimentAddition(flags, session, { dataDir, env }) {
   const hasSummary = flags?.summary !== undefined
   const hasBullets = flags?.bullets !== undefined
@@ -312,7 +232,7 @@ function resolveSedimentAddition(flags, session, { dataDir, env }) {
   const header = `## 问事沉淀（${today} · ${session.title}）`
 
   if (hasSummary) {
-    const summary = requireNonBlankFlag(flags, 'summary')
+    const summary = requireStringFlag(flags, 'summary')
     return summary.startsWith('## ') ? summary : `${header}\n\n${summary}`
   }
   if (hasBullets) {
@@ -343,23 +263,13 @@ function resolveSedimentAddition(flags, session, { dataDir, env }) {
     return `${header}\n\n${parsed.map((item) => `- ${item.trim()}`).join('\n')}`
   }
   if (hasFile) {
-    const fileFlag = requireNonBlankFlag(flags, 'content-file')
-    const safePath = guardSafePath(fileFlag, { dataDir, env })
-    if (!existsSync(safePath)) {
-      throw new CliError({
-        code: 'NOT_FOUND',
-        message: `找不到沉淀草稿文件：${fileFlag}`,
-        exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-      })
-    }
-    if (!statSync(safePath).isFile()) {
-      throw new CliError({
-        code: 'INVALID_ARGS',
-        message: '参数 --content-file 必须指向普通文件。',
-        exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-      })
-    }
-    const content = readFileSync(safePath, 'utf8').trim()
+    const fileFlag = requireStringFlag(flags, 'content-file')
+    const content = readGuardedTextFile(fileFlag, {
+      dataDir,
+      env,
+      flagName: 'content-file',
+      notFoundMessage: `找不到沉淀草稿文件：${fileFlag}`,
+    })
     if (!content) {
       throw new CliError({
         code: 'INVALID_ARGS',
@@ -550,7 +460,7 @@ export function createConsultCommands() {
       run(ctx) {
         const { dataDir, dbPath } = resolveContextPaths(ctx)
         guardCommandMountFlag(ctx.flags, { dataDir, env: ctx.env })
-        const sessionId = requireNonBlankFlag(ctx.flags, 'session')
+        const sessionId = requireStringFlag(ctx.flags, 'session')
         const userText = typeof ctx.flags?.user === 'string' && ctx.flags.user.trim()
           ? ctx.flags.user.trim()
           : null
@@ -572,7 +482,11 @@ export function createConsultCommands() {
             exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
           })
         }
-        const contextChars = parseNonNegativeIntFlag(ctx.flags?.['context-chars'], 'context-chars')
+        const contextChars = parseIntRangeFlag(ctx.flags, 'context-chars', {
+          min: 0,
+          defaultValue: null,
+          message: `非法参数 --context-chars：${String(ctx.flags?.['context-chars'])}（应为非负整数）。`,
+        })
 
         if (!existsSync(dbPath)) {
           throw new CliError({
@@ -661,9 +575,9 @@ export function createConsultCommands() {
         const { dataDir, dbPath } = resolveContextPaths(ctx)
         guardCommandMountFlag(ctx.flags, { dataDir, env: ctx.env })
         const query = typeof ctx.flags?.query === 'string' ? ctx.flags.query.trim() : ''
-        const limit = parsePositiveIntFlag(ctx.flags?.limit, 'limit', { fallback: 50, max: 200 })
+        const limit = parseIntRangeFlag(ctx.flags, 'limit', { min: 1, max: 200, defaultValue: 50 })
 
-        const db = openConsultReadOnly(dbPath)
+        const db = openDbReadOnlyIfExists(dbPath, { requiredTables: ['sessions'] })
         if (!db) {
           return createOkEnvelope({
             command: 'consult.list',
@@ -706,8 +620,8 @@ export function createConsultCommands() {
       run(ctx) {
         const { dataDir, dbPath } = resolveContextPaths(ctx)
         guardCommandMountFlag(ctx.flags, { dataDir, env: ctx.env })
-        const sessionId = requireNonBlankFlag(ctx.flags, 'session')
-        const db = openConsultReadOnly(dbPath)
+        const sessionId = requireStringFlag(ctx.flags, 'session')
+        const db = openDbReadOnlyIfExists(dbPath, { requiredTables: ['sessions'] })
         if (!db) {
           throw new CliError({
             code: 'NOT_FOUND',
@@ -760,8 +674,8 @@ export function createConsultCommands() {
       async run(ctx) {
         const { dataDir, dbPath } = resolveContextPaths(ctx)
         guardCommandMountFlag(ctx.flags, { dataDir, env: ctx.env })
-        const sessionId = requireNonBlankFlag(ctx.flags, 'session')
-        const targetSlug = requireNonBlankFlag(ctx.flags, 'target')
+        const sessionId = requireStringFlag(ctx.flags, 'session')
+        const targetSlug = requireStringFlag(ctx.flags, 'target')
         if (targetSlug.toLowerCase() === '_base') {
           throw new CliError({
             code: 'POLICY_BLOCKED',
@@ -769,7 +683,7 @@ export function createConsultCommands() {
             exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
           })
         }
-        const withAi = parseBooleanFlag(ctx.flags?.['with-ai'], 'with-ai')
+        const withAi = parseStrictBooleanFlag(ctx.flags, 'with-ai', false)
         const hasManualInput =
           ctx.flags?.summary !== undefined ||
           ctx.flags?.bullets !== undefined ||
@@ -783,7 +697,7 @@ export function createConsultCommands() {
         }
         // 在打开 DB 前先拦截敏感 --content-file
         if (ctx.flags?.['content-file'] !== undefined) {
-          const rawFile = requireNonBlankFlag(ctx.flags, 'content-file')
+          const rawFile = requireStringFlag(ctx.flags, 'content-file')
           guardSafePath(rawFile, { dataDir, env: ctx.env })
         }
 
@@ -878,7 +792,8 @@ export function createConsultCommands() {
             addition: draft.addition,
             diffLines: draft.diffLines,
           }
-          const confirmation = issueConfirmToken(handle.db, {
+          const confirmation = issueConfirmation({
+            db: handle.db,
             action: 'consult.sediment-commit',
             targetId: draft.draftId,
             payload: { draftId: draft.draftId, targetSlug: draft.targetSlug, diffHash },
@@ -926,7 +841,7 @@ export function createConsultCommands() {
       run(ctx) {
         const { dataDir, dbPath } = resolveContextPaths(ctx)
         guardCommandMountFlag(ctx.flags, { dataDir, env: ctx.env })
-        const draftId = requireNonBlankFlag(ctx.flags, 'draft')
+        const draftId = requireStringFlag(ctx.flags, 'draft')
         const confirmToken = readConfirmFlag(ctx.flags)
         if (!confirmToken) {
           throw new CliError({
@@ -962,16 +877,13 @@ export function createConsultCommands() {
             baseUpdatedAt: summary.baseUpdatedAt,
             diffLines: summary.diffLines,
           })
-          try {
-            consumeConfirmToken(handle.db, {
-              token: confirmToken,
-              action: 'consult.sediment-commit',
-              targetId: row.id,
-              payload: { draftId: row.id, targetSlug: summary.targetSlug, diffHash },
-            })
-          } catch (error) {
-            rethrowAsCliError(error)
-          }
+          consumeConfirmation({
+            db: handle.db,
+            token: confirmToken,
+            action: 'consult.sediment-commit',
+            targetId: row.id,
+            payload: { draftId: row.id, targetSlug: summary.targetSlug, diffHash },
+          })
 
           let committed
           try {
@@ -1023,23 +935,16 @@ export function createConsultCommands() {
       async run(ctx) {
         const { dataDir, dbPath } = resolveContextPaths(ctx)
         guardCommandMountFlag(ctx.flags, { dataDir, env: ctx.env })
-        const sessionId = requireNonBlankFlag(ctx.flags, 'session')
-        const question = requireNonBlankFlag(ctx.flags, 'question')
+        const sessionId = requireStringFlag(ctx.flags, 'session')
+        const question = requireStringFlag(ctx.flags, 'question')
         const explicitPus = parseCsvFlag(ctx.flags?.pu, 'pu')
         const tools = parseCsvFlag(ctx.flags?.tools, 'tools')
-        const laneCount = ctx.flags?.lanes !== undefined
-          ? parsePositiveIntFlag(ctx.flags.lanes, 'lanes', { fallback: 2, max: 4 })
-          : 2
-        if (laneCount < 2) {
-          throw new CliError({
-            code: 'INVALID_ARGS',
-            message: '参数 --lanes 至少为 2（2～4）。',
-            exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-          })
-        }
-        const withJudge = ctx.flags?.['with-judge'] === undefined
-          ? true
-          : parseBooleanFlag(ctx.flags['with-judge'], 'with-judge')
+        const laneCount = parseIntRangeFlag(ctx.flags, 'lanes', {
+          min: 2,
+          max: 4,
+          defaultValue: 2,
+        })
+        const withJudge = parseStrictBooleanFlag(ctx.flags, 'with-judge', true)
         const profileId = parseProfileId(ctx.flags?.profile)
 
         if (!existsSync(dbPath)) {

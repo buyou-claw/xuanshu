@@ -1559,34 +1559,66 @@ async function main() {
     page3.on('pageerror', (e) => report.pageErrors.push(redactText(e.message, secretRegistry)))
 
     await page3.goto(srv.url, { waitUntil: 'networkidle' })
-    await page3.waitForTimeout(400)
-    assert.ok(((await page3.textContent('body')) || '').includes('1998-11-23'), 'birth info survived final restart')
-    assert.ok(((await page3.textContent('body')) || '').includes('伴侣'), 'secondary bazi profile survived final restart')
+    await page3.waitForFunction(
+      () => {
+        const text = document.body.textContent || ''
+        return text.includes('1998-11-23') && text.includes('伴侣')
+      },
+      null,
+      { timeout: 8000 },
+    )
+    const restartedHomeText = (await page3.textContent('body')) || ''
+    assert.ok(restartedHomeText.includes('1998-11-23'), 'birth info survived final restart')
+    assert.ok(restartedHomeText.includes('伴侣'), 'secondary bazi profile survived final restart')
     await page3.getByRole('button', { name: '删除命盘 伴侣' }).click()
     await page3.getByRole('button', { name: '确认删除' }).click()
-    await page3.waitForTimeout(400)
+    await page3.getByRole('button', { name: /^伴侣/ }).waitFor({ state: 'detached', timeout: 8000 })
     assert.equal(await page3.getByRole('button', { name: /^伴侣/ }).count(), 0, 'secondary bazi profile deleted cleanly')
 
     await page3.getByRole('button', { name: '问事', exact: true }).click()
-    await page3.waitForTimeout(350)
+    await page3.waitForFunction(
+      () => (document.body.textContent || '').includes('结合当前节奏'),
+      null,
+      { timeout: 8000 },
+    )
     assert.ok(((await page3.textContent('body')) || '').includes('结合当前节奏'), 'consult sessions survived final restart')
 
     // 验证技法依据卡跨重启回读
     await page3.goto(`${srv.url}/consult/${encodeURIComponent(horosaToolSessionId)}`, { waitUntil: 'networkidle' })
-    await page3.waitForTimeout(400)
     const restartedToolStrip = page3.locator('button[aria-expanded]').filter({ hasText: 'horosa_cn_huangli' }).first()
+    await restartedToolStrip.waitFor({ state: 'visible', timeout: 8000 })
     assert.ok(await restartedToolStrip.isVisible(), 'ToolCallStrip survived server restart')
     await restartedToolStrip.click()
-    await page3.waitForTimeout(200)
-    assert.ok(((await page3.textContent('body')) || '').includes('来源工具：') && ((await page3.textContent('body')) || '').includes('依据已取'), 'expanded ToolCallStrip readable after restart')
+    await page3.waitForFunction(
+      () => {
+        const text = document.body.textContent || ''
+        return text.includes('来源工具：') && text.includes('依据已取')
+      },
+      null,
+      { timeout: 8000 },
+    )
+    const restartedToolText = (await page3.textContent('body')) || ''
+    assert.ok(restartedToolText.includes('来源工具：') && restartedToolText.includes('依据已取'), 'expanded ToolCallStrip readable after restart')
 
     // 验证删除第二份档案并重启服务后，合盘历史会话与依据胶囊仍完整可读
     await page3.goto(`${srv.url}/consult/${encodeURIComponent(synastrySessionId)}`, { waitUntil: 'networkidle' })
-    await page3.waitForTimeout(400)
-    const restartedCapsule = page3.getByRole('button', { name: /本次依据/ }).first()
+    const restartedCapsule = page3.getByRole('button', { name: /本次依据/ }).filter({ hasText: '合盘对照 2 人' }).first()
+    await restartedCapsule.waitFor({ state: 'visible', timeout: 8000 })
     assert.ok(((await restartedCapsule.textContent()) || '').includes('合盘对照 2 人'), 'synastry ContextCapsule pill survived partner deletion + restart')
     await restartedCapsule.click()
-    await page3.waitForTimeout(250)
+    await page3.waitForFunction(
+      () => {
+        const text = document.body.textContent || ''
+        return (
+          text.includes('本人') &&
+          text.includes('伴侣') &&
+          text.includes('1995-03-09') &&
+          text.includes('此合盘对照快照已独立随会话持久化保存')
+        )
+      },
+      null,
+      { timeout: 8000 },
+    )
     const restartedSynText = (await page3.textContent('body')) || ''
     assert.ok(
       restartedSynText.includes('本人') &&

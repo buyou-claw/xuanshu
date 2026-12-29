@@ -3,6 +3,7 @@
  */
 import { timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
+import { listenAvoidingUnsafePorts } from '../../xuanshu-core/src/net.mjs'
 
 const NOTIFY_PATH = '/v1/notify'
 const MAX_BODY_BYTES = 64 * 1024
@@ -103,15 +104,11 @@ export function createDesktopNotifyServer({
   })
 
   return {
-    listen() {
-      return new Promise((resolve, reject) => {
-        server.once('error', reject)
-        server.listen(port, host, () => {
-          const addr = server.address()
-          const actualPort = typeof addr === 'object' && addr ? addr.port : port
-          resolve({ url: `http://${host}:${actualPort}`, port: actualPort })
-        })
-      })
+    async listen() {
+      await listenAvoidingUnsafePorts(server, port, host)
+      const addr = server.address()
+      const actualPort = typeof addr === 'object' && addr ? addr.port : port
+      return { url: `http://${host}:${actualPort}`, port: actualPort }
     },
     close() {
       return new Promise((resolve) => {

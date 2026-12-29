@@ -8,7 +8,7 @@ import {
   createCangStore,
   stopManagedHorosa,
 } from '@xuanshu/core'
-import { WORKTREE_ROOT, runCli } from './helpers/run-cli.mjs'
+import { WORKTREE_ROOT, runCli, runCliInProcess } from './helpers/run-cli.mjs'
 
 const STUB_SERVER = join(WORKTREE_ROOT, 'packages', 'xuanshu-cli', 'test', 'fixtures', 'stub-tools-horosa-mcp.mjs')
 const STUB_LAUNCHER_JSON = JSON.stringify([process.execPath, STUB_SERVER])
@@ -66,7 +66,7 @@ afterEach(async () => {
 
 describe('xuanshu-cli · horosa search / call（白名单、澄清闸、路径拦截与零 token 泄漏）', () => {
   it('help 注册 horosa.search 与 horosa.call，search 返回过滤后的只读技法且不泄漏破坏性工具与 token', async () => {
-    const help = await runCli(['help'])
+    const help = await runCliInProcess(['help'])
     expect(help.exitCode).toBe(0)
     const names = help.json.data.commands.map((c) => c.name)
     expect(names).toContain('horosa.search')
@@ -91,7 +91,7 @@ describe('xuanshu-cli · horosa search / call（白名单、澄清闸、路径�
     expect(res.json.data.blockedCount).toBe(2)
 
     // 空 query 按全部只读返回，绝不含破坏性/记忆写入工具
-    const allRes = await runCli(
+    const allRes = await runCliInProcess(
       ['horosa', 'search', '--limit', '10', '--home', home, '--port', String(port)],
       { env: stubEnv() },
     )
@@ -125,7 +125,7 @@ describe('xuanshu-cli · horosa search / call（白名单、澄清闸、路径�
 
     // 1. 破坏性/写工具在唤醒底座前即硬拒（POLICY_BLOCKED, exit 2）
     for (const blockedTool of ['horosa_report_render', 'horosa_memory_record_answer']) {
-      const blocked = await runCli(
+      const blocked = await runCliInProcess(
         ['horosa', 'call', '--tool', blockedTool, '--args', '{}', '--home', home, '--port', String(port)],
         { env: offlineEnv(home) },
       )
@@ -136,7 +136,7 @@ describe('xuanshu-cli · horosa search / call（白名单、澄清闸、路径�
 
     // 2. --args-file 命中藏库 / ~/.dsh 硬拒（POLICY_BLOCKED, exit 2）
     for (const badPath of [cangFile, join(homedir(), '.dsh', 'config.json')]) {
-      const blocked = await runCli(
+      const blocked = await runCliInProcess(
         ['horosa', 'call', '--tool', 'horosa_cn_huangli', '--args-file', badPath, '--home', home, '--port', String(port)],
         { env: offlineEnv(home) },
       )
@@ -145,7 +145,7 @@ describe('xuanshu-cli · horosa search / call（白名单、澄清闸、路径�
     }
 
     // 3. 参数正文引用藏库路径硬拒（POLICY_BLOCKED, exit 2）
-    const argBlocked = await runCli(
+    const argBlocked = await runCliInProcess(
       ['horosa', 'call', '--tool', 'horosa_cn_huangli', '--args', JSON.stringify({ date: cangFile }), '--home', home, '--port', String(port)],
       { env: offlineEnv(home) },
     )
@@ -170,7 +170,7 @@ describe('xuanshu-cli · horosa search / call（白名单、澄清闸、路径�
     expect(okRes.stdout).not.toContain(token)
 
     // 5. 澄清闸门原样透出（HOROSA_CLARIFICATION_REQUIRED, exit 2）
-    const gated = await runCli(
+    const gated = await runCliInProcess(
       ['horosa', 'call', '--tool', 'horosa_cn_huangli', '--args', JSON.stringify({ date: 'TRIGGER_GATE' }), '--home', home, '--port', String(port)],
       { env: stubEnv() },
     )
@@ -181,7 +181,7 @@ describe('xuanshu-cli · horosa search / call（白名单、澄清闸、路径�
     expect(gated.json.clarification?.message).toContain('时区口径')
 
     // 6. 超时返回结构化错误 + recoveryHint（exit 1）
-    const timedOut = await runCli(
+    const timedOut = await runCliInProcess(
       [
         'horosa', 'call',
         '--tool', 'horosa_cn_huangli',

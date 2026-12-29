@@ -8,7 +8,7 @@
  *   - `withHorosaLease(ctx, fn)` 供 T04/T06/T07 等算力命令复用（支持 `--ephemeral` 用完即退）；
  *   - 绝不回显 `horosa-mcp.token`。
  */
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   DEFAULT_HOROSA_IDLE_TTL_MS,
@@ -31,7 +31,8 @@ import {
   stopManagedHorosa,
 } from '@xuanshu/core'
 import { CliError, EXIT_CODES, createOkEnvelope } from '../envelope.mjs'
-import { guardCommandMountFlag, guardSafePath } from './guards.mjs'
+import { parseIntRangeFlag, readGuardedJsonFile } from './common.mjs'
+import { guardCommandMountFlag } from './guards.mjs'
 
 const MAX_IDLE_TTL_MS = 24 * 60 * 60 * 1000
 const MIN_IDLE_TTL_MS = 50
@@ -40,48 +41,29 @@ export function parseHorosaPort(raw, { allowUndefined = false } = {}) {
   if (raw === undefined || raw === null) {
     return allowUndefined ? undefined : HOROSA_PORT
   }
-  const s = String(raw).trim()
-  if (!/^\d+$/.test(s)) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `非法端口号：${String(raw)}（应为 1～65535 整数）。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-      recoveryHint: '请通过 --port 指定 1～65535 之间的回环端口。',
-    })
-  }
-  const port = Number(s)
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `端口号超出范围：${port}（应为 1～65535）。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-      recoveryHint: '请通过 --port 指定 1～65535 之间的回环端口。',
-    })
-  }
-  return port
+  return parseIntRangeFlag({ port: raw }, 'port', {
+    min: 1,
+    max: 65535,
+    message: `非法端口号：${String(raw)}（应为 1～65535 整数）。`,
+    recoveryHint: '请通过 --port 指定 1～65535 之间的回环端口。',
+  })
 }
 
 export function parseHorosaIdleTtlMs(raw) {
-  if (raw === undefined || raw === null) return DEFAULT_HOROSA_IDLE_TTL_MS
-  const s = String(raw).trim()
-  if (!/^\d+$/.test(s)) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `非法空闲 TTL：${String(raw)}（应为 ${MIN_IDLE_TTL_MS}～${MAX_IDLE_TTL_MS} 毫秒整数）。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-      recoveryHint: `请通过 --idle-ttl-ms 指定 ${MIN_IDLE_TTL_MS}～${MAX_IDLE_TTL_MS} 之间的整数毫秒值。`,
-    })
+  return parseIntRangeFlag({ 'idle-ttl-ms': raw }, 'idle-ttl-ms', {
+    min: MIN_IDLE_TTL_MS,
+    max: MAX_IDLE_TTL_MS,
+    defaultValue: DEFAULT_HOROSA_IDLE_TTL_MS,
+    message: `非法空闲 TTL：${String(raw)}（应为 ${MIN_IDLE_TTL_MS}～${MAX_IDLE_TTL_MS} 毫秒整数）。`,
+    recoveryHint: `请通过 --idle-ttl-ms 指定 ${MIN_IDLE_TTL_MS}～${MAX_IDLE_TTL_MS} 之间的整数毫秒值。`,
+  })
+}
+
+export function resolveHorosaInstallOverrides(env) {
+  return {
+    runtimeRoot: env?.HOROSA_RUNTIME_ROOT?.trim() || undefined,
+    cacheDir: env?.XUANSHU_CACHE_DIR?.trim() || undefined,
   }
-  const ttl = Number(s)
-  if (!Number.isInteger(ttl) || ttl < MIN_IDLE_TTL_MS || ttl > MAX_IDLE_TTL_MS) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `空闲 TTL 超出范围：${ttl}ms（应为 ${MIN_IDLE_TTL_MS}～${MAX_IDLE_TTL_MS}）。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-      recoveryHint: `请通过 --idle-ttl-ms 指定 ${MIN_IDLE_TTL_MS}～${MAX_IDLE_TTL_MS} 之间的整数毫秒值。`,
-    })
-  }
-  return ttl
 }
 
 function resolveCtxDataDir(ctx) {
@@ -128,6 +110,7 @@ export async function withHorosaLease(ctx, fn) {
     port,
     idleTtlMs,
     ephemeral,
+    ...resolveHorosaInstallOverrides(env),
     startupTimeoutMs: ctx.startupTimeoutMs,
     launcher: ctx.launcher,
     env,
@@ -212,6 +195,7 @@ export function createHorosaStartCommand() {
         })
       }
 
+      const env = ctx.env ?? process.env
       const dataDir = resolveCtxDataDir(ctx)
       const port = parseHorosaPort(ctx.flags?.port ?? ctx.globals?.port)
       const idleTtlMs = parseHorosaIdleTtlMs(ctx.flags?.['idle-ttl-ms'])
@@ -222,7 +206,8 @@ export function createHorosaStartCommand() {
         port,
         idleTtlMs,
         ephemeral: false,
-        env: ctx.env ?? process.env,
+        ...resolveHorosaInstallOverrides(env),
+        env,
       })
 
       if (!lease.ok) {
@@ -344,45 +329,16 @@ export function scrubTokenDeep(value, token) {
 }
 
 function parseHorosaSearchLimit(raw, fallback = 6) {
-  if (raw === undefined || raw === null) return fallback
-  const s = String(raw).trim()
-  if (!/^\d+$/.test(s)) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `非法参数 --limit：${String(raw)}（应为 1～10 整数）。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  const n = Number(s)
-  if (!Number.isInteger(n) || n < 1 || n > 10) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `参数 --limit 超出范围：${n}（应为 1～10）。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  return n
+  return parseIntRangeFlag({ limit: raw }, 'limit', { min: 1, max: 10, defaultValue: fallback })
 }
 
 function parseHorosaTimeoutMs(raw) {
-  if (raw === undefined || raw === null) return HOROSA_TOOL_CALL_TIMEOUT_MS
-  const s = String(raw).trim()
-  if (!/^\d+$/.test(s)) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `非法超时参数 --timeout-ms：${String(raw)}（应为 500～120000 毫秒整数）。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  const ms = Number(s)
-  if (!Number.isInteger(ms) || ms < 500 || ms > 120_000) {
-    throw new CliError({
-      code: 'INVALID_ARGS',
-      message: `超时参数 --timeout-ms 超出范围：${ms}（应为 500～120000）。`,
-      exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-    })
-  }
-  return ms
+  return parseIntRangeFlag({ 'timeout-ms': raw }, 'timeout-ms', {
+    min: 500,
+    max: 120_000,
+    defaultValue: HOROSA_TOOL_CALL_TIMEOUT_MS,
+    message: `非法超时参数 --timeout-ms：${String(raw)}（应为 500～120000 毫秒整数）。`,
+  })
 }
 
 function parseHorosaCallArgs(flags, { dataDir, env }) {
@@ -395,6 +351,22 @@ function parseHorosaCallArgs(flags, { dataDir, env }) {
       exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
     })
   }
+  if (hasFile) {
+    if (typeof flags['args-file'] !== 'string' || !flags['args-file'].trim()) {
+      throw new CliError({
+        code: 'INVALID_ARGS',
+        message: '参数 --args-file 缺少有效路径。',
+        exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
+      })
+    }
+    return readGuardedJsonFile(flags['args-file'], {
+      dataDir,
+      env,
+      flagName: 'args-file',
+      notFoundMessage: `找不到参数文件：${flags['args-file'].trim()}`,
+      requirePlainObject: true,
+    })
+  }
   let rawJson = '{}'
   if (hasInline) {
     if (typeof flags.args !== 'string' || !flags.args.trim()) {
@@ -405,30 +377,6 @@ function parseHorosaCallArgs(flags, { dataDir, env }) {
       })
     }
     rawJson = flags.args.trim()
-  } else if (hasFile) {
-    if (typeof flags['args-file'] !== 'string' || !flags['args-file'].trim()) {
-      throw new CliError({
-        code: 'INVALID_ARGS',
-        message: '参数 --args-file 缺少有效路径。',
-        exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-      })
-    }
-    const safePath = guardSafePath(flags['args-file'].trim(), { dataDir, env })
-    if (!existsSync(safePath)) {
-      throw new CliError({
-        code: 'NOT_FOUND',
-        message: `找不到参数文件：${flags['args-file'].trim()}`,
-        exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-      })
-    }
-    if (!statSync(safePath).isFile()) {
-      throw new CliError({
-        code: 'INVALID_ARGS',
-        message: '参数 --args-file 必须指向普通文件。',
-        exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
-      })
-    }
-    rawJson = readFileSync(safePath, 'utf8').trim()
   }
 
   let parsed
