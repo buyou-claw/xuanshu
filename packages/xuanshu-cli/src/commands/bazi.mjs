@@ -539,6 +539,10 @@ export function createBaziCommands() {
 
         let pendingConsume = null
         if (existingExists) {
+          const confirmPayload = {
+            ...payload,
+            baseGeneratedAt: existing.snapshot?.generatedAt ?? null,
+          }
           const preview = {
             op: 'update',
             profileId,
@@ -563,7 +567,7 @@ export function createBaziCommands() {
               dbPath,
               action: 'bazi.update',
               targetId: profileId,
-              payload,
+              payload: confirmPayload,
               preview,
             })
             return createOkEnvelope({
@@ -585,14 +589,14 @@ export function createBaziCommands() {
             token: confirmToken,
             action: 'bazi.update',
             targetId: profileId,
-            payload,
+            payload: confirmPayload,
           })
           pendingConsume = () => consumeConfirmation({
             dbPath,
             token: confirmToken,
             action: 'bazi.update',
             targetId: profileId,
-            payload,
+            payload: confirmPayload,
           })
         }
 

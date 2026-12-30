@@ -3,7 +3,8 @@
  */
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { join, relative, resolve } from 'node:path'
+import { canonicalizePathWithAncestor, containsPath } from './paths.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { writeFileAtomic } from './atomic.mjs'
 
@@ -108,8 +109,9 @@ export function backupDataDir({ dataDir, targetDir }) {
   if (!cleanTarget) throw new Error('请选择目标备份目录')
   const absData = resolve(dataDir)
   const absTarget = resolve(cleanTarget)
-  const relTarget = relative(absData, absTarget)
-  if (relTarget === '' || (relTarget !== '..' && !relTarget.startsWith(`..${sep}`) && !isAbsolute(relTarget))) {
+  const canonData = canonicalizePathWithAncestor(absData)
+  const canonTarget = canonicalizePathWithAncestor(absTarget)
+  if (containsPath(absData, absTarget) || containsPath(canonData, canonTarget)) {
     throw new Error('备份目标目录不能位于数据目录内部，请另选独立位置。')
   }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')

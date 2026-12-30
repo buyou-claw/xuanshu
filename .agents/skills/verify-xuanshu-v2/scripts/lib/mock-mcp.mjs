@@ -1,4 +1,5 @@
 import http from 'node:http'
+import { listenAvoidingUnsafePorts } from '../../../../../packages/xuanshu-core/src/net.mjs'
 
 export const MOCK_HOROSA_VERSION = '0.57.0-mock'
 
@@ -215,7 +216,7 @@ export async function startMockHorosaMcp({ tools = MOCK_HOROSA_TOOLS } = {}) {
     res.end()
   })
 
-  await new Promise((resolveListen) => server.listen(0, '127.0.0.1', resolveListen))
+  await listenAvoidingUnsafePorts(server, 0, '127.0.0.1')
   const port = server.address().port
   return {
     port,
@@ -223,6 +224,9 @@ export async function startMockHorosaMcp({ tools = MOCK_HOROSA_TOOLS } = {}) {
     called,
     tools,
     version: MOCK_HOROSA_VERSION,
-    close: () => new Promise((resolveClose) => server.close(() => resolveClose())),
+    close: () => new Promise((resolveClose) => {
+      try { server.closeAllConnections?.() } catch { /* ignore */ }
+      server.close(() => resolveClose())
+    }),
   }
 }

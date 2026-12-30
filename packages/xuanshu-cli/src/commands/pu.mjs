@@ -351,6 +351,7 @@ export function createPuCommands() {
 
         const payload = {
           slug: existing.slug,
+          baseUpdatedAt: existing.updatedAt ?? null,
           title: nextTitle,
           level: nextLevel,
           description: nextDescription,

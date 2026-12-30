@@ -23,6 +23,8 @@ const SELF_REL = 'scripts/check-contracts.mjs'
 
 const CANONICAL_LEASE_FILE = 'packages/xuanshu-core/src/horosa-lease.mjs'
 const CANONICAL_CONSTANTS_FILE = 'packages/xuanshu-core/src/constants.mjs'
+const CANONICAL_PATHS_FILE = 'packages/xuanshu-core/src/paths.mjs'
+const CANONICAL_NET_FILE = 'packages/xuanshu-core/src/net.mjs'
 const SKILL_REL = '.agents/skills/xuanshu-agent/SKILL.md'
 const CLI_COMMANDS_DIR = join(REPO_ROOT, 'packages', 'xuanshu-cli', 'src', 'commands')
 
@@ -562,6 +564,123 @@ function checkCliUnusedParse() {
   }
 }
 
+function checkSingleSourcePathHelpers() {
+  const errors = []
+  const pathsAbs = join(REPO_ROOT, CANONICAL_PATHS_FILE)
+  if (!existsSync(pathsAbs)) {
+    return { ok: false, summary: `缺少 ${CANONICAL_PATHS_FILE}`, errors: [`文件不存在：${CANONICAL_PATHS_FILE}`] }
+  }
+
+  const files = [
+    ...walkFiles(join(REPO_ROOT, 'packages', 'xuanshu-core', 'src'), (f) => SOURCE_EXT_RE.test(f)),
+    ...walkFiles(join(REPO_ROOT, 'packages', 'xuanshu-server', 'src'), (f) => SOURCE_EXT_RE.test(f)),
+  ]
+
+  const dupHelperRe = /\b(?:function\s+(canonicalizeWithAncestor|canonicalizePath|overlapsEitherWay|safeCanonical|safeCanon|containsPath|isValidAbsolutePath)\b|(?:const|let)\s+(fold|safeCanonical|safeCanon)\s*=)/g
+
+  for (const file of files) {
+    const rel = relPath(file)
+    if (rel === CANONICAL_PATHS_FILE) continue
+    const stripped = sanitizeJs(readFileSync(file, 'utf8'))
+    for (const m of stripped.matchAll(dupHelperRe)) {
+      const name = m[1] || m[2]
+      errors.push(`${rel}:${lineNumberAt(stripped, m.index)} 重复定义路径辅助 ${name}（请统一从 ${CANONICAL_PATHS_FILE} 导入）。`)
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    summary: errors.length === 0
+      ? `已扫描 ${files.length} 个核心/服务源文件，路径规范化与包含判定保持单真源（${CANONICAL_PATHS_FILE}）`
+      : `${errors.length} 项重复路径辅助`,
+    errors,
+  }
+}
+
+function checkVerifySkillsSync() {
+  const errors = []
+  const v2FeaturesDir = join(REPO_ROOT, '.agents', 'skills', 'verify-xuanshu-v2', 'features')
+  const v2Readme = join(v2FeaturesDir, 'README.md')
+  if (!existsSync(v2Readme)) {
+    errors.push('缺少 .agents/skills/verify-xuanshu-v2/features/README.md')
+  } else {
+    const readmeText = readFileSync(v2Readme, 'utf8')
+    const featureFiles = readdirSync(v2FeaturesDir)
+      .filter((f) => f.endsWith('.md') && f !== 'README.md')
+      .sort()
+    for (const f of featureFiles) {
+      if (!readmeText.includes(`./${f}`)) {
+        errors.push(`.agents/skills/verify-xuanshu-v2/features/README.md 漏登功能地图：./${f}`)
+      }
+    }
+  }
+
+  const journeysFile = join(REPO_ROOT, '.agents', 'skills', 'verify-xuanshu-v2', 'scripts', 'run-v2-journeys.mjs')
+  if (!existsSync(journeysFile)) {
+    errors.push('缺少 run-v2-journeys.mjs')
+  } else {
+    const jSrc = readFileSync(journeysFile, 'utf8')
+    if (!jSrc.includes('registerHooks')) {
+      errors.push('run-v2-journeys.mjs 缺少 registerHooks 工作树 @xuanshu/core 源码绑定。')
+    }
+    if (!jSrc.includes('isUnsafeBrowserPort') || !jSrc.includes('listenAvoidingUnsafePorts')) {
+      errors.push('run-v2-journeys.mjs 缺少浏览器禁用端口守卫（isUnsafeBrowserPort / listenAvoidingUnsafePorts）。')
+    }
+  }
+
+  const formalSkill = join(REPO_ROOT, '.agents', 'skills', 'verify-xuanshu-formal', 'SKILL.md')
+  if (!existsSync(formalSkill)) {
+    errors.push('缺少 .agents/skills/verify-xuanshu-formal/SKILL.md')
+  } else {
+    const fSrc = readFileSync(formalSkill, 'utf8')
+    if (!/^---\r?\n[\s\S]*?name:\s*verify-xuanshu-formal/m.test(fSrc)) {
+      errors.push('.agents/skills/verify-xuanshu-formal/SKILL.md 缺少合法 frontmatter（name: verify-xuanshu-formal）。')
+    }
+    for (const spec of ['HorosaLeaseAndLock.tla', 'ConfirmTokenAndMutation.tla', 'verify-formal.mjs']) {
+      if (!existsSync(join(REPO_ROOT, 'scripts', 'formal', spec))) {
+        errors.push(`缺少形式化验证工件：scripts/formal/${spec}`)
+      }
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    summary: errors.length === 0
+      ? 'verify-xuanshu-v2（12 份地图 + registerHooks + 安全端口）与 verify-xuanshu-formal 同步完备'
+      : `${errors.length} 项技能同步违规`,
+    errors,
+  }
+}
+
+function checkUnsafePortGuards() {
+  const errors = []
+  const scanDirs = [
+    join(REPO_ROOT, 'packages', 'xuanshu-server', 'src'),
+    join(REPO_ROOT, 'packages', 'xuanshu-desktop', 'src'),
+    join(REPO_ROOT, '.agents', 'skills', 'verify-xuanshu-v2', 'scripts'),
+    join(REPO_ROOT, 'scripts', 'lib'),
+  ]
+  const files = scanDirs.flatMap((d) => walkFiles(d, (f) => SOURCE_EXT_RE.test(f)))
+  const rawZeroListenRe = /\.listen\s*\(\s*0\b/g
+
+  for (const file of files) {
+    const rel = relPath(file)
+    if (rel === CANONICAL_NET_FILE) continue
+    const stripped = sanitizeJs(readFileSync(file, 'utf8'))
+    for (const m of stripped.matchAll(rawZeroListenRe)) {
+      errors.push(`${rel}:${lineNumberAt(stripped, m.index)} 禁止直接 .listen(0, ...)（请改用 @xuanshu/core 的 listenAvoidingUnsafePorts 或 getSafeFreePort）。`)
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    summary: errors.length === 0
+      ? `已检查 ${files.length} 个服务与验证脚本文件，零裸 .listen(0) 绕过禁用端口守卫`
+      : `${errors.length} 处裸 .listen(0) 违规`,
+    errors,
+  }
+}
+
 async function main() {
   const checks = [
     ['(a) cli-skill-contract', await checkCliSkillContract()],
@@ -569,6 +688,9 @@ async function main() {
     ['(c) version-alignment', await checkVersionAlignment()],
     ['(d) markdown-links', checkMarkdownLinks()],
     ['(e) cli-unused-parse', checkCliUnusedParse()],
+    ['(f) single-source-path-helpers', checkSingleSourcePathHelpers()],
+    ['(g) verify-skills-sync', checkVerifySkillsSync()],
+    ['(h) unsafe-port-guards', checkUnsafePortGuards()],
   ]
 
   let failed = 0

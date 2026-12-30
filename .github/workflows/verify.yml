@@ -36,3 +36,6 @@ jobs:
 
       - name: agent CLI end-to-end verification (offline stub)
         run: pnpm verify:agent-cli
+
+      - name: formal concurrency & token invariants verification
+        run: pnpm verify:formal

@@ -296,26 +296,46 @@ export function Banner({
 
 /* ─────────────────────────── Top-most Escape stack ─────────────────────────── */
 
-const dialogStack: symbol[] = []
+interface DialogEntry {
+  token: symbol
+  priority: number
+}
 
-function useDialogEscape(open: boolean, onClose: () => void) {
+const dialogStack: DialogEntry[] = []
+
+function isTopDialog(token: symbol): boolean {
+  if (dialogStack.length === 0) return false
+  let top = dialogStack[0]
+  for (let i = 1; i < dialogStack.length; i += 1) {
+    if (dialogStack[i].priority >= top.priority) {
+      top = dialogStack[i]
+    }
+  }
+  return top.token === token
+}
+
+export function useDialogEscape(open: boolean, onClose: () => void, priority = 0) {
+  const onCloseRef = React.useRef(onClose)
+  onCloseRef.current = onClose
+
   useEffect(() => {
     if (!open) return
     const token = Symbol('dialog')
-    dialogStack.push(token)
+    dialogStack.push({ token, priority })
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && dialogStack[dialogStack.length - 1] === token) {
+      if (event.key === 'Escape' && isTopDialog(token)) {
+        event.preventDefault()
         event.stopPropagation()
-        onClose()
+        onCloseRef.current()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
-      const idx = dialogStack.lastIndexOf(token)
+      const idx = dialogStack.findIndex((entry) => entry.token === token)
       if (idx !== -1) dialogStack.splice(idx, 1)
     }
-  }, [open, onClose])
+  }, [open, priority])
 }
 
 /* ─────────────────────────── Modal & ConfirmDialog ─────────────────────────── */

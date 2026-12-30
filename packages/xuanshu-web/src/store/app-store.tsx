@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { formatLocalTime } from '../lib/format'
+import { createSessionStreamRegistry, type SessionStreamRegistry } from '../lib/session-streams'
 import type {
   BaziProfileSummary,
   BaziSnapshot,
@@ -209,6 +210,7 @@ export interface AppStoreContextValue {
 
   digaoSegments: DigaoSegment[]
   digaoRawMd: string
+  digaoNote: string
   digaoRefreshing: boolean
   digaoUpdatedAt: string
   refreshDigao: () => Promise<void>
@@ -235,8 +237,9 @@ export interface AppStoreContextValue {
     maxTools?: number
     profileId?: string
   }) => Promise<HecanRunResponse>
-  stopStreaming: () => void
+  stopStreaming: (sessionId?: string) => void
   streaming: boolean
+  isSessionStreaming: (sessionId: string) => boolean
   resolveApproval: (sessionId: string, messageId: string, decision: 'allowed_once' | 'denied') => Promise<void>
   reopenApprovalDemo: () => void
   resolveBestOf: (
@@ -277,6 +280,8 @@ export interface AppStoreContextValue {
 
   overlays: OverlayState
   setOverlays: React.Dispatch<React.SetStateAction<OverlayState>>
+  registerPuEditGuard: (guard: ((proceed: () => void) => boolean) | null) => void
+  requestOpenPuEdit: (slug: string, beforeOpen?: () => void) => void
   todayDraft: string
   setTodayDraft: (value: string) => void
 }
@@ -287,8 +292,17 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const [mode, setModeState] = useState<AppMode>('normal')
   const [liveConnected, setLiveConnected] = useState(false)
   const [notifyChannel, setNotifyChannel] = useState<'desktop-loopback' | 'os-native' | 'off'>('off')
-  const [streaming, setStreaming] = useState(false)
-  const streamAbortRef = useRef<AbortController | null>(null)
+  const [streamingBySession, setStreamingBySession] = useState<Record<string, boolean>>({})
+  const streamRegistryRef = useRef<SessionStreamRegistry | null>(null)
+  if (!streamRegistryRef.current) streamRegistryRef.current = createSessionStreamRegistry()
+  const puEditGuardRef = useRef<((proceed: () => void) => boolean) | null>(null)
+
+  const syncStreamingState = useCallback(() => {
+    const active = streamRegistryRef.current?.activeIds() ?? []
+    const next: Record<string, boolean> = {}
+    for (const id of active) next[id] = true
+    setStreamingBySession(next)
+  }, [])
 
   const [horosaStatus, setHorosaStatus] = useState<HorosaStatusInfo | null>(null)
   const [dataOverview, setDataOverview] = useState<DataOverviewInfo | null>(null)
@@ -301,6 +315,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const [pus, setPus] = useState<PuItem[]>([])
   const [digaoSegments, setDigaoSegments] = useState<DigaoSegment[]>([])
   const [digaoRawMd, setDigaoRawMd] = useState('# 底稿\n\n点击「刷新底稿」即可按现有谱与事记生成。')
+  const [digaoNote, setDigaoNote] = useState('')
   const [digaoRefreshing, setDigaoRefreshing] = useState(false)
   const [digaoUpdatedAt, setDigaoUpdatedAt] = useState('尚未生成')
   const [shiji, setShiji] = useState<ShijiEntry[]>([])
@@ -309,6 +324,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
   const [sessions, setSessions] = useState<ConsultSession[]>([])
   const [activeSessionId, setActiveSessionIdState] = useState<string>('')
+  const activeSessionIdRef = useRef<string>('')
   const [drafts, setDrafts] = useState<Record<string, SessionDraftState>>({})
 
   const [cang, setCang] = useState<CangItem[]>([])
@@ -362,6 +378,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
   const setActiveSessionId = useCallback(
     (id: string) => {
+      activeSessionIdRef.current = id
       setActiveSessionIdState(id)
       if (id) loadSessionDetail(id)
     },
@@ -451,7 +468,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       setPus(puRes.pus || [])
       setDigaoSegments(digaoRes.segments || [])
       setDigaoRawMd(digaoRes.rawMarkdown || '')
-      setDigaoUpdatedAt(digaoRes.updatedAt ? formatLocalTime(digaoRes.updatedAt) : '尚未生成')
+      setDigaoNote(typeof digaoRes.note === 'string' ? digaoRes.note : '')
+      setDigaoUpdatedAt(digaoRes.updatedAt ? formatLocalTime(digaoRes.updatedAt) : '刚刚')
       setShiji(shijiRes.entries || [])
       setScanDirs(scanRes.dirs || [])
       if (typeof excludeRes?.rules === 'string') setExcludeRules(excludeRes.rules)
@@ -475,10 +493,19 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         turnCount: s.turnCount,
         messages: [],
       }))
-      setSessions(list)
+      setSessions((prev) =>
+        list.map((s) => {
+          const existing = prev.find((p) => p.id === s.id)
+          return existing && existing.messages.length > 0
+            ? { ...s, messages: existing.messages, synastry: existing.synastry ?? s.synastry }
+            : s
+        }),
+      )
       if (list[0]) {
-        setActiveSessionIdState((prev) => prev || list[0].id)
-        const targetId = activeSessionId && list.some((x) => x.id === activeSessionId) ? activeSessionId : list[0].id
+        const currentActive = activeSessionIdRef.current || activeSessionId
+        const targetId = currentActive && list.some((x) => x.id === currentActive) ? currentActive : list[0].id
+        if (!activeSessionIdRef.current) activeSessionIdRef.current = targetId
+        setActiveSessionIdState((prev) => prev || targetId)
         await loadSessionDetail(targetId)
       }
 
@@ -626,6 +653,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       const res: any = await api.refreshDigao()
       setDigaoSegments(res.segments || [])
       setDigaoRawMd(res.rawMarkdown || '')
+      setDigaoNote(typeof res.note === 'string' ? res.note : '')
       setDigaoUpdatedAt(res.updatedAt ? formatLocalTime(res.updatedAt) : '刚刚')
       await refreshDataOverview()
     } finally {
@@ -663,11 +691,37 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, [])
 
-  const stopStreaming = useCallback(() => {
-    streamAbortRef.current?.abort()
-    streamAbortRef.current = null
-    setStreaming(false)
+  const registerPuEditGuard = useCallback((guard: ((proceed: () => void) => boolean) | null) => {
+    puEditGuardRef.current = guard
   }, [])
+
+  const requestOpenPuEdit = useCallback((slug: string, beforeOpen?: () => void) => {
+    const openNow = () => {
+      beforeOpen?.()
+      setOverlays((prev) => ({ ...prev, puEditSlug: slug }))
+    }
+    if (puEditGuardRef.current && puEditGuardRef.current(openNow)) {
+      return
+    }
+    openNow()
+  }, [])
+
+  const isSessionStreaming = useCallback(
+    (sessionId: string) => Boolean(sessionId && streamingBySession[sessionId]),
+    [streamingBySession],
+  )
+
+  const streaming = Boolean(activeSessionId && streamingBySession[activeSessionId])
+
+  const stopStreaming = useCallback(
+    (sessionId?: string) => {
+      const target = sessionId ?? activeSessionId
+      if (!target) return
+      streamRegistryRef.current?.stop(target)
+      syncStreamingState()
+    },
+    [activeSessionId, syncStreamingState],
+  )
 
   const registerCreatedSession = useCallback((session: any) => {
     if (!session?.id) return
@@ -706,9 +760,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const runChatForSession = useCallback(
     async (sessionId: string, prompt: string, draft: SessionDraftState) => {
       if (draft.bestOfEnabled) {
-        const abortCtrl = new AbortController()
-        streamAbortRef.current = abortCtrl
-        setStreaming(true)
+        const abortCtrl = streamRegistryRef.current!.start(sessionId)
+        syncStreamingState()
         try {
           await api.runBestOf(
             sessionId,
@@ -725,8 +778,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
             throw err
           }
         } finally {
-          if (streamAbortRef.current === abortCtrl) streamAbortRef.current = null
-          setStreaming(false)
+          streamRegistryRef.current?.finish(sessionId, abortCtrl)
+          syncStreamingState()
           await loadSessionDetail(sessionId)
           const listRes = await api.listSessions()
           setSessions((prev) =>
@@ -758,9 +811,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         ),
       )
 
-      setStreaming(true)
-      const abortCtrl = new AbortController()
-      streamAbortRef.current = abortCtrl
+      const abortCtrl = streamRegistryRef.current!.start(sessionId)
+      syncStreamingState()
       try {
         const autoToolsPayload = draft.autoTools === false
           ? false
@@ -878,8 +930,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           )
         }
       } finally {
-        if (streamAbortRef.current === abortCtrl) streamAbortRef.current = null
-        setStreaming(false)
+        streamRegistryRef.current?.finish(sessionId, abortCtrl)
+        syncStreamingState()
         await loadSessionDetail(sessionId)
         const listRes = await api.listSessions()
         setSessions((prev) =>
@@ -892,7 +944,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         )
       }
     },
-    [loadSessionDetail, horosaStatus?.verdict],
+    [loadSessionDetail, horosaStatus?.verdict, syncStreamingState],
   )
 
   const createSessionFromPrompt = useCallback(
@@ -947,9 +999,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       } else {
         draft = drafts[targetId] ?? DEFAULT_DRAFT
       }
-      const abortCtrl = new AbortController()
-      streamAbortRef.current = abortCtrl
-      setStreaming(true)
+      const abortCtrl = streamRegistryRef.current!.start(targetId)
+      syncStreamingState()
       try {
         const res = await api.runHecan(
           targetId,
@@ -965,8 +1016,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         )
         return res
       } finally {
-        if (streamAbortRef.current === abortCtrl) streamAbortRef.current = null
-        setStreaming(false)
+        streamRegistryRef.current?.finish(targetId, abortCtrl)
+        syncStreamingState()
         await loadSessionDetail(targetId)
         const listRes = await api.listSessions()
         setSessions((prev) =>
@@ -979,7 +1030,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         )
       }
     },
-    [activeSessionId, createEmptySession, drafts, loadSessionDetail, pus],
+    [activeSessionId, createEmptySession, drafts, loadSessionDetail, pus, syncStreamingState],
   )
 
   const deleteSession = useCallback(
@@ -1173,6 +1224,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       appendSedimentToPu,
       digaoSegments,
       digaoRawMd,
+      digaoNote,
       digaoRefreshing,
       digaoUpdatedAt,
       refreshDigao,
@@ -1193,6 +1245,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       runHecanForSession,
       stopStreaming,
       streaming,
+      isSessionStreaming,
       resolveApproval,
       reopenApprovalDemo,
       resolveBestOf,
@@ -1223,6 +1276,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       saveExcludeRules,
       overlays,
       setOverlays,
+      registerPuEditGuard,
+      requestOpenPuEdit,
       todayDraft,
       setTodayDraft,
     }),
@@ -1255,6 +1310,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       appendSedimentToPu,
       digaoSegments,
       digaoRawMd,
+      digaoNote,
       digaoRefreshing,
       digaoUpdatedAt,
       refreshDigao,
@@ -1275,6 +1331,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       runHecanForSession,
       stopStreaming,
       streaming,
+      isSessionStreaming,
       resolveApproval,
       reopenApprovalDemo,
       resolveBestOf,
@@ -1301,6 +1358,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       triggerScan,
       excludeRules,
       overlays,
+      registerPuEditGuard,
+      requestOpenPuEdit,
       todayDraft,
       saveExcludeRules,
     ],

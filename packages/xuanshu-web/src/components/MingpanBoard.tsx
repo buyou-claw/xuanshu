@@ -117,9 +117,9 @@ export function BaziProfileBar({
                   type="button"
                   aria-label={`删除命盘 ${p.label}`}
                   onClick={() => setConfirmDeleteProf(p)}
-                  className="pr-2 py-1 opacity-60 hover:opacity-100 hover:text-[var(--xs-danger-fg)] cursor-pointer"
+                  className="mr-0.5 inline-flex h-6 w-6 items-center justify-center rounded-full opacity-70 hover:opacity-100 hover:bg-[var(--xs-danger-bg)] hover:text-[var(--xs-danger-fg)] cursor-pointer transition-colors"
                 >
-                  <Trash2 className="h-3 w-3" />
+                  <Trash2 className="h-3.5 w-3.5" />
                 </button>
               )}
             </div>

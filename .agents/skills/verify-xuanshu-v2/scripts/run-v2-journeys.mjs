@@ -7,24 +7,78 @@ import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { registerHooks } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { createDesktopNotifyServer } from '../../../../packages/xuanshu-desktop/src/notify-server.mjs'
-import { createXuanshuServer } from '../../../../packages/xuanshu-server/src/server.mjs'
 import { startMockHorosaMcp } from './lib/mock-mcp.mjs'
 import { resolveRealLlmConfig, runRealLlmSmoke } from './lib/real-llm-smoke.mjs'
 import { assertNoSecrets, readHorosaMcpToken, redactText, redactValue } from './lib/redact.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '..', '..', '..', '..')
+const CORE_SRC = join(REPO_ROOT, 'packages', 'xuanshu-core', 'src')
 const DEFAULT_DIST = join(REPO_ROOT, 'packages', 'xuanshu-web', 'dist')
 const FALLBACK_PW_DIR = 'C:/Users/Administrator/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'
 
+const SPECIFIER_MAP = {
+  '@xuanshu/core': pathToFileURL(join(CORE_SRC, 'index.mjs')).href,
+  '@xuanshu/core/home': pathToFileURL(join(CORE_SRC, 'home.mjs')).href,
+  '@xuanshu/core/db': pathToFileURL(join(CORE_SRC, 'db.mjs')).href,
+  '@xuanshu/core/constants': pathToFileURL(join(CORE_SRC, 'constants.mjs')).href,
+}
+
+// Always resolve @xuanshu/core* to this checkout/worktree's source (even in junctioned worktrees).
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (Object.hasOwn(SPECIFIER_MAP, specifier)) {
+      return { url: SPECIFIER_MAP[specifier], shortCircuit: true }
+    }
+    return nextResolve(specifier, context)
+  },
+})
+
+const {
+  addSuijiEntry,
+  getSafeFreePort,
+  isUnsafeBrowserPort,
+  listenAvoidingUnsafePorts,
+  openXuanshuDb,
+} = await import('@xuanshu/core')
+const { createDesktopNotifyServer } = await import('../../../../packages/xuanshu-desktop/src/notify-server.mjs')
+const { createXuanshuServer } = await import('../../../../packages/xuanshu-server/src/server.mjs')
+
+const JOURNEY_IDS = [
+  'coldstart-bazi-and-edit',
+  'model-config-key-isolation',
+  'pu-create-edit-unsaved-delete',
+  'cang-isolation-and-edge',
+  'scan-shiji-digao-tombstone',
+  'consult-reasoning-stream-and-errors',
+  'horosa-tools-evidence-card',
+  'synastry-compare-consult-and-delete-restart',
+  'cang-mount-exclusion-and-sediment',
+  'bestof-concurrent-fallback',
+  'recipe-draft-export-mount',
+  'toast-stack-occlusion-and-route-cleanup',
+  'responsive-theme-overflow-and-aria',
+  'lazy-chunks-routes-and-overlays',
+  'hecan-suiji-and-command-palette',
+  'dual-style-vfx-and-consult-abort',
+  'touch-catchup-backup-restart',
+]
+
 const args = process.argv.slice(2)
+if (args.includes('--list')) {
+  for (const id of JOURNEY_IDS) console.log(id)
+  process.exit(0)
+}
 if (args.includes('--help') || args.includes('-h')) {
   console.log([
     'Usage: node .agents/skills/verify-xuanshu-v2/scripts/run-v2-journeys.mjs [options]',
     '',
     'Options:',
+    '  --list                   List all 17 journey IDs and exit',
+    '  --only <csv>             Run only matching journey IDs (comma-separated; prerequisites run automatically)',
+    '  --skip-matrix            Skip 12-screenshot responsive matrix step',
     '  --out <dir>              Evidence output directory (default: ux-reports/verify-xuanshu-v2-<timestamp>)',
     '  --playwright-dir <dir>   Path to playwright package directory',
     '  --channel <name>         Browser channel override (default: msedge when installed)',
@@ -76,16 +130,8 @@ function sha256File(filePath) {
   return createHash('sha256').update(readFileSync(filePath)).digest('hex')
 }
 
-function getFreePort(host = '127.0.0.1') {
-  return new Promise((resolvePort, rejectPort) => {
-    const srv = net.createServer()
-    srv.once('error', rejectPort)
-    srv.listen(0, host, () => {
-      const addr = srv.address()
-      const port = typeof addr === 'object' && addr ? addr.port : 0
-      srv.close(() => resolvePort(port))
-    })
-  })
+async function getFreePort(host = '127.0.0.1') {
+  return getSafeFreePort(host)
 }
 
 function checkPortFree(port, host = '127.0.0.1') {
@@ -334,6 +380,25 @@ async function startMockReasoningLlm() {
       return
     }
 
+    if (lastUser.includes('[STOP]')) {
+      let aborted = false
+      req.on('close', () => { aborted = true })
+      res.on('close', () => { aborted = true })
+      send({ choices: [{ delta: { role: 'assistant', reasoning_content: '正在缓慢展开慢流测试…' } }] })
+      await sleep(180)
+      for (let tick = 1; tick <= 60 && !aborted; tick += 1) {
+        if (res.writableEnded || res.destroyed) break
+        send({ choices: [{ delta: { content: `第 ${tick} 段慢流输出。` } }] })
+        await sleep(250)
+      }
+      if (!aborted && !res.writableEnded && !res.destroyed) {
+        send({ choices: [{ delta: {}, finish_reason: 'stop' }] })
+        res.write('data: [DONE]\n\n')
+        res.end()
+      }
+      return
+    }
+
     if (lastUser.includes('[TRUNC]')) {
       send({ choices: [{ delta: { role: 'assistant', reasoning_content: '先列要点' } }] })
       await sleep(250)
@@ -366,12 +431,15 @@ async function startMockReasoningLlm() {
     res.end()
   })
 
-  await new Promise((resolveListen) => server.listen(0, '127.0.0.1', resolveListen))
+  await listenAvoidingUnsafePorts(server, 0, '127.0.0.1')
   const addr = server.address()
   return {
     baseUrl: `http://127.0.0.1:${addr.port}/v1`,
     capturedRequests,
-    close: () => new Promise((resolveClose) => server.close(() => resolveClose())),
+    close: () => new Promise((resolveClose) => {
+      try { server.closeAllConnections?.() } catch { /* ignore */ }
+      server.close(() => resolveClose())
+    }),
   }
 }
 
@@ -381,8 +449,9 @@ async function doctorCheck(baseUrl, expectedHome) {
   const health = await res.json()
   assert.equal(health.ok, true, 'health.ok is true')
   assert.equal(health.isolatedFromDsh, true, 'server reports isolatedFromDsh')
-  assert.ok(health.schemaVersion >= 2, `schemaVersion >= 2 (got ${health.schemaVersion})`)
+  assert.ok(health.schemaVersion >= 5, `schemaVersion >= 5 (got ${health.schemaVersion})`)
   assert.equal(health.ftsEnabled, true, 'FTS5 search enabled')
+  assert.equal(isUnsafeBrowserPort(new URL(baseUrl).port), false, 'server port avoids WHATWG unsafe browser ports')
   assert.ok(
     resolve(health.dataDir).toLowerCase().startsWith(resolve(expectedHome).toLowerCase()),
     `dataDir (${health.dataDir}) lives inside temp home (${expectedHome})`,
@@ -413,6 +482,20 @@ function findDirContaining(rootDir, fileName) {
 async function main() {
   const withRealHorosa = args.includes('--with-real-horosa')
   const withRealLlm = args.includes('--with-real-llm')
+  const skipMatrix = args.includes('--skip-matrix')
+  const onlyRaw = readFlag('--only', '')
+  const onlySet = onlyRaw
+    ? new Set(onlyRaw.split(',').map((s) => s.trim()).filter(Boolean))
+    : null
+  if (onlySet) {
+    const unknown = [...onlySet].filter((id) => !JOURNEY_IDS.includes(id))
+    if (unknown.length > 0) {
+      console.error(`[FAIL] unknown --only journey(s): ${unknown.join(', ')}. Use --list to inspect valid IDs.`)
+      process.exitCode = 1
+      return
+    }
+  }
+  const wantJourney = (id) => !onlySet || onlySet.has(id)
   const secretRegistry = []
   const registerSecret = (val) => {
     if (typeof val === 'string' && val.trim().length >= 4 && !secretRegistry.includes(val.trim())) {
@@ -1242,54 +1325,56 @@ async function main() {
     )
 
     // 13. NEW v2.1 · responsive-theme-overflow-and-aria
-    const matrixCombos = [
-      { key: '1280x900-light', width: 1280, height: 900, theme: 'light' },
-      { key: '1280x900-dark', width: 1280, height: 900, theme: 'dark' },
-      { key: '1024x768-light', width: 1024, height: 768, theme: 'light' },
-    ]
-    const matrixViews = [
-      {
-        key: 'today',
-        nav: async () => { await page.getByRole('button', { name: /^今日/ }).click() },
-      },
-      {
-        key: 'consult',
-        nav: async () => { await page.getByRole('button', { name: '问事', exact: true }).click() },
-      },
-      {
-        key: 'archive-mingpan',
-        nav: async () => {
-          await page.getByRole('button', { name: '档案', exact: true }).click()
-          await page.getByRole('tab', { name: '命盘' }).click()
+    if (!skipMatrix && wantJourney('responsive-theme-overflow-and-aria')) {
+      const matrixCombos = [
+        { key: '1280x900-light', width: 1280, height: 900, theme: 'light' },
+        { key: '1280x900-dark', width: 1280, height: 900, theme: 'dark' },
+        { key: '1024x768-light', width: 1024, height: 768, theme: 'light' },
+      ]
+      const matrixViews = [
+        {
+          key: 'today',
+          nav: async () => { await page.getByRole('button', { name: /^今日/ }).click() },
         },
-      },
-      {
-        key: 'settings-models',
-        nav: async () => {
-          await page.getByRole('button', { name: '设置', exact: true }).click()
-          await page.getByRole('button', { name: 'AI 模型' }).click()
+        {
+          key: 'consult',
+          nav: async () => { await page.getByRole('button', { name: '问事', exact: true }).click() },
         },
-      },
-    ]
-    const matrixResults = []
-    for (const combo of matrixCombos) {
-      await page.setViewportSize({ width: combo.width, height: combo.height })
-      await ensureTheme(page, combo.theme)
-      for (const view of matrixViews) {
-        await view.nav()
-        await page.waitForTimeout(250)
-        const label = `matrix-${combo.key}-${view.key}`
-        const m = await checkViewportLayout(page, label)
-        await capture(page, label)
-        const ariaSize = readFileSync(join(screensDir, `${label}.aria.txt`), 'utf8').trim().length
-        assert.ok(ariaSize > 40, `ARIA snapshot non-empty for ${label}`)
-        matrixResults.push({ label, vw: m.vw, docScrollWidth: m.docScrollWidth, ariaChars: ariaSize })
+        {
+          key: 'archive-mingpan',
+          nav: async () => {
+            await page.getByRole('button', { name: '档案', exact: true }).click()
+            await page.getByRole('tab', { name: '命盘' }).click()
+          },
+        },
+        {
+          key: 'settings-models',
+          nav: async () => {
+            await page.getByRole('button', { name: '设置', exact: true }).click()
+            await page.getByRole('button', { name: 'AI 模型' }).click()
+          },
+        },
+      ]
+      const matrixResults = []
+      for (const combo of matrixCombos) {
+        await page.setViewportSize({ width: combo.width, height: combo.height })
+        await ensureTheme(page, combo.theme)
+        for (const view of matrixViews) {
+          await view.nav()
+          await page.waitForTimeout(250)
+          const label = `matrix-${combo.key}-${view.key}`
+          const m = await checkViewportLayout(page, label)
+          await capture(page, label)
+          const ariaSize = readFileSync(join(screensDir, `${label}.aria.txt`), 'utf8').trim().length
+          assert.ok(ariaSize > 40, `ARIA snapshot non-empty for ${label}`)
+          matrixResults.push({ label, vw: m.vw, docScrollWidth: m.docScrollWidth, ariaChars: ariaSize })
+        }
       }
+      await ensureTheme(page, 'light')
+      await page.setViewportSize({ width: 1280, height: 900 })
+      report.uiChecks.responsiveMatrix = matrixResults
+      record('responsive-theme-overflow-and-aria', true, `${matrixResults.length} screenshots+ARIA (3 viewport/theme combos × 4 views), 0 overflow/clipping`)
     }
-    await ensureTheme(page, 'light')
-    await page.setViewportSize({ width: 1280, height: 900 })
-    report.uiChecks.responsiveMatrix = matrixResults
-    record('responsive-theme-overflow-and-aria', true, `${matrixResults.length} screenshots+ARIA (3 viewport/theme combos × 4 views), 0 overflow/clipping`)
 
     // 14. NEW v2.1 · lazy-chunks-routes-and-overlays
     const distAssetsDir = join(DEFAULT_DIST, 'assets')
@@ -1398,7 +1483,167 @@ async function main() {
       `6 routes + ${openedOverlays.length} overlays, loadedJs=${loadedJsChunks.size}/${distJsFiles.length}, 0 chunk/console/page errors`,
     )
 
-    // 15. touch-catchup-backup-restart (+ post-restart readback for tool evidence & synastry after profile deletion)
+    // 15. NEW · hecan-suiji-and-command-palette
+    let hecanSessionId = ''
+    if (wantJourney('hecan-suiji-and-command-palette')) {
+      await page.getByRole('button', { name: '问事', exact: true }).click()
+      await page.getByRole('button', { name: '新问事', exact: true }).click()
+      await page.waitForTimeout(250)
+      await page.getByRole('button', { name: '底座 · 多技法合参' }).click()
+      const hecanDlg = page.getByRole('dialog').last()
+      await hecanDlg.waitFor({ state: 'visible', timeout: 5000 })
+      assert.ok(((await hecanDlg.textContent()) || '').includes('多技法合参'), 'HecanLaunchModal opened')
+      await hecanDlg.locator('textarea').fill('本月工作与决策节奏如何把控？')
+      await hecanDlg.getByRole('button', { name: '2 路' }).click()
+      const hecanPromise = page.waitForResponse(
+        (r) => r.url().includes('/api/consult/sessions/') && r.url().endsWith('/hecan') && r.request().method() === 'POST',
+      )
+      await hecanDlg.getByRole('button', { name: '发起多技法合参' }).click()
+      const hecanRes = await hecanPromise
+      assert.equal(hecanRes.status(), 200, 'POST /hecan returned 200')
+      const hecanMatch = /\/api\/consult\/sessions\/([^/]+)\/hecan/.exec(hecanRes.url())
+      hecanSessionId = hecanMatch ? decodeURIComponent(hecanMatch[1]) : ''
+      const hecanCard = page.locator('section[aria-label="底座多技法合参依据卡"]').first()
+      await hecanCard.waitFor({ state: 'visible', timeout: 10_000 })
+      assert.ok(((await hecanCard.textContent()) || '').includes('收敛判断'), 'HecanCard rendered convergence judgment')
+      const laneBtn = hecanCard.locator('button[aria-expanded]').first()
+      await laneBtn.click()
+      await page.waitForTimeout(200)
+      assert.equal(await laneBtn.getAttribute('aria-expanded'), 'true', 'HecanLaneRow expands on click')
+      await capture(page, '10b-hecan-card')
+
+      // Seed read-only suiji entries via core helper (self + non-self isolation check)
+      const seedHandle = openXuanshuDb({ dbPath: report.doctor.initial.dbPath })
+      try {
+        addSuijiEntry(seedHandle.db, {
+          profileId: 'self',
+          entryDate: '2026-12-25',
+          content: '今日复盘记录 suijitoken99，保持节奏稳健。',
+          tags: ['复盘'],
+        })
+        addSuijiEntry(seedHandle.db, {
+          profileId: 'other-person',
+          entryDate: '2026-12-25',
+          content: '他人视角私密随记 secretother88 不应出现在本人视图。',
+          tags: ['隔离'],
+        })
+      } finally {
+        seedHandle.close()
+      }
+
+      await page.getByRole('button', { name: '档案', exact: true }).click()
+      await page.getByRole('tab', { name: '底稿' }).click()
+      await page.waitForTimeout(350)
+      const suijiSection = page.locator('section[aria-label*="随记"]').first()
+      await suijiSection.waitFor({ state: 'visible', timeout: 5000 })
+      await suijiSection.getByRole('button', { name: '刷新随记' }).click()
+      await page.waitForTimeout(350)
+      const suijiText = (await suijiSection.textContent()) || ''
+      assert.ok(suijiText.includes('suijitoken99'), 'self suiji entry rendered on Archive')
+      assert.ok(!suijiText.includes('secretother88'), 'non-self suiji entry isolated from self view')
+      await suijiSection.getByLabel('搜索随记关键词').fill('no-such-suiji-xyz')
+      await page.waitForTimeout(350)
+      assert.ok(((await suijiSection.textContent()) || '').includes('没有符合当前日期或关键词筛选条件的随记'), 'empty suiji filter state renders cleanly')
+      await suijiSection.getByRole('button', { name: '清空筛选' }).click()
+      await page.waitForTimeout(350)
+      assert.ok(((await suijiSection.textContent()) || '').includes('suijitoken99'), 'clearing suiji filter restores entry')
+
+      // CommandPalette Ctrl+K keyboard navigation + double-Escape & unsaved-dirty guard
+      await page.getByRole('tab', { name: '谱' }).click()
+      await page.waitForTimeout(200)
+      await page.getByText('验证原则谱').first().click()
+      await page.waitForTimeout(250)
+      const editDrawer = page.getByRole('dialog').last()
+      const editArea = editDrawer.locator('textarea').last()
+      const origDraftBody = await editArea.inputValue()
+      await editArea.fill(`${origDraftBody}\nCtrlK 未保存保护检验`)
+      assert.ok(((await editDrawer.textContent()) || '').includes('未保存'), 'PuEditDrawer entered dirty state')
+
+      // Open CommandPalette on top of dirty PuEditDrawer and press Escape -> only CommandPalette closes
+      await page.keyboard.press('Control+k')
+      const paletteDlg = page.getByRole('dialog', { name: '命令面板' })
+      await paletteDlg.waitFor({ state: 'visible', timeout: 5000 })
+      await page.keyboard.press('Escape')
+      await page.waitForTimeout(200)
+      assert.equal(await paletteDlg.count(), 0, 'Escape closed top-most CommandPalette')
+      assert.ok((await editArea.inputValue()).includes('CtrlK 未保存保护检验'), 'Escape did not close underlying PuEditDrawer or lose edits')
+
+      // Re-open CommandPalette and pick a Pu -> triggers unsaved confirm instead of silent discard
+      await page.keyboard.press('Control+k')
+      await paletteDlg.waitFor({ state: 'visible', timeout: 5000 })
+      const comboPu = paletteDlg.getByRole('combobox')
+      await comboPu.fill('验证原则谱')
+      await page.waitForTimeout(180)
+      await comboPu.press('Enter')
+      await page.waitForTimeout(250)
+      assert.ok(((await page.textContent('body')) || '').includes('还有未保存的修改'), 'Ctrl+K Pu switch intercepted by unsaved dirty guard')
+      await page.getByRole('button', { name: '继续编辑' }).click()
+      await page.waitForTimeout(150)
+      assert.ok((await editArea.inputValue()).includes('CtrlK 未保存保护检验'), '继续编辑 preserved draft after Ctrl+K guard')
+      await editDrawer.getByRole('button', { name: '关闭', exact: true }).click()
+      await page.getByRole('button', { name: '放弃改动' }).click()
+      await page.waitForTimeout(200)
+
+      await page.keyboard.press('Control+k')
+      await paletteDlg.waitFor({ state: 'visible', timeout: 5000 })
+      const combo = paletteDlg.getByRole('combobox')
+      await combo.fill('外观')
+      await page.waitForTimeout(180)
+      await combo.press('Enter')
+      await page.waitForTimeout(300)
+      assert.equal(await paletteDlg.count(), 0, 'CommandPalette closes after Enter selection')
+      assert.ok(((await page.textContent('body')) || '').includes('素雅笺纸'), 'Ctrl+K navigated to /settings/appearance')
+      record('hecan-suiji-and-command-palette', true, `hecanSession=${hecanSessionId || 'ok'}, suijiIsolated=true, ctrlKEsc+dirtyGuard+nav=ok`)
+    }
+
+    // 16. NEW · dual-style-vfx-and-consult-abort
+    if (wantJourney('dual-style-vfx-and-consult-abort')) {
+      await page.getByRole('button', { name: '设置', exact: true }).click()
+      await page.getByRole('button', { name: '外观' }).click()
+      await page.waitForTimeout(250)
+      await page.getByRole('button', { name: /素雅笺纸/ }).click()
+      await page.waitForTimeout(200)
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.style), 'paper', 'data-style switched to paper')
+      await page.getByRole('button', { name: /^今日/ }).click()
+      await page.waitForTimeout(250)
+      assert.equal(await page.locator('canvas[data-particle-preset]').count(), 0, 'paper style omits SpiritParticles canvas')
+      await page.getByRole('button', { name: '设置', exact: true }).click()
+      await page.getByRole('button', { name: '外观' }).click()
+      await page.waitForTimeout(200)
+      await page.getByRole('button', { name: /星穹五行/ }).click()
+      await page.waitForTimeout(200)
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.style), 'astral', 'data-style restored to astral')
+
+      // Slow stream [STOP] cross-session isolation + abort check
+      await page.getByRole('button', { name: '问事', exact: true }).click()
+      await page.getByRole('button', { name: '新问事', exact: true }).click()
+      await page.waitForTimeout(250)
+      await page.getByPlaceholder(/继续追问/).fill('启动慢流后验证隔离并中止 [STOP]')
+      await page.getByRole('button', { name: '发送' }).click()
+      const stopBtn = page.getByRole('button', { name: '停止', exact: true })
+      await stopBtn.waitFor({ state: 'visible', timeout: 8000 })
+      // Switch to an idle session and verify its composer still shows 发送 (not 停止)
+      await page.getByText('结合当前节奏').first().click()
+      await page.waitForTimeout(200)
+      assert.equal(await page.getByRole('button', { name: '发送', exact: true }).isVisible(), true, 'idle session keeps 发送 button while another session streams')
+      assert.equal(await page.getByRole('button', { name: '停止', exact: true }).count(), 0, 'idle session does not render 停止 from another streaming session')
+      // Switch back to the streaming 新问事 session item (excluding the top 新问事 create button) and abort cleanly
+      await page.locator('aside').nth(1).locator('button').filter({ hasText: '新问事' }).filter({ hasText: '轮' }).first().click()
+      await stopBtn.waitFor({ state: 'visible', timeout: 8000 })
+      await stopBtn.click()
+      await page.waitForFunction(
+        () => {
+          const t = document.body.textContent || ''
+          return t.includes('已停止生成')
+        },
+        null,
+        { timeout: 8000 },
+      )
+      await page.waitForTimeout(300)
+      record('dual-style-vfx-and-consult-abort', true, 'astral/paper toggle + zero canvas in paper + cross-session stream isolation + [STOP] abort verified')
+    }
+
+    // 17. touch-catchup-backup-restart (+ post-restart readback for tool evidence & synastry after profile deletion)
     await page.getByRole('button', { name: '设置', exact: true }).click()
     await page.getByRole('button', { name: '扫描目录' }).click()
     const scanDelBtn = page.getByRole('button', { name: /移除扫描目录/ }).first()

@@ -254,6 +254,11 @@ async function main() {
     const probe = await checkHorosaEndpoint({ host, port, path: HOROSA_MCP_PATH, dataDir })
     if (probe.verdict === 'horosa-ready') {
       const hs = await mcpHandshake(url, token, 3500)
+      if (childExit) {
+        logLine(`child exited during handshake (code=${childExit.code ?? '-'})`, token)
+        shutdown('child-exited-during-handshake', 1)
+        return
+      }
       if (hs.ok) {
         ready = true
         const nowIso = new Date().toISOString()

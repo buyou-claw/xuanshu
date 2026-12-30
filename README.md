@@ -91,10 +91,12 @@ pnpm verify:package:win                     # 在全新临时目录与空底座�
 ### 常用维护与验收命令
 
 ```bash
+pnpm gate:ci                                # 统一 CI 门禁（contracts → typecheck → test:v2 → build:v2 → agent-cli → formal）
+pnpm gate:full                              # 全量门禁（追加零依赖 9 项定量 UX/金丝雀体检与 17 条 Edge 旅程）
 pnpm verify:all                             # 执行 check:contracts && typecheck:v2 && test:v2 && build:v2
-pnpm test:v2                                # 运行全部 v2 单测与端到端集成测试
-pnpm verify:journeys                        # 隔离 Edge 全旅程验收（离线 mock 推理 LLM）
-pnpm verify:journeys -- --with-real-horosa  # 同上，并拉起本机真实 horosa-skill v0.57.0 MCP 实测八字与黄历
+pnpm verify:formal                          # 并发租约与确认凭证形式化穷举检验 + 6 项注错自证
+pnpm verify:ux                              # 零 Playwright 依赖 2×2 双风格 9 项定量 UX 探针 + 9 项金丝雀变异体检
+pnpm verify:journeys                        # 隔离 Edge 17 条全旅程验收（支持 --list / --only / --with-real-horosa）
 node scripts/setup-v2.mjs --verify-only --home .xuanshu-dev   # 校验 horosa-skill 钉版 SHA256 与回环端口
 ```
 
@@ -308,24 +310,43 @@ scripts/
   package-win.mjs      零联网打包 Windows 产物（Electron 38 缓存 + 随包 Node 24 + 安全扫描）
   verify-package-win.mjs  干净隔离环境安装/启动/无底座降级/退出/卸载自检
   worktree-create.mjs  安全创建 worktree（依赖链接）
-  check-contracts.mjs  仓库契约与单真源一致性检查（verify:all 第 1 步：命令注册表、版本对齐、常量真源、文档链接）
+  gate.mjs             统一分层门禁入口（doctor/contracts/typecheck/unit/build/agent-cli/formal/ux/journeys/ci/full）
+  verify-ux.mjs        零 Playwright 依赖定量 UX 体检（2×2 双风格 × 双视口 9 项探针 + 减动效 + 9 项金丝雀变异）
+  lib/cdp.mjs          Node 24 零依赖 Chrome DevTools Protocol 驱动（避让禁用端口 + 真实指针/视口仿真）
+  lib/ux-probes.mjs    9 项定量 UX 探针、基线棘轮比对与 9 项活体 DOM 金丝雀变异库
+  formal/              TLA+ 并发规约（HorosaLeaseAndLock / ConfirmTokenAndMutation）与 BFS 穷举+注错验证器
+  check-contracts.mjs  仓库契约与单真源一致性检查（8 项门禁：命令注册表、单真源常量/路径、版本对齐、文档链接、安全端口与验证技能同步）
   cleanup-worktrees.mjs  安全摘除 junction 后清理 worktree
   lib/cleanup-junctions.mjs  清理 worktree 时的 junction/symlink 安全摘除库（禁跟穿删除）
   setup/horosa-v2-pin.json  唯一版本与 SHA256 钉版清单
+tests/
+  ux-baselines/xuanshu-web.json  定量 UX 体验基线棘轮（零容忍高危回归）
 docs/
   adr/                 现行架构决策记录（0003–0008、0013–0014、0016–0019）
   runbook/             运维手册（home / horosa / pu / setup / agent-cli / desktop-v2-checklist）
   agents/              协作指引（domain / issue-tracker / parallel-work / review-checklist）
   images/readme/       本 README 演示截图（17 张，无隐私、无密钥、隔离环境实截）
-.agents/skills/xuanshu-agent/      个人 BOT 接入契约（SKILL.md）
-.agents/skills/verify-xuanshu-v2/  隔离 home 真实系统 Edge 全旅程验证技能
+.agents/skills/xuanshu-agent/         个人 BOT 接入契约（SKILL.md）
+.agents/skills/verify-xuanshu-v2/     隔离 home 真实系统 Edge 17 条全旅程验证技能与 12 份功能地图
+.agents/skills/verify-xuanshu-formal/ 并发租约锁与确认凭证形式化验证技能（SKILL.md）
 ```
 
 ---
 
 ## 5. 验证状态与文档索引
 
-### 当前验证状态（2026-12-26 · `v1.1` Agent CLI）
+### 当前验证状态（2026-12-30 · `v1.1` pstack 全链路自动化测试与体验验收框架）
+
+- **`pnpm gate:full`（9 步统一分层门禁，真实工具输出）**：
+  - `check:contracts`：**8/8 PASS**（40 条 CLI 与 `SKILL.md` 对齐；162 源文件单真源常量；31 核心/服务文件单真源 `paths.mjs`；14 文档 / 19 相对链接 0 断链；12 份功能地图与 `verify-xuanshu-formal` 同步；21 份服务/脚本零裸 `.listen(0)`）
+  - `typecheck:v2`：`tsc --noEmit -p tsconfig.json` 通过（0 错）
+  - `test:v2`：**Test Files 44 passed (44) · Tests 222 passed (222)**（含新增 `ux-regressions.test.ts` 与 `paths-and-formal-invariants.test.mjs`）
+  - `verify:agent-cli`（离线 stub MCP）：**11/11 PASS**（`commands=40`、`invocations=81`、`schemaVersion=5`、`portReleased=true`、`tempHomeRemoved=true`）
+  - `verify:formal`：**PASS**（`HorosaLeaseAndLock` 32 状态 + `ConfirmTokenAndMutation` 16 状态 + **6/6 注错自证全部 CAUGHT**；本机无 `tla2tools.jar` 故 `tlcRan=false`）
+  - `verify:ux`（零 Playwright 依赖真 Edge CDP）：**16 场景（2×2 双风格 × 双视口）· 2,213 次实测 · 0 缺陷 · `prefers-reduced-motion` 静帧通过 · 9/9 活体金丝雀抓红**
+  - `verify:journeys`（真系统 Edge 17 条全旅程）：**19/19 PASS**（含新增 `HecanCard` / 只读 `随记` / `Ctrl+K` 顶层 `Escape` 与未保存拦截 / 跨会话流式隔离中止 / 12 截图响应式矩阵，0 非预期控制台/页面异常）
+
+### 历史基线（2026-12-26 · `v1.1` Agent CLI 实测）
 
 - **`pnpm --config.verify-deps-before-run=false verify:all`（真实工具输出）**：
   - `typecheck:v2`：`tsc --noEmit -p tsconfig.json` 通过（0 错）

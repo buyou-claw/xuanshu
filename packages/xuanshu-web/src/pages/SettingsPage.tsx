@@ -1272,11 +1272,19 @@ export function SettingsPage({ dataDir }: { dataDir?: string }) {
                   const res = await api.backupData(backupDir.trim())
                   await refreshDataOverview()
                   setBackupModalOpen(false)
-                  pushToast({
-                    tone: 'success',
-                    title: '已完成本地备份',
-                    description: `复制 ${res.copiedCount} 个文件至 ${res.backupRoot}（已排除密钥）`,
-                  })
+                  if (res.truncated) {
+                    pushToast({
+                      tone: 'warning',
+                      title: '本地备份已截断（达到文件数上限）',
+                      description: `已复制 ${res.copiedCount} 个文件至 ${res.backupRoot}，超出单次扫描上限的文件未纳入，请分批清理或检查目录体积。`,
+                    })
+                  } else {
+                    pushToast({
+                      tone: 'success',
+                      title: '已完成本地备份',
+                      description: `复制 ${res.copiedCount} 个文件至 ${res.backupRoot}（已排除密钥）`,
+                    })
+                  }
                 } catch (err) {
                   pushToast({ tone: 'danger', title: '备份失败', description: err instanceof Error ? err.message : String(err) })
                 } finally {

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { openXuanshuDb } from '@xuanshu/core'
+import { listenAvoidingUnsafePorts, openXuanshuDb } from '@xuanshu/core'
 import { createApiRouter } from '../src/routes.mjs'
 import { createXuanshuServer } from '../src/server.mjs'
 
@@ -37,7 +37,7 @@ function parseSseEvents(text) {
 
 async function startHttpServer(handler) {
   const srv = http.createServer(handler)
-  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  await listenAvoidingUnsafePorts(srv, 0, '127.0.0.1')
   const close = () => new Promise((r) => srv.close(r))
   closers.push(close)
   return { port: srv.address().port, url: `http://127.0.0.1:${srv.address().port}`, close }

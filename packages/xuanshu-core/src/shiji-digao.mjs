@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, isAbsolute, join, resolve } from 'node:path'
+import { foldPath } from './paths.mjs'
 import { writeFileAtomic } from './atomic.mjs'
 import { callProviderChat, getDefaultProviderWithSecret } from './providers.mjs'
 
@@ -77,11 +78,11 @@ export function addProject(db, { name, path: projectPath, kind = 'workspace' }, 
   }
   const cleanName = String(name || '').trim() || basename(normalized) || normalized
   const now = new Date().toISOString()
-  const foldKey = process.platform === 'win32' ? normalized.toLowerCase() : normalized
+  const foldKey = foldPath(normalized)
   const existing = db
     .prepare('SELECT * FROM projects')
     .all()
-    .find((r) => (process.platform === 'win32' ? resolve(r.path).toLowerCase() : resolve(r.path)) === foldKey)
+    .find((r) => foldPath(resolve(r.path)) === foldKey)
   if (existing) return listProjects(db).find((p) => p.id === existing.id)
   const id = `proj-${randomUUID().slice(0, 8)}`
   db.prepare(

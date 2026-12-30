@@ -4,24 +4,15 @@
  */
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, join, resolve } from 'node:path'
+import {
+  canonicalizePathWithAncestor,
+  containsPath,
+  isValidAbsolutePath,
+  overlapsEitherWay,
+} from './paths.mjs'
 
-const CASE_INSENSITIVE = process.platform === 'win32'
-const fold = (p) => (CASE_INSENSITIVE ? p.toLowerCase() : p)
-
-function isValidAbsolutePath(input) {
-  return (
-    isAbsolute(input) &&
-    (process.platform !== 'win32' || /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i.test(input))
-  )
-}
-
-export function containsPath(root, target) {
-  const r = fold(resolve(root))
-  const t = fold(resolve(target))
-  const rel = relative(r, t)
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
-}
+export { containsPath }
 
 export function isBlockedMountId(id) {
   const lower = String(id || '').toLowerCase()
@@ -46,27 +37,18 @@ export function createCangStore(dataDir) {
   const sensitiveDirs = ['pus', 'credentials', 'digao', 'skills', 'bazi', 'horosa'].map((s) => resolve(absDataDir, s))
   const sensitiveDbFiles = ['xuanshu.db', 'xuanshu.db-wal', 'xuanshu.db-shm'].map((s) => resolve(absDataDir, s))
 
-  const safeCanonical = (p) => {
-    try { return existsSync(p) ? realpathSync(p) : resolve(p) } catch { return resolve(p) }
-  }
-
   function overlapsSensitive(targetPath, canonicalTarget) {
-    if (containsPath(targetPath, absDataDir) || containsPath(canonicalTarget, safeCanonical(absDataDir))) {
+    if (containsPath(targetPath, absDataDir) || containsPath(canonicalTarget, canonicalizePathWithAncestor(absDataDir))) {
       return '该目录包含玄枢应用数据区（含谱与凭据），藏库必须与其隔离。'
     }
     for (const sDir of sensitiveDirs) {
-      const cDir = safeCanonical(sDir)
-      if (
-        containsPath(sDir, targetPath) ||
-        containsPath(cDir, canonicalTarget) ||
-        containsPath(targetPath, sDir) ||
-        containsPath(canonicalTarget, cDir)
-      ) {
+      const cDir = canonicalizePathWithAncestor(sDir)
+      if (overlapsEitherWay(sDir, targetPath) || overlapsEitherWay(cDir, canonicalTarget)) {
         return '谱目录及应用内部数据区（含凭据、底稿、配方与底座）必须与藏库隔离。'
       }
     }
     for (const sFile of sensitiveDbFiles) {
-      const cFile = safeCanonical(sFile)
+      const cFile = canonicalizePathWithAncestor(sFile)
       if (containsPath(sFile, targetPath) || containsPath(cFile, canonicalTarget)) {
         return '玄枢索引库不能登记为藏库指针。'
       }
@@ -212,25 +194,16 @@ export function createCangStore(dataDir) {
       appendEvent({ op: 'remove', id, updatedAt: new Date().toISOString() })
       return { removed: true }
     },
-    /** 物理安全不变式：判定任意路径（含符号链接真实目标与父/子目录）是否命中藏库。 */
+    /** 物理安全不变式：判定任意路径（含未落盘叶节点的符号链接祖先与父/子目录）是否命中藏库。 */
     isBlockedForAi(candidatePath) {
       if (!candidatePath) return false
-      const safeCanon = (p) => {
-        const abs = resolve(p)
-        try { return existsSync(abs) ? realpathSync(abs) : abs } catch { return abs }
-      }
       const targetRaw = resolve(candidatePath)
-      const targetCanon = safeCanon(candidatePath)
-      if (containsPath(dir, targetRaw) || containsPath(safeCanon(dir), targetCanon)) return true
+      const targetCanon = canonicalizePathWithAncestor(candidatePath)
+      if (containsPath(dir, targetRaw) || containsPath(canonicalizePathWithAncestor(dir), targetCanon)) return true
       for (const entry of readEntries()) {
         const entryRaw = resolve(entry.path)
-        const entryCanon = safeCanon(entry.path)
-        if (
-          containsPath(entryRaw, targetRaw) ||
-          containsPath(entryCanon, targetCanon) ||
-          containsPath(targetRaw, entryRaw) ||
-          containsPath(targetCanon, entryCanon)
-        ) {
+        const entryCanon = canonicalizePathWithAncestor(entry.path)
+        if (overlapsEitherWay(entryRaw, targetRaw) || overlapsEitherWay(entryCanon, targetCanon)) {
           return true
         }
       }

@@ -56,6 +56,7 @@ export function ArchivePage() {
     pus,
     digaoSegments,
     digaoRawMd,
+    digaoNote,
     digaoRefreshing,
     digaoUpdatedAt,
     refreshDigao,
@@ -210,6 +211,12 @@ export function ArchivePage() {
                 </button>
               </div>
             </Banner>
+
+            {digaoNote && !rawMdOpen && (
+              <Banner tone="warning" title="底稿提炼说明">
+                {digaoNote}
+              </Banner>
+            )}
 
             {mode === 'loading' ? (
               <div className="space-y-3">

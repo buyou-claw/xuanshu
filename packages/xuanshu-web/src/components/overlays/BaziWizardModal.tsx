@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, MapPin, Minus, Plus, Search } from 'lucide-react'
 import { api } from '../../lib/api'
+import { formatManualCoordLabel } from '../../lib/format'
 import { FALLBACK_CITIES } from '../../data/cities'
 import { useAppStore } from '../../store/app-store'
 import { useToast } from '../ui/ToastProvider'
@@ -131,8 +132,7 @@ export function BaziWizardModal() {
     }
     const safeLon = Number.isFinite(parsedLon) ? parsedLon : selectedCity.longitude
     const safeLat = Number.isFinite(parsedLat) ? parsedLat : selectedCity.latitude
-    const lonLabel = `${Math.abs(safeLon).toFixed(2)}°${safeLon >= 0 ? 'E' : 'W'}`
-    const latLabel = `${Math.abs(safeLat).toFixed(2)}°${safeLat >= 0 ? 'N' : 'S'}`
+    const coordLabel = formatManualCoordLabel(safeLon, safeLat)
     setSubmitting(true)
     setClarificationMessage(null)
     try {
@@ -144,7 +144,7 @@ export function BaziWizardModal() {
         gender,
         birthDate,
         birthTime,
-        city: manualCoord ? `自定义坐标 (${lonLabel}, ${latLabel})` : selectedCity.label,
+        city: manualCoord ? `自定义坐标 (${coordLabel})` : selectedCity.label,
         longitude: safeLon,
         latitude: safeLat,
         timezone: selectedCity.timezone,
@@ -416,7 +416,7 @@ export function BaziWizardModal() {
             </div>
             <div className="flex justify-between">
               <span className="text-[var(--xs-text-tertiary)]">出生地点</span>
-              <span className="font-medium">{manualCoord ? `${lon}°E, ${lat}°N` : selectedCity.label}</span>
+              <span className="font-medium">{manualCoord ? formatManualCoordLabel(lon, lat) : selectedCity.label}</span>
             </div>
             <div className="flex items-center justify-between gap-4">
               <label className="text-[var(--xs-text-tertiary)] shrink-0">时间口径</label>

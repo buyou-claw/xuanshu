@@ -5,6 +5,8 @@
  * 保持零外部依赖与零 node:sqlite 引用，供 @xuanshu/server 与 @xuanshu/desktop 共用。
  */
 
+import net from 'node:net'
+
 // WHATWG Fetch standard bad ports (https://fetch.spec.whatwg.org/#port-blocking)
 export const UNSAFE_BROWSER_PORTS = new Set([
   1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53,
@@ -33,7 +35,8 @@ function listenOnce(server, listenPort, host) {
 }
 
 export async function listenAvoidingUnsafePorts(server, port, host) {
-  if (port !== 0) {
+  const isEphemeral = port === undefined || port === null || port === '' || Number(port) === 0
+  if (!isEphemeral) {
     await listenOnce(server, port, host)
     return
   }
@@ -45,4 +48,17 @@ export async function listenAvoidingUnsafePorts(server, port, host) {
     await new Promise((r) => server.close(() => r()))
   }
   throw new Error(`连续 ${MAX_EPHEMERAL_PORT_RETRIES} 次分配到浏览器禁用端口，请重试或显式指定端口。`)
+}
+
+export async function getSafeFreePort(host = '127.0.0.1') {
+  const srv = net.createServer()
+  try {
+    await listenAvoidingUnsafePorts(srv, 0, host)
+    const addr = srv.address()
+    return typeof addr === 'object' && addr ? addr.port : 0
+  } finally {
+    await new Promise((r) => {
+      try { srv.close(() => r()) } catch { r() }
+    })
+  }
 }

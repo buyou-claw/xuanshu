@@ -343,7 +343,7 @@ export const api = {
   // T12 数据统计与备份
   dataOverview: () => requestJson<{ dataDir: string; totalLabel: string; categories: any[] }>('/api/data/overview'),
   backupData: (targetDir: string) =>
-    requestJson<{ backupRoot: string; copiedCount: number; shaFile: string }>('/api/data/backup', {
+    requestJson<{ backupRoot: string; copiedCount: number; shaFile: string; truncated?: boolean }>('/api/data/backup', {
       method: 'POST',
       body: JSON.stringify({ targetDir }),
     }),

@@ -27,6 +27,7 @@ import {
   consumeConfirmation,
   guardCommandMountFlag,
   issueConfirmation,
+  peekConfirmation,
   readConfirmFlag,
   resolveContextPaths,
   rethrowAsCliError,
@@ -321,7 +322,22 @@ export function createSuijiCommands() {
           })
         }
 
-        // 先消费确认凭证，确保重放或目标不匹配始终返回精确 CONFIRM_* 错误码
+        // 先预检确认凭证确保重放/篡改始终返回精确 CONFIRM_* 错误码；若条目已删且凭证仍有效则拒删而不白烧凭证
+        if (entry.deleted) {
+          peekConfirmation({
+            dbPath,
+            token: confirmToken,
+            action: 'suiji.delete',
+            targetId: entry.id,
+            payload,
+          })
+          throw new CliError({
+            code: 'ALREADY_DELETED',
+            message: `随记「${entry.id}」已删除，无需重复删除。`,
+            exitCode: EXIT_CODES.VALIDATION_OR_POLICY,
+          })
+        }
+
         consumeConfirmation({
           dbPath,
           token: confirmToken,

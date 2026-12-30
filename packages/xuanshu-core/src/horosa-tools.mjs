@@ -10,7 +10,13 @@
  */
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
-import { containsPath } from './cang.mjs'
+import {
+  canonicalizePathWithAncestor,
+  containsPath,
+  normalizeCandidatePath,
+  overlapsEitherWay,
+  pathSegmentMatches,
+} from './paths.mjs'
 
 export const HOROSA_TOOL_CALL_TIMEOUT_MS = 20_000
 export const HOROSA_MAX_TOOL_CALLS_PER_TURN = 4
@@ -162,33 +168,35 @@ function decodeCandidatePaths(raw, homeDir) {
   const s = String(raw || '').trim()
   if (!s) return []
   const out = []
-  if (/^file:\/\//i.test(s)) {
+  if (/^file:\/\//i.test(s) || /^~(?:[\\/]|$)/.test(s) || isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) || /^\\\\[^\\]+\\[^\\]+/.test(s)) {
     try {
-      let decoded = decodeURIComponent(s.replace(/^file:\/\//i, ''))
-      if (process.platform === 'win32' && /^\/[a-z]:/i.test(decoded)) decoded = decoded.slice(1)
-      out.push(decoded)
+      out.push(normalizeCandidatePath(s, homeDir))
     } catch {
       out.push(s)
     }
-  } else if (/^~(?:[\\/]|$)/.test(s)) {
-    out.push(join(homeDir, s.slice(1).replace(/^[\\/]/, '')))
-  } else if (isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) || /^\\\\[^\\]+\\[^\\]+/.test(s)) {
-    out.push(s)
   }
   return out
 }
 
 function checkSinglePathCandidate(candidate, { realDshDir, credDir, cangDir, cangStore }) {
-  if (containsPath(realDshDir, candidate)) {
+  const candCanon = canonicalizePathWithAncestor(candidate)
+  const realDshCanon = canonicalizePathWithAncestor(realDshDir)
+  if (containsPath(realDshDir, candidate) || containsPath(realDshCanon, candCanon)) {
     return '参数指向真实 ~/.dsh 目录，已拦截。'
   }
-  if (credDir && containsPath(credDir, candidate)) {
-    return '参数指向玄枢凭据隔离区，已拦截。'
+  if (credDir) {
+    const credCanon = canonicalizePathWithAncestor(credDir)
+    if (overlapsEitherWay(credDir, candidate) || overlapsEitherWay(credCanon, candCanon)) {
+      return '参数指向玄枢凭据隔离区，已拦截。'
+    }
   }
-  if (cangDir && containsPath(cangDir, candidate)) {
-    return '参数指向藏库登记表目录，已拦截。'
+  if (cangDir) {
+    const cangCanon = canonicalizePathWithAncestor(cangDir)
+    if (overlapsEitherWay(cangDir, candidate) || overlapsEitherWay(cangCanon, candCanon)) {
+      return '参数指向藏库登记表目录，已拦截。'
+    }
   }
-  if (cangStore?.isBlockedForAi?.(candidate)) {
+  if (cangStore?.isBlockedForAi?.(candidate) || cangStore?.isBlockedForAi?.(candCanon)) {
     return '参数路径命中藏库隔离边界，已拦截。'
   }
   return null
@@ -227,16 +235,10 @@ function checkEmbeddedPathText(raw, { realDshDir, credDir, cangDir, cangStore, h
       if (hit) return hit
     }
   }
-  // 兜底：将文本与已登记藏库路径做分隔符归一化比对，拦截含空格或内嵌路径引用
+  // 兜底：将文本与已登记藏库路径做路径段级边界比对，拦截含空格或内嵌路径引用且避免 D:\data 误伤 D:\database
   if (cangStore?.list) {
-    const norm = (p) => {
-      const s = String(p || '').replace(/\\/g, '/').replace(/\/+$/, '')
-      return process.platform === 'win32' ? s.toLowerCase() : s
-    }
-    const normText = norm(text)
     for (const entry of cangStore.list()) {
-      const ep = norm(entry?.path)
-      if (ep && ep.length >= 4 && normText.includes(ep)) {
+      if (entry?.path && pathSegmentMatches(text, entry.path)) {
         return '参数正文引用了藏库隔离路径，已拦截。'
       }
     }

@@ -13,7 +13,7 @@ import { Badge, Button, ConfirmDialog, Drawer, Input, SegmentedTabs, Textarea } 
  * SLOT(T05): 谱侧滑编辑抽屉（含未保存离开拦截 + 重建汇总 diff 对比）。
  */
 export function PuEditDrawer() {
-  const { pus, savePu, deletePu, overlays, setOverlays } = useAppStore()
+  const { pus, savePu, deletePu, overlays, setOverlays, registerPuEditGuard } = useAppStore()
   const { pushToast } = useToast()
 
   const item = pus.find((p) => p.slug === overlays.puEditSlug) ?? null
@@ -27,6 +27,7 @@ export function PuEditDrawer() {
   const [currentSlug, setCurrentSlug] = useState<string | null>(null)
   const [rebuilding, setRebuilding] = useState(false)
   const [unsavedConfirmOpen, setUnsavedConfirmOpen] = useState(false)
+  const [pendingAction, setPendingAction] = useState<(() => void) | null>(null)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
 
   useEffect(() => {
@@ -57,15 +58,31 @@ export function PuEditDrawer() {
   const closeDirectly = () => {
     setOverlays((prev) => ({ ...prev, puEditSlug: null }))
     setUnsavedConfirmOpen(false)
+    setPendingAction(null)
   }
 
   const requestClose = () => {
     if (dirty) {
+      setPendingAction(null)
       setUnsavedConfirmOpen(true)
     } else {
       closeDirectly()
     }
   }
+
+  useEffect(() => {
+    if (!item) {
+      registerPuEditGuard(null)
+      return
+    }
+    registerPuEditGuard((proceed) => {
+      if (!dirty) return false
+      setPendingAction(() => proceed)
+      setUnsavedConfirmOpen(true)
+      return true
+    })
+    return () => registerPuEditGuard(null)
+  }, [dirty, item, registerPuEditGuard])
 
   const handleSave = async () => {
     if (!item) return
@@ -226,10 +243,19 @@ export function PuEditDrawer() {
 
       <ConfirmDialog
         open={unsavedConfirmOpen}
-        onClose={() => setUnsavedConfirmOpen(false)}
-        onConfirm={closeDirectly}
+        onClose={() => {
+          setUnsavedConfirmOpen(false)
+          setPendingAction(null)
+        }}
+        onConfirm={() => {
+          const next = pendingAction
+          setUnsavedConfirmOpen(false)
+          setPendingAction(null)
+          if (next) next()
+          else closeDirectly()
+        }}
         title="还有未保存的修改"
-        description="现在关闭抽屉会丢弃你刚才编辑但未保存的内容。确认要放弃改动并离开吗？"
+        description="现在关闭抽屉或切换谱会丢弃你刚才编辑但未保存的内容。确认要放弃改动并离开吗？"
         confirmLabel="放弃改动"
         cancelLabel="继续编辑"
         danger

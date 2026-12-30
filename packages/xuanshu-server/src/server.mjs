@@ -3,11 +3,12 @@
  */
 import http from 'node:http'
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
-import { extname, join, resolve, sep } from 'node:path'
+import { extname, join, resolve } from 'node:path'
 import {
   APP_ID,
   APP_NAME,
   APP_VERSION,
+  containsPath,
   createPuStore,
   createRecipeStore,
   DATA_SUBDIRS,
@@ -58,8 +59,7 @@ function safeStaticPath(distDir, rawPathname) {
   const normalizedRoot = resolve(distDir)
   const relativePath = decoded.replace(/^\/+/, '')
   const candidate = resolve(normalizedRoot, relativePath)
-  const prefix = normalizedRoot.endsWith(sep) ? normalizedRoot : normalizedRoot + sep
-  if (candidate !== normalizedRoot && !candidate.startsWith(prefix)) {
+  if (!containsPath(normalizedRoot, candidate)) {
     return { status: 403 }
   }
   return { status: 200, path: candidate }

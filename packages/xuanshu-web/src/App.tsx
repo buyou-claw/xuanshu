@@ -61,7 +61,7 @@ function ShellContainer() {
   const { pathname, navigate } = useRouter()
   useDesktopNavigate(navigate)
   const { resolved, toggleTheme } = useTheme()
-  const { touchEntries, pus, shiji, recipes, sessions, setActiveSessionId, setActiveRecipeId, cang, overlays, setOverlays } = useAppStore()
+  const { touchEntries, pus, shiji, recipes, sessions, setActiveSessionId, setActiveRecipeId, cang, overlays, requestOpenPuEdit } = useAppStore()
   const [commandOpen, setCommandOpen] = useState(false)
   const [health, setHealth] = useState<HealthState>({ connected: false })
 
@@ -134,8 +134,7 @@ function ShellContainer() {
         subtitle: pu.summary,
         icon: <BookMarked className="h-4 w-4" />,
         onSelect: () => {
-          navigate('/archive/pu')
-          setOverlays((p) => ({ ...p, puEditSlug: pu.slug }))
+          requestOpenPuEdit(pu.slug, () => navigate('/archive/pu'))
         },
       })),
       ...shiji.filter((e) => !e.deleted).map((entry) => ({
@@ -177,7 +176,7 @@ function ShellContainer() {
         onSelect: () => navigate('/cang'),
       })),
     ],
-    [cang, navigate, pus, recipes, resolved, sessions, setActiveRecipeId, setActiveSessionId, setOverlays, shiji, toggleTheme],
+    [cang, navigate, pus, recipes, requestOpenPuEdit, resolved, sessions, setActiveRecipeId, setActiveSessionId, shiji, toggleTheme],
   )
 
   let page = <TodayPage />

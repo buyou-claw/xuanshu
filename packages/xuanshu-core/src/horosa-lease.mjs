@@ -279,19 +279,27 @@ function readProcessCmdline(pid) {
   }
 }
 
-function matchesKeeperProcess(pid, leaseId) {
-  const cmdline = readProcessCmdline(pid)
-  if (cmdline === null) return true
+export function isVerifiedKeeperCmdline(cmdline, leaseId) {
+  if (typeof cmdline !== 'string' || !cmdline.trim()) return false
   if (!cmdline.includes('horosa-keeper')) return false
   if (leaseId && !cmdline.includes(String(leaseId))) return false
   return true
 }
 
-function matchesHorosaChildProcess(pid, port) {
-  const cmdline = readProcessCmdline(pid)
-  if (cmdline === null) return true
+export function isVerifiedHorosaChildCmdline(cmdline, port) {
+  if (typeof cmdline !== 'string' || !cmdline.trim()) return false
   const lower = cmdline.toLowerCase()
   return lower.includes('horosa') || (port !== undefined && cmdline.includes(String(port)))
+}
+
+function matchesKeeperProcess(pid, leaseId) {
+  const cmdline = readProcessCmdline(pid)
+  return isVerifiedKeeperCmdline(cmdline, leaseId)
+}
+
+function matchesHorosaChildProcess(pid, port) {
+  const cmdline = readProcessCmdline(pid)
+  return isVerifiedHorosaChildCmdline(cmdline, port)
 }
 
 function killProcessTree(pid) {
@@ -336,6 +344,7 @@ async function acquireStartLock(dataDir, timeoutMs = 15_000) {
   const dir = runtimeDirPath(dataDir)
   mkdirSync(dir, { recursive: true })
   const lockPath = startLockFilePath(dataDir)
+  const reclaimLockPath = `${lockPath}.reclaim`
   const lockNonce = randomBytes(8).toString('hex')
   const payload = JSON.stringify({ pid: process.pid, nonce: lockNonce, at: Date.now() })
   const deadline = Date.now() + timeoutMs
@@ -349,6 +358,42 @@ async function acquireStartLock(dataDir, timeoutMs = 15_000) {
     } catch { /* ignore */ }
   }
 
+  const tryReclaimStaleLock = () => {
+    let reclaimFd = null
+    try {
+      reclaimFd = openSync(reclaimLockPath, 'wx', 0o600)
+    } catch (err) {
+      if (err?.code === 'EEXIST') {
+        try {
+          if (Date.now() - statSync(reclaimLockPath).mtimeMs > 5000) {
+            removeFileSafe(reclaimLockPath)
+          }
+        } catch { /* ignore */ }
+      }
+      return false
+    }
+    try {
+      const current = readJsonState(lockPath)
+      const ageMs = (() => {
+        try { return Date.now() - statSync(lockPath).mtimeMs } catch { return 0 }
+      })()
+      if (current.state === 'ok' && current.value.pid && !isProcessAlive(current.value.pid)) {
+        const confirm = readJsonState(lockPath)
+        if (confirm.state === 'ok' && confirm.value.nonce === current.value.nonce) {
+          removeFileSafe(lockPath)
+          return true
+        }
+      } else if (current.state === 'invalid' && ageMs > 2000) {
+        removeFileSafe(lockPath)
+        return true
+      }
+      return false
+    } finally {
+      try { closeSync(reclaimFd) } catch { /* ignore */ }
+      removeFileSafe(reclaimLockPath)
+    }
+  }
+
   while (Date.now() < deadline) {
     const tmpPath = `${lockPath}.${process.pid}.${lockNonce}.tmp`
     try {
@@ -360,7 +405,7 @@ async function acquireStartLock(dataDir, timeoutMs = 15_000) {
       } catch (linkErr) {
         removeFileSafe(tmpPath)
         if (linkErr?.code === 'EEXIST') throw linkErr
-        const fd = openSync(lockPath, 'wx')
+        const fd = openSync(lockPath, 'wx', 0o600)
         try {
           writeFileSync(fd, payload, 'utf8')
         } finally {
@@ -372,20 +417,7 @@ async function acquireStartLock(dataDir, timeoutMs = 15_000) {
       removeFileSafe(tmpPath)
       if (error?.code !== 'EEXIST') throw error
       try {
-        const current = readJsonState(lockPath)
-        const ageMs = (() => {
-          try { return Date.now() - statSync(lockPath).mtimeMs } catch { return 0 }
-        })()
-        if (current.state === 'ok' && current.value.pid && !isProcessAlive(current.value.pid)) {
-          const confirm = readJsonState(lockPath)
-          if (confirm.state === 'ok' && confirm.value.nonce === current.value.nonce) {
-            removeFileSafe(lockPath)
-            continue
-          }
-        } else if (current.state === 'invalid' && ageMs > 2000) {
-          removeFileSafe(lockPath)
-          continue
-        }
+        if (tryReclaimStaleLock()) continue
       } catch {
         // 并发释放或刚创建，稍后重试
       }
@@ -395,14 +427,14 @@ async function acquireStartLock(dataDir, timeoutMs = 15_000) {
   return null
 }
 
-function buildOwnedRelease({ dataDir, port, url, leaseId }) {
+function buildOwnedRelease({ dataDir, host = DEFAULT_HOST, port, url, leaseId }) {
   let released = false
   return async () => {
     if (released) {
       return { ok: true, stopped: false, reason: 'ALREADY_RELEASED', port, url, verdict: 'free' }
     }
     released = true
-    return stopManagedHorosa({ dataDir, port, expectedLeaseId: leaseId })
+    return stopManagedHorosa({ dataDir, host, port, expectedLeaseId: leaseId })
   }
 }
 
@@ -626,6 +658,19 @@ export async function ensureManagedHorosa({
     mkdirSync(runtimeDirPath(dataDir), { recursive: true })
     removeFileSafe(stopFlag)
 
+    // 持启动锁且端口空闲时，若磁盘遗留已损坏或对应死进程的陈旧 CLI 租约，先清理避免新 keeper 因 writeLeaseIfMine 拒写而自杀
+    const staleRecord = readLeaseRecord(dataDir)
+    if (staleRecord.exists) {
+      if (!staleRecord.valid) {
+        removeFileSafe(leasePath)
+      } else if (isCliManagedLease(staleRecord.lease)) {
+        const oldPid = Number(staleRecord.lease.pid)
+        if (!isProcessAlive(oldPid) || !matchesKeeperProcess(oldPid, staleRecord.lease.leaseId)) {
+          removeLeaseIfMine(leasePath, staleRecord.lease.leaseId)
+        }
+      }
+    }
+
     let logFd
     try {
       logFd = openSync(keeperLogFile, 'a')
@@ -698,7 +743,7 @@ export async function ensureManagedHorosa({
           keeperLogFile: lease.keeperLogFile ?? keeperLogFile,
           detail: `已按需拉起玄学底座托管实例（${url}，空闲 ${ttlMs}ms 后自动退出）。`,
           release: ephemeral
-            ? buildOwnedRelease({ dataDir, port: targetPort, url: lease.url || url, leaseId })
+            ? buildOwnedRelease({ dataDir, host, port: targetPort, url: lease.url || url, leaseId })
             : buildNoopRelease(targetPort, lease.url || url, 'horosa-ready'),
         }
       }

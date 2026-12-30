@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { CornerDownLeft, Search } from 'lucide-react'
-import { cn } from '../ui/primitives'
+import { cn, useDialogEscape } from '../ui/primitives'
 
 export interface CommandItem {
   id: string
@@ -59,14 +59,11 @@ export function CommandPalette({
     activeOptionRef.current?.scrollIntoView({ block: 'nearest' })
   }, [open, activeIndex, filtered.length])
 
+  useDialogEscape(open, onClose, 10)
+
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        onClose()
-        return
-      }
       if (event.key === 'Tab') {
         const container = dialogRef.current
         if (!container) return

@@ -27,7 +27,12 @@
     "check:contracts": "node scripts/check-contracts.mjs",
     "verify:all": "pnpm check:contracts && pnpm typecheck:v2 && pnpm test:v2 && pnpm build:v2",
     "verify:agent-cli": "node scripts/verify-agent-cli.mjs",
-    "verify:journeys": "node .agents/skills/verify-xuanshu-v2/scripts/run-v2-journeys.mjs"
+    "verify:formal": "node scripts/formal/verify-formal.mjs",
+    "verify:ux": "node scripts/verify-ux.mjs",
+    "verify:journeys": "node .agents/skills/verify-xuanshu-v2/scripts/run-v2-journeys.mjs",
+    "gate": "node scripts/gate.mjs",
+    "gate:ci": "node scripts/gate.mjs --lane ci",
+    "gate:full": "node scripts/gate.mjs --lane full"
   },
   "devDependencies": {
     "@types/react": "~18.3.1",

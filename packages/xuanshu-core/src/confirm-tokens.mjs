@@ -7,17 +7,20 @@
  *   - 任何路径参数硬拒真实 `~/.dsh`、已登记藏库及其父/子/软链重叠路径、凭据目录与 `horosa-mcp.token`。
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { containsPath, createCangStore, isBlockedMountId } from './cang.mjs'
+import { basename, join, resolve } from 'node:path'
+import { createCangStore, isBlockedMountId } from './cang.mjs'
 import {
   DATA_DIR_NAME,
   LEGACY_XUANSHU_HOME_ENV,
   XUANSHU_HOME_ENV,
   pointsAtRealDshHome,
 } from './home.mjs'
+import {
+  canonicalizePathWithAncestor,
+  normalizeCandidatePath as normalizePathCore,
+  overlapsEitherWay,
+} from './paths.mjs'
 import { credentialsDir } from './providers.mjs'
 
 export const DEFAULT_CONFIRM_TTL_MS = 10 * 60_000
@@ -255,44 +258,12 @@ export function consumeConfirmToken(
   }
 }
 
-function canonicalizeWithAncestor(targetPath) {
-  const abs = resolve(targetPath)
-  const missingSegments = []
-  let cursor = abs
-  while (!existsSync(cursor)) {
-    const parent = dirname(cursor)
-    if (parent === cursor) break
-    missingSegments.unshift(cursor.slice(parent.length).replace(/^[\\/]+/, ''))
-    cursor = parent
-  }
-  let base = cursor
+function resolveAgentCandidatePath(rawInput, homedirPath) {
   try {
-    if (existsSync(cursor)) base = realpathSync(cursor)
-  } catch {
-    base = cursor
+    return normalizePathCore(rawInput, homedirPath)
+  } catch (err) {
+    throw new AgentPolicyError(`${err instanceof Error ? err.message : '路径参数无效'}，已拒绝访问。`)
   }
-  return missingSegments.length > 0 ? join(base, ...missingSegments) : base
-}
-
-function normalizeCandidatePath(rawInput, homedirPath) {
-  if (typeof rawInput !== 'string') {
-    throw new AgentPolicyError('路径参数无效，已拒绝访问。')
-  }
-  const trimmed = rawInput.trim()
-  if (!trimmed || trimmed.includes('\0')) {
-    throw new AgentPolicyError('路径参数为空或包含非法字符，已拒绝访问。')
-  }
-  let candidate = trimmed
-  if (/^file:\/\//i.test(candidate)) {
-    try {
-      candidate = fileURLToPath(candidate)
-    } catch {
-      throw new AgentPolicyError('无法解析 file:// 路径，已拒绝访问。')
-    }
-  } else if (/^~(?:[\\/]|$)/.test(candidate)) {
-    candidate = join(homedirPath, candidate.slice(1).replace(/^[\\/]/, ''))
-  }
-  return resolve(candidate)
 }
 
 function deriveEffectiveDataDir({ dataDir, env, homedirPath, realHome }) {
@@ -304,10 +275,6 @@ function deriveEffectiveDataDir({ dataDir, env, homedirPath, realHome }) {
   return null
 }
 
-function overlapsEitherWay(a, b) {
-  return containsPath(a, b) || containsPath(b, a)
-}
-
 /**
  * 统一守卫任意供 Agent 使用的路径参数；命中敏感边界即抛 `AgentPolicyError`（code=`POLICY_BLOCKED`）。
  */
@@ -315,8 +282,8 @@ export function assertAgentSafePath(
   candidatePath,
   { dataDir, cangStore, env = process.env, homedirPath = homedir(), realHome } = {},
 ) {
-  const resolved = normalizeCandidatePath(candidatePath, homedirPath)
-  const canonical = canonicalizeWithAncestor(resolved)
+  const resolved = resolveAgentCandidatePath(candidatePath, homedirPath)
+  const canonical = canonicalizePathWithAncestor(resolved)
 
   if (
     pointsAtRealDshHome(resolved, { homedirPath, realHome }) ||
@@ -335,7 +302,7 @@ export function assertAgentSafePath(
   const effectiveDataDir = deriveEffectiveDataDir({ dataDir, env, homedirPath, realHome })
   if (effectiveDataDir) {
     const credDir = resolve(credentialsDir(effectiveDataDir))
-    const credDirCanon = canonicalizeWithAncestor(credDir)
+    const credDirCanon = canonicalizePathWithAncestor(credDir)
     if (
       overlapsEitherWay(credDir, resolved) ||
       overlapsEitherWay(credDirCanon, canonical)
@@ -344,7 +311,7 @@ export function assertAgentSafePath(
     }
 
     const cangDir = resolve(effectiveDataDir, 'cang')
-    const cangDirCanon = canonicalizeWithAncestor(cangDir)
+    const cangDirCanon = canonicalizePathWithAncestor(cangDir)
     if (
       overlapsEitherWay(cangDir, resolved) ||
       overlapsEitherWay(cangDirCanon, canonical)
