@@ -43,3 +43,11 @@
 | 裸 `.listen(0)` 落到 WHATWG 禁用端口致浏览器 `ERR_UNSAFE_PORT` | `scripts/check-contracts.mjs` (h) + `net.test.mjs` | 改用 `@xuanshu/core` 的 `listenAvoidingUnsafePorts` / `getSafeFreePort` |
 | 并发启动锁/死租约卡死/PID 复用误杀/陈旧确认凭证静默覆盖 | `scripts/formal/verify-formal.mjs` + `paths-and-formal-invariants.test.mjs` | 保持 `.reclaim` 互斥、起前清死租约、fail-closed cmdline 与 `baseUpdatedAt`/`baseGeneratedAt` 绑定 |
 | 前端覆盖层双 `Escape`、`Ctrl+K` 绕过脏保护、跨会话流互相误杀、热区过小 | `packages/xuanshu-web/test/ux-regressions.test.ts` + `scripts/verify-ux.mjs` | 复用 `useDialogEscape`、`requestOpenPuEdit`、`SessionStreamRegistry` 与 `>=24px` 按钮尺寸 |
+
+## Git 分支与 PR 流程硬底线
+
+- 本地已挂 `git-guard` 钩子，拦截直接提交/推送到 `main`；只放行合并收口或运维快进。
+- 开发一律走英文短名临时分支 + 隔离 worktree（`node scripts/worktree-create.mjs <name> --base main --branch <branch>`），不在主检出施工。
+- 大改、重构、上线前：自测通过后走 `python E:\ai_project\home\tools\gh-push\gh_push.py --dir <wt> --branch <branch>` 推临时分支，再用 `gh pr create --body-file` 开人话 PR；经独立测试锁 `HEAD_SHA` 后服务端合并并自动删枝。
+- 稳定节点用 `python E:\ai_project\home\tools\gh-push\gh_push.py --dir <wt> --tag <tag>` 打标签。
+- 清理 worktree 一律走 `pnpm cleanup:worktrees`，严禁 `Remove-Item -Recurse` 或 `git worktree remove` 跟穿 junction。
