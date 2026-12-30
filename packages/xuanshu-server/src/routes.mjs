@@ -3,6 +3,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
+import { sanitizePublicError } from './error-hygiene.mjs'
 import {
   addProject,
   appendMessage,
@@ -912,7 +913,7 @@ export function createApiRouter({
             sendEvent('done', { messageId: msgId, finishReason: chatRes?.finishReason ?? null })
           }
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err)
+          const msg = sanitizePublicError(err, '模型服务网络波动，请稍后重试。')
           const persistedTools = toolCards.length > 0 ? toolCards : undefined
           if (ctrl.signal.aborted) {
             appendMessage(db, {
@@ -1149,7 +1150,8 @@ export function createApiRouter({
               replyText = resChat.text.trim().slice(0, 260)
             }
           } catch (err) {
-            replyText = `AI 暂未成功响应（${err instanceof Error ? err.message : String(err)}），已先把要求追加到配方草稿。`
+            const safeErr = sanitizePublicError(err, '模型服务暂时不可用，请稍后重试')
+            replyText = `AI 暂未成功响应（${safeErr}），已先把要求追加到配方草稿。`
           }
         }
         const asstMsg = { id: `ra-${Date.now() + 1}`, role: 'assistant', text: replyText }
@@ -1184,7 +1186,7 @@ export function createApiRouter({
       return sendJson(res, 400, {
         ok: false,
         error: 'BAD_REQUEST',
-        message: error instanceof Error ? error.message : String(error),
+        message: sanitizePublicError(error, '请求参数格式有误或服务繁忙，请稍后重试。'),
       })
     }
   }

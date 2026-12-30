@@ -22,8 +22,9 @@ node .agents/skills/verify-xuanshu-v2/scripts/run-v2-journeys.mjs
 - 列出全部 17 条旅程名称：`node .agents/skills/verify-xuanshu-v2/scripts/run-v2-journeys.mjs --list`
 - 仅跑指定旅程（逗号分隔，自动带前置状态）：`node .agents/skills/verify-xuanshu-v2/scripts/run-v2-journeys.mjs --only hecan-suiji-and-command-palette,dual-style-vfx-and-consult-abort`
 - 连接本机真实 `horosa-skill v0.57.0` 底座：`node .agents/skills/verify-xuanshu-v2/scripts/run-v2-journeys.mjs --with-real-horosa`
-- 零 Playwright 依赖的 9 项定量 UX 探针 + 9 项活体金丝雀变异 + 2×2 双风格矩阵体检：`node scripts/verify-ux.mjs`
-- 统一门禁入口：`node scripts/gate.mjs --lane ci` 或 `--lane full`
+- 零 Playwright 依赖的 12 项定量+语义 UX 探针 + 12 项活体金丝雀变异 + 2×2 双风格矩阵体检：`node scripts/verify-ux.mjs`
+- 零 Mock 真星阙 `v0.57.0` 端到端四柱核对 + 故障脱敏实拍验收：`node scripts/gate.mjs --lane live`（`scripts/verify-live-seam.mjs`，缺本机底座直接退出 2，绝不静默降级 mock）
+- 统一门禁入口：`node scripts/gate.mjs --lane ci`、`--lane live` 或 `--lane full`
 
 如需显式跑一次真实 LLM 最小闭环冒烟，传入 `--with-real-llm` 并提供**本地隔离测试配置**（严禁指向 `~/.dsh` 或真实用户凭据库；缺凭据或配置非法时直接非零退出报错，绝不静默回退 mock）：
 

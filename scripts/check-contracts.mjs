@@ -681,6 +681,30 @@ function checkUnsafePortGuards() {
   }
 }
 
+function checkAntiFalseGreenGuards() {
+  const errors = []
+  const routesSrc = readFileSync(join(REPO_ROOT, 'packages', 'xuanshu-server', 'src', 'routes.mjs'), 'utf8')
+  if (!routesSrc.includes('sanitizePublicError')) {
+    errors.push('packages/xuanshu-server/src/routes.mjs 必须通过 sanitizePublicError 脱敏用户可见错误面')
+  }
+  const probesSrc = readFileSync(join(REPO_ROOT, 'scripts', 'lib', 'ux-probes.mjs'), 'utf8')
+  for (const probe of ['semantic.placeholder_text', 'semantic.domain_integrity', 'semantic.error_hygiene']) {
+    if (!probesSrc.includes(probe)) {
+      errors.push(`scripts/lib/ux-probes.mjs 缺失防假绿语义探针：${probe}`)
+    }
+  }
+  if (!existsSync(join(REPO_ROOT, 'scripts', 'verify-live-seam.mjs'))) {
+    errors.push('缺失零 Mock 真星阙端到端脚本 scripts/verify-live-seam.mjs')
+  }
+  return {
+    ok: errors.length === 0,
+    summary: errors.length === 0
+      ? '错误面脱敏、3 项语义/错误探针与零 Mock 真环境车道脚本全部就位'
+      : `${errors.length} 项防假绿契约缺失`,
+    errors,
+  }
+}
+
 async function main() {
   const checks = [
     ['(a) cli-skill-contract', await checkCliSkillContract()],
@@ -691,6 +715,7 @@ async function main() {
     ['(f) single-source-path-helpers', checkSingleSourcePathHelpers()],
     ['(g) verify-skills-sync', checkVerifySkillsSync()],
     ['(h) unsafe-port-guards', checkUnsafePortGuards()],
+    ['(i) anti-false-green-guards', checkAntiFalseGreenGuards()],
   ]
 
   let failed = 0

@@ -18,6 +18,9 @@ export const PROBE_IDS = Object.freeze([
   'media.broken',
   'a11y.interactive',
   'toast.occlusion',
+  'semantic.placeholder_text',
+  'semantic.domain_integrity',
+  'semantic.error_hygiene',
 ])
 
 export async function runUxProbes(cdp, { scene = 'default', mobile = false } = {}) {
@@ -380,6 +383,86 @@ export async function runUxProbes(cdp, { scene = 'default', mobile = false } = {
       }
     }
 
+    // 10. semantic.placeholder_text (NaN / undefined / Infinity / [object Object] / {{...}})
+    const PLACEHOLDER_RE = /\\b(?:undefined|NaN|Infinity)\\b|\\[object Object\\]|\\{\\{[^}]+\\}\\}/;
+    const leafNodes = document.querySelectorAll('main span, main p, main div, main h1, main h2, main h3, main td, main th, main button, main b, main strong');
+    for (const el of leafNodes) {
+      if (isHidden(el)) continue;
+      let direct = '';
+      for (const n of el.childNodes) {
+        if (n.nodeType === 3) direct += n.nodeValue || '';
+      }
+      const txt = direct.trim();
+      if (!txt) continue;
+      measurements += 1;
+      const m = txt.match(PLACEHOLDER_RE);
+      if (m) {
+        findings.push({
+          probe: 'semantic.placeholder_text',
+          severity: 'high',
+          target: shortSelector(el),
+          detail: 'broken placeholder token "' + m[0] + '" in "' + txt.slice(0, 60) + '"',
+        });
+      }
+    }
+
+    // 11. semantic.domain_integrity (non-empty main view; bazi/ziwei views must not degrade to hollow empty shells)
+    const mainEl = document.querySelector('main') || document.body;
+    const mainText = (mainEl?.innerText || '').trim();
+    measurements += 1;
+    if (mainText.length < 20) {
+      findings.push({
+        probe: 'semantic.domain_integrity',
+        severity: 'high',
+        target: 'main',
+        detail: 'main view rendered hollow/empty content (len=' + mainText.length + ')',
+      });
+    }
+    const emptyPalaceCount = (mainText.match(/空宫/g) || []).length;
+    if (emptyPalaceCount >= 8) {
+      findings.push({
+        probe: 'semantic.domain_integrity',
+        severity: 'high',
+        target: 'main.ziwei',
+        detail: 'ziwei chart degenerated to ' + emptyPalaceCount + ' empty palaces (空宫)',
+      });
+    }
+
+    // 12. semantic.error_hygiene (strict full-class scan on error/toast/alert surfaces + crash/secret scan on main)
+    const ERR_FULL_RE = /OpenCode(?:\\s+Go)?|\\b(?:HOROSA_PYTHON_EXE|HOROSA_RUNTIME_ROOT|OPENCODE_GO_API_KEY|DEEPSEEK_API_KEY|LLM_API_KEY)\\b|\\bsk-[A-Za-z0-9_-]{8,}\\b|\\b(?:ECONNRESET|ETIMEDOUT|ENOENT|TypeError|ReferenceError|SyntaxError|Traceback)\\b|(?:[A-Za-z]:\\\\(?:Users|horosa|ai_project)\\\\)/i;
+    const MAIN_CRASH_RE = /\\b(?:HOROSA_PYTHON_EXE|HOROSA_RUNTIME_ROOT|OPENCODE_GO_API_KEY|DEEPSEEK_API_KEY|LLM_API_KEY)\\b|\\bsk-[A-Za-z0-9_-]{8,}\\b|\\b(?:ECONNRESET|ETIMEDOUT|ENOENT|TypeError|ReferenceError|SyntaxError|Traceback)\\b/;
+    const errSurfaces = document.querySelectorAll('[data-toast-item="true"], [role="alert"], .error, .err, [data-error-banner]');
+    let errorLeakFound = false;
+    for (const el of errSurfaces) {
+      if (isHidden(el)) continue;
+      const txt = (el.innerText || el.textContent || '').trim();
+      if (!txt) continue;
+      measurements += 1;
+      const m = txt.match(ERR_FULL_RE);
+      if (m) {
+        findings.push({
+          probe: 'semantic.error_hygiene',
+          severity: 'high',
+          target: shortSelector(el),
+          detail: 'error surface leaked internal/vendor token "' + m[0] + '"',
+        });
+        errorLeakFound = true;
+        break;
+      }
+    }
+    if (!errorLeakFound && mainText) {
+      measurements += 1;
+      const m = mainText.match(MAIN_CRASH_RE);
+      if (m) {
+        findings.push({
+          probe: 'semantic.error_hygiene',
+          severity: 'high',
+          target: 'main',
+          detail: 'main view leaked crash/secret token "' + m[0] + '"',
+        });
+      }
+    }
+
     return {
       scene: ${JSON.stringify(scene)},
       vw,
@@ -505,6 +588,39 @@ export const CANARY_MUTATIONS = [
       w.id = '__ux_canary_el__';
       w.innerHTML = '<button type="button" style="position:fixed;top:400px;left:140px;width:120px;height:36px;z-index:9990;background:#111;color:#fff">保存设置</button><div data-toast-item="true" style="position:fixed;top:400px;left:140px;width:160px;height:40px;z-index:9999;background:#222;color:#fff">遮挡提示</div>';
       document.body.appendChild(w);
+    })()`,
+  },
+  {
+    probe: 'semantic.placeholder_text',
+    inject: `(() => {
+      const host = document.querySelector('main') || document.body;
+      const s = document.createElement('span');
+      s.id = '__ux_canary_el__';
+      s.textContent = '盘面评分 NaN (undefined)';
+      s.style.cssText = 'position:fixed;top:440px;left:140px;z-index:9999;background:#fff;color:#000;padding:4px;';
+      host.appendChild(s);
+    })()`,
+  },
+  {
+    probe: 'semantic.domain_integrity',
+    inject: `(() => {
+      const host = document.querySelector('main') || document.body;
+      const d = document.createElement('div');
+      d.id = '__ux_canary_el__';
+      d.textContent = '空宫 空宫 空宫 空宫 空宫 空宫 空宫 空宫 空宫';
+      d.style.cssText = 'position:fixed;top:470px;left:140px;z-index:9999;background:#fff;color:#000;padding:4px;';
+      host.appendChild(d);
+    })()`,
+  },
+  {
+    probe: 'semantic.error_hygiene',
+    inject: `(() => {
+      const t = document.createElement('div');
+      t.id = '__ux_canary_el__';
+      t.setAttribute('data-toast-item', 'true');
+      t.textContent = 'OpenCode Go network failure: ECONNRESET (DEEPSEEK_API_KEY)';
+      t.style.cssText = 'position:fixed;top:500px;left:140px;z-index:9999;background:#500;color:#fff;padding:6px;';
+      document.body.appendChild(t);
     })()`,
   },
 ]

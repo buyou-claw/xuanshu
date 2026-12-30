@@ -68,9 +68,14 @@ const STEPS = {
     args: ['scripts/formal/verify-formal.mjs'],
   },
   ux: {
-    label: 'verify:ux (9 probes + 9 canaries + 2x2 matrix)',
+    label: 'verify:ux (12 probes + 12 canaries + 2x2 matrix)',
     cmd: process.execPath,
     args: ['scripts/verify-ux.mjs'],
+  },
+  live: {
+    label: 'verify:live-seam (zero-mock real Horosa + browser parity + fault hygiene)',
+    cmd: process.execPath,
+    args: ['scripts/verify-live-seam.mjs'],
   },
   journeys: {
     label: 'verify:journeys (17 Edge E2E journeys)',
@@ -91,6 +96,7 @@ const LANES = {
   'agent-cli': ['doctor', 'agent-cli'],
   formal: ['doctor', 'formal'],
   ux: ['doctor', 'build', 'ux'],
+  live: ['doctor', 'build', 'live'],
   journeys: ['doctor', 'build', 'journeys'],
   ci: ['doctor', 'contracts', 'typecheck', 'unit', 'build', 'agent-cli', 'formal'],
   full: ['doctor', 'contracts', 'typecheck', 'unit', 'build', 'agent-cli', 'formal', 'ux', 'journeys'],
